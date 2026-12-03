@@ -1,4 +1,4 @@
-name: Build EventFriend
+name: Build EventFriend en NoteFriend
 
 on:
   push:
@@ -56,25 +56,38 @@ jobs:
             echo "::warning::Geen ANDROID_KEYSTORE_BASE64 secret: APK krijgt een tijdelijke sleutel."
           fi
       - run: flutter pub get
-      - name: Build APK
+      - name: Build EventFriend APK
         run: >
-          flutter build apk --release
+          flutter build apk --release --flavor eventfriend
           --build-name=0.1.${{ github.run_number }}
           --build-number=${{ github.run_number }}
-      - run: cp build/app/outputs/flutter-apk/app-release.apk EventFriend.apk
+      - run: cp build/app/outputs/flutter-apk/app-eventfriend-release.apk EventFriend.apk
+      # NoteFriend: alleen notities, eigen pakketnaam en icoon.
+      - name: Build NoteFriend APK
+        run: >
+          flutter build apk --release --flavor notefriend
+          -t lib/main_notes.dart
+          --build-name=0.1.${{ github.run_number }}
+          --build-number=${{ github.run_number }}
+      - run: cp build/app/outputs/flutter-apk/app-notefriend-release.apk NoteFriend.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: EventFriend-apk
-          path: EventFriend.apk
+          name: apks
+          path: |
+            EventFriend.apk
+            NoteFriend.apk
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.1.${{ github.run_number }}
           name: EventFriend 0.1.${{ github.run_number }}
           body: |
-            Download **EventFriend.apk** hieronder en open hem op je Android-telefoon.
-            Webversie: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-          files: EventFriend.apk
+            Download **EventFriend.apk** (alles) en/of **NoteFriend.apk** (alleen notities) hieronder en open hem op je Android-telefoon.
+            Webversie EventFriend: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+            Webversie NoteFriend: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/notes/
+          files: |
+            EventFriend.apk
+            NoteFriend.apk
           make_latest: true
 
   web:
@@ -91,15 +104,12 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - name: Build web
-        run: >
-          flutter build web --release
-          --no-web-resources-cdn
-          --base-href /${{ github.event.repository.name }}/
-      - name: Offline file list
-        run: python3 tool/precache.py build/web
+      # EventFriend in de hoofdmap, NoteFriend in notes/ (elk met eigen
+      # manifest, offline-lijst en service worker).
+      - name: Build web (EventFriend en NoteFriend)
+        run: tool/build_web.sh /${{ github.event.repository.name }}/
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: build/web
+          path: build/site
       - id: deploy
         uses: actions/deploy-pages@v4

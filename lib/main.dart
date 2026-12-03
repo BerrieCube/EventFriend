@@ -1,8 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:flutter_quill/flutter_quill.dart' show FlutterQuillLocalizations;
 
 import 'screens/dashboard.dart';
 import 'screens/hours.dart';
@@ -14,10 +12,7 @@ import 'screens/tools.dart';
 import 'store.dart';
 import 'device.dart';
 import 'sync.dart';
-
-const amber = Color(0xFFEF9F27);
-const bg = Color(0xFF0F1012);
-const card = Color(0xFF1B1C1F);
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,63 +33,13 @@ class EventFriendApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: amber,
-      brightness: Brightness.dark,
-    ).copyWith(
-      primary: amber,
-      onPrimary: const Color(0xFF412402),
-      surface: bg,
-      surfaceContainerLowest: bg,
-      surfaceContainerLow: card,
-      surfaceContainer: card,
-      surfaceContainerHigh: const Color(0xFF232428),
-    );
     return MaterialApp(
       title: 'EventFriend',
       debugShowCheckedModeBanner: false,
       locale: const Locale('nl'),
-      supportedLocales: const [Locale('nl'), Locale('en')],
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        FlutterQuillLocalizations.delegate,
-      ],
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: scheme,
-        scaffoldBackgroundColor: bg,
-        cardTheme: const CardThemeData(
-          color: card,
-          elevation: 0,
-          margin: EdgeInsets.zero,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.all(Radius.circular(12))),
-        ),
-        appBarTheme: const AppBarTheme(
-            backgroundColor: bg, surfaceTintColor: Colors.transparent),
-        navigationBarTheme: NavigationBarThemeData(
-          backgroundColor: const Color(0xFF141518),
-          indicatorColor: amber.withValues(alpha: 0.18),
-          iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(
-              color: s.contains(WidgetState.selected)
-                  ? amber
-                  : const Color(0xFF8A8984))),
-          labelTextStyle: WidgetStateProperty.resolveWith((s) => TextStyle(
-              fontSize: 12,
-              color: s.contains(WidgetState.selected)
-                  ? amber
-                  : const Color(0xFF8A8984))),
-        ),
-        inputDecorationTheme: const InputDecorationTheme(
-          filled: true,
-          fillColor: Color(0xFF232428),
-          border: OutlineInputBorder(
-              borderRadius: BorderRadius.all(Radius.circular(10)),
-              borderSide: BorderSide.none),
-        ),
-      ),
+      supportedLocales: supportedLocales,
+      localizationsDelegates: localizationsDelegates,
+      theme: appTheme(),
       home: const HomeShell(),
     );
   }
@@ -183,7 +128,9 @@ class _HomeShellState extends State<HomeShell> {
     final tabs = store.enabledTabs;
     final id = tabs.contains(_tabId) ? _tabId! : tabs.first;
     final index = tabs.indexOf(id);
-    final pages = [for (final t in tabs) KeyedSubtree(key: ValueKey(t), child: _page(t))];
+    final pages = [
+      for (final t in tabs) KeyedSubtree(key: ValueKey(t), child: _page(t))
+    ];
     final body = IndexedStack(index: index, children: pages);
     void select(int i) => setState(() => _tabId = tabs[i]);
 

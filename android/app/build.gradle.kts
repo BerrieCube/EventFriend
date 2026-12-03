@@ -31,6 +31,23 @@ android {
         versionName = flutter.versionName
     }
 
+    // Twee apps uit dezelfde code: EventFriend (alles) en NoteFriend (alleen
+    // notities, startpunt lib/main_notes.dart). Elk een eigen pakketnaam,
+    // zodat ze naast elkaar op de telefoon kunnen staan.
+    flavorDimensions += "app"
+    productFlavors {
+        create("eventfriend") {
+            dimension = "app"
+            applicationId = "nl.eventfriend.eventfriend"
+            manifestPlaceholders["appLabel"] = "EventFriend"
+        }
+        create("notefriend") {
+            dimension = "app"
+            applicationId = "nl.eventfriend.notefriend"
+            manifestPlaceholders["appLabel"] = "NoteFriend"
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

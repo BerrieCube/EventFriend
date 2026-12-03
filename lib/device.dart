@@ -8,9 +8,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:home_widget/home_widget.dart';
+import 'package:installed_apps/installed_apps.dart';
 import 'package:timezone/data/latest_10y.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'app_mode.dart';
 import 'format.dart';
 import 'note_text.dart';
 import 'store.dart';
@@ -69,16 +71,42 @@ class DeviceIntegration {
 
   Future<void> refresh() async {
     if (!supported) return;
-    await _refreshLockscreen();
-    await _refreshReminders();
-    await _refreshWidgets();
+    final notes = await handlesNotes();
+    await _refreshLockscreen(notes);
+    if (!isNoteFriend) await _refreshReminders();
+    await _refreshWidgets(notes);
+  }
+
+  /// Gesynchroniseerde instelling: welke app notities op het
+  /// vergrendelscherm en de notitie-widget zet ('eventfriend'/'notefriend').
+  String get notesApp => store.pref('notesApp', 'eventfriend') as String;
+
+  /// Verzorgt deze app de notities op vergrendelscherm en widget?
+  /// Ja als hij gekozen is, of als de andere app niet geïnstalleerd is
+  /// (anders zou niemand het doen).
+  Future<bool> handlesNotes() async {
+    final mine = isNoteFriend ? 'notefriend' : 'eventfriend';
+    if (notesApp == mine) return true;
+    return !await otherAppInstalled();
+  }
+
+  Future<bool> otherAppInstalled() async {
+    if (!supported) return false;
+    try {
+      return await InstalledApps.isAppInstalled(
+              isNoteFriend ? eventFriendPackage : noteFriendPackage) ??
+          false;
+    } catch (_) {
+      return false;
+    }
   }
 
   int _idFor(String noteId) => noteId.hashCode & 0x7fffffff;
 
-  Future<void> _refreshLockscreen() async {
+  Future<void> _refreshLockscreen(bool mine) async {
     if (!_ready) return;
-    final notes = store.notes.where((n) => n.lockscreen).toList();
+    final notes =
+        mine ? store.notes.where((n) => n.lockscreen).toList() : <Note>[];
     final now = <int>{};
     for (final n in notes) {
       final id = _idFor(n.id);
@@ -131,7 +159,8 @@ class DeviceIntegration {
       for (final j in store.planningJobs) {
         final at = j.start.subtract(Duration(minutes: before));
         if (at.isAfter(now) && at.isBefore(now.add(const Duration(days: 14)))) {
-          want[('rem|${j.key}|${j.start}|$before').hashCode & 0x7fffffff] = (j, at);
+          want[('rem|${j.key}|${j.start}|$before').hashCode & 0x7fffffff] =
+              (j, at);
         }
       }
     }
@@ -172,43 +201,51 @@ class DeviceIntegration {
     _scheduled.removeWhere((id) => !want.containsKey(id));
   }
 
-  Future<void> _refreshWidgets() async {
+  Future<void> _refreshWidgets(bool mine) async {
     try {
-      // Volgende klus: lopende of eerstvolgende.
-      final t = DateTime.now();
-      final next = store.planningJobs.where((j) => j.end.isAfter(t)).firstOrNull;
-      if (next == null) {
-        await HomeWidget.saveWidgetData<String>('next_title', 'Geen klussen gepland');
-        await HomeWidget.saveWidgetData<String>('next_time', '');
-        await HomeWidget.saveWidgetData<String>('next_loc', '');
-      } else {
-        final when = sameDay(next.start, t)
-            ? 'Vandaag ${hm(next.start)}–${hm(next.end)}'
-            : '${dateShort(next.start)} · ${hm(next.start)}–${hm(next.end)}';
-        await HomeWidget.saveWidgetData<String>('next_title', next.title);
-        await HomeWidget.saveWidgetData<String>('next_time', when);
-        await HomeWidget.saveWidgetData<String>('next_loc', next.location);
-      }
-      await HomeWidget.updateWidget(
-          qualifiedAndroidName: 'nl.eventfriend.eventfriend.NextJobWidget');
-
+      if (!isNoteFriend) await _refreshNextJobWidget();
+      final other = isNoteFriend ? 'EventFriend' : 'NoteFriend';
       final note = store.notes.where((n) => n.widget).firstOrNull;
       await HomeWidget.saveWidgetData<String>(
           'note_title',
-          note == null
+          note == null || !mine
               ? 'Notitie'
               : (note.title.trim().isNotEmpty
                   ? note.title.trim()
                   : (note.jobTitle ?? 'Notitie')));
       await HomeWidget.saveWidgetData<String>(
           'note_text',
-          (note == null ? null : withoutChecked(note.text)) ??
-              'Open een notitie in EventFriend en zet "Op widget" aan.');
+          !mine
+              ? 'De notitie-widget wordt nu verzorgd door $other. '
+                  'Gebruik die widget, of kies $appName in de instellingen.'
+              : (note == null ? null : withoutChecked(note.text)) ??
+                  'Open een notitie in $appName en zet "Op widget" aan.');
       await HomeWidget.updateWidget(
           qualifiedAndroidName: 'nl.eventfriend.eventfriend.NoteWidget');
     } catch (e) {
       debugPrint('Widgets bijwerken mislukt: $e');
     }
+  }
+
+  /// Volgende klus: lopende of eerstvolgende.
+  Future<void> _refreshNextJobWidget() async {
+    final t = DateTime.now();
+    final next = store.planningJobs.where((j) => j.end.isAfter(t)).firstOrNull;
+    if (next == null) {
+      await HomeWidget.saveWidgetData<String>(
+          'next_title', 'Geen klussen gepland');
+      await HomeWidget.saveWidgetData<String>('next_time', '');
+      await HomeWidget.saveWidgetData<String>('next_loc', '');
+    } else {
+      final when = sameDay(next.start, t)
+          ? 'Vandaag ${hm(next.start)}–${hm(next.end)}'
+          : '${dateShort(next.start)} · ${hm(next.start)}–${hm(next.end)}';
+      await HomeWidget.saveWidgetData<String>('next_title', next.title);
+      await HomeWidget.saveWidgetData<String>('next_time', when);
+      await HomeWidget.saveWidgetData<String>('next_loc', next.location);
+    }
+    await HomeWidget.updateWidget(
+        qualifiedAndroidName: 'nl.eventfriend.eventfriend.NextJobWidget');
   }
 }
 

@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- NoteFriend: geen klussen, dus geen widget "volgende klus". -->
+    <application>
+        <receiver android:name=".NextJobWidget" tools:node="remove" />
+    </application>
+</manifest>

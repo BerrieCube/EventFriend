@@ -11,6 +11,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'app_mode.dart';
 import 'config.dart';
 import 'store.dart';
 
@@ -26,7 +27,18 @@ class SyncService extends ChangeNotifier {
 
   Future<void> init() async {
     try {
-      await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
+      await Supabase.initialize(
+        url: supabaseUrl,
+        anonKey: supabaseKey,
+        // Webversies van EventFriend en NoteFriend delen de browseropslag:
+        // NoteFriend bewaart zijn inlog apart, anders zitten ze elkaar
+        // bij het verversen van de sessie in de weg.
+        authOptions: isNoteFriend && kIsWeb
+            ? FlutterAuthClientOptions(
+                localStorage: SharedPreferencesLocalStorage(
+                    persistSessionKey: 'sb-notefriend-auth-token'))
+            : const FlutterAuthClientOptions(),
+      );
       _ready = true;
     } catch (e) {
       lastError = 'Supabase niet bereikbaar: $e';
@@ -89,7 +101,7 @@ class SyncService extends ChangeNotifier {
     await store.markAllDirty();
     notifyListeners();
     await run();
-    await store.syncAll();
+    if (!isNoteFriend) await store.syncAll();
   }
 
   Future<void> signOut() async {
@@ -188,6 +200,7 @@ class SyncService extends ChangeNotifier {
       final kind = r['kind'] as String;
       final id = r['id'] as String;
       newest = r['server_updated_at'] as String;
+      if (isNoteFriend && !_noteFriendWants(kind, r['data'])) continue;
       final local = dirty['$kind|$id'];
       if (local != null &&
           DateTime.parse(local).isAfter(DateTime.parse(r['updated_at']))) {
@@ -221,6 +234,17 @@ class SyncService extends ChangeNotifier {
     await store.setLastPull(newest);
     return newCalendars;
   }
+}
+
+/// NoteFriend haalt alleen notities, hun afbeeldingen, instellingen en
+/// eigen klussen op (geen agenda's, uren, documenten of klusfoto's).
+bool _noteFriendWants(String kind, dynamic data) {
+  if (!noteFriendKinds.contains(kind)) return false;
+  if (kind == 'photo' && data is Map) {
+    final key = data['jobKey'];
+    return key is String && key.startsWith('note:');
+  }
+  return true;
 }
 
 final sync = SyncService();
