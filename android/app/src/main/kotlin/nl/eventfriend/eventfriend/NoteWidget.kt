@@ -20,7 +20,7 @@ class NoteWidget : HomeWidgetProvider() {
                 setTextViewText(R.id.note_title, widgetData.getString("note_title", "Notitie"))
                 setTextViewText(
                     R.id.note_text,
-                    widgetData.getString("note_text", "Open een notitie in EventFriend en zet \"Op widget\" aan."),
+                    widgetData.getString("note_text", "Open een notitie en zet \"Op widget\" aan."),
                 )
                 setOnClickPendingIntent(
                     R.id.widget_root,

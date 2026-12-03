@@ -7,6 +7,7 @@ import 'package:flutter_quill/flutter_quill.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../app_mode.dart';
 import '../device.dart';
 import '../format.dart';
 import '../note_text.dart';
@@ -124,6 +125,14 @@ class _NoteEditorState extends State<_NoteEditor> {
   final _focus = FocusNode();
   final _scroll = ScrollController();
   late String? _jobKey = widget.note?.jobKey ?? widget.job?.key;
+
+  /// Naam van de gekoppelde klus. Is die klus op dit apparaat niet bekend
+  /// (NoteFriend kent geen agenda-klussen), dan blijft de opgeslagen naam staan.
+  String? get _jobTitle =>
+      store.job(_jobKey)?.title ??
+      (_jobKey != null && _jobKey == widget.note?.jobKey
+          ? widget.note?.jobTitle
+          : null);
   late String _space = widget.note?.space ?? widget.space;
   late bool _lock = widget.note?.lockscreen ?? false;
   late bool _widget = widget.note?.widget ?? false;
@@ -468,7 +477,7 @@ class _NoteEditorState extends State<_NoteEditor> {
     n.content = content;
     n.text = plain;
     n.jobKey = _jobKey;
-    n.jobTitle = store.job(_jobKey)?.title;
+    n.jobTitle = _jobTitle;
     n.space = _jobKey != null ? 'jobs' : (_space == 'jobs' ? 'work' : _space);
     n.lockscreen = _lock;
     n.pinned = _pinned && !_archived;
@@ -559,6 +568,11 @@ class _NoteEditorState extends State<_NoteEditor> {
                 decoration: const InputDecoration(labelText: 'Klus'),
                 items: [
                   const DropdownMenuItem(value: null, child: Text('Geen klus')),
+                  if (_jobKey != null && cur == null)
+                    DropdownMenuItem(
+                        value: _jobKey,
+                        child: Text(_jobTitle ?? 'Klus',
+                            overflow: TextOverflow.ellipsis)),
                   for (final j in jobs)
                     DropdownMenuItem(
                         value: j.key,
@@ -634,7 +648,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                     text: deltaToPlain(content),
                     content: content,
                     jobKey: _jobKey,
-                    jobTitle: store.job(_jobKey)?.title,
+                    jobTitle: _jobTitle,
                     created: now,
                     updated: now,
                     tags: List.of(_tags),
@@ -834,14 +848,21 @@ class _NoteEditorState extends State<_NoteEditor> {
                 ],
                 const SizedBox(height: 12),
                 Wrap(spacing: 6, runSpacing: 6, children: [
-                  if (job != null)
+                  if (job != null && !isNoteFriend)
                     ActionChip(
                       avatar: Icon(Icons.event_note, size: 16, color: primary),
                       label: Text('${store.clientName(job)} · ${job.title}'),
                       visualDensity: VisualDensity.compact,
                       onPressed: () => openJob(context, job.key),
+                    )
+                  else if (_jobKey != null && _jobTitle != null)
+                    // NoteFriend: alleen de klusnaam, details staan in EventFriend.
+                    Chip(
+                      avatar: Icon(Icons.event_note, size: 16, color: primary),
+                      label: Text(_jobTitle!),
+                      visualDensity: VisualDensity.compact,
                     ),
-                  if (job == null && store.notesSpace == 'all')
+                  if (_jobKey == null && store.notesSpace == 'all')
                     Chip(
                       label: Text(store.spaceName(_space)),
                       visualDensity: VisualDensity.compact,
@@ -1247,7 +1268,8 @@ class _NotesScreenState extends State<NotesScreen> {
       'archive' => n.archived,
       'notes' => !n.archived,
       'loose' => !n.archived && n.jobKey == null,
-      'jobs' => !n.archived && j != null && !j.end.isBefore(now),
+      'jobs' => !n.archived &&
+          (j != null ? !j.end.isBefore(now) : n.jobKey != null && isNoteFriend),
       'past' => !n.archived && j != null && j.end.isBefore(now),
       _ => !n.archived && n.tags.contains(_view.substring(1)),
     };
@@ -2020,6 +2042,7 @@ class NoteCard extends StatelessWidget {
     final n = note;
     final primary = Theme.of(context).colorScheme.primary;
     final job = store.job(n.jobKey);
+    final jobTitle = job?.title ?? (n.jobKey != null ? n.jobTitle : null);
     final images = store.noteImages(n.id);
     final (open, checkedCount) = n.text.trim().isEmpty
         ? (<String>[], 0)
@@ -2120,14 +2143,14 @@ class NoteCard extends StatelessWidget {
                               : '+ $checkedCount afgevinkte items',
                           style: const TextStyle(color: muted, fontSize: 12)),
                     ),
-                  if (job != null || n.tags.isNotEmpty || showSpace)
+                  if (jobTitle != null || n.tags.isNotEmpty || showSpace)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Wrap(spacing: 4, runSpacing: 4, children: [
-                        if (showSpace && job == null)
+                        if (showSpace && jobTitle == null)
                           _Tag(store.spaceName(n.space), spaceColor(n.space)),
-                        if (job != null)
-                          _Tag(job.title, primary, icon: Icons.event_note),
+                        if (jobTitle != null)
+                          _Tag(jobTitle, primary, icon: Icons.event_note),
                         for (final t in n.tags) _Tag(t, null),
                       ]),
                     ),

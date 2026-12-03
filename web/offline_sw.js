@@ -30,7 +30,9 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     for (const key of await caches.keys()) {
-      if (key !== CACHE) await caches.delete(key);
+      // Alleen eigen oude caches opruimen: NoteFriend (/notes/) draait op
+      // hetzelfde domein en heeft een eigen cache.
+      if (key !== CACHE && key.startsWith('eventfriend-')) await caches.delete(key);
     }
     await self.clients.claim();
   })());
@@ -41,6 +43,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // agenda's e.d. niet cachen
+  // NoteFriend (notes/) heeft een eigen service worker en cache.
+  if (url.pathname.startsWith(new URL('notes/', self.registration.scope).pathname)) return;
 
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);

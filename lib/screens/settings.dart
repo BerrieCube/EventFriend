@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_mode.dart';
 import '../format.dart';
 import '../store.dart';
 import '../sync.dart';
@@ -25,8 +26,11 @@ class SettingsScreen extends StatelessWidget {
             children: [
               Card(
                 child: ListTile(
-                  leading: Icon(u == null ? Icons.cloud_off : Icons.cloud_done_outlined,
-                      color: u == null ? muted : Theme.of(context).colorScheme.primary),
+                  leading: Icon(
+                      u == null ? Icons.cloud_off : Icons.cloud_done_outlined,
+                      color: u == null
+                          ? muted
+                          : Theme.of(context).colorScheme.primary),
                   title: const Text('Account en synchroniseren'),
                   subtitle: Text(u == null
                       ? 'Niet ingelogd: gegevens staan alleen op dit apparaat'
@@ -36,29 +40,31 @@ class SettingsScreen extends StatelessWidget {
                       MaterialPageRoute(builder: (_) => const AccountScreen())),
                 ),
               ),
-              const SizedBox(height: 8),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.event_available_outlined),
-                  title: const Text('Agenda\'s'),
-                  subtitle: Text('${store.calendars.length} gekoppeld'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const CalendarsScreen())),
+              if (!isNoteFriend) ...[
+                const SizedBox(height: 8),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.event_available_outlined),
+                    title: const Text('Agenda\'s'),
+                    subtitle: Text('${store.calendars.length} gekoppeld'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => const CalendarsScreen())),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.tab_outlined),
-                  title: const Text('Tabs'),
-                  subtitle: Text(
-                      '${store.enabledTabs.length} van ${Store.allTabs.length} aan · op dit apparaat'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => const TabsSettingsScreen())),
+                const SizedBox(height: 8),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.tab_outlined),
+                    title: const Text('Tabs'),
+                    subtitle: Text(
+                        '${store.enabledTabs.length} van ${Store.allTabs.length} aan · op dit apparaat'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => const TabsSettingsScreen())),
+                  ),
                 ),
-              ),
+              ],
               const SizedBox(height: 8),
               Card(
                 child: ListTile(
@@ -71,54 +77,61 @@ class SettingsScreen extends StatelessWidget {
                       builder: (_) => const NotesSettingsScreen())),
                 ),
               ),
-              const SizedBox(height: 8),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.home_outlined),
-                  title: const Text('Thuisadres'),
-                  subtitle: Text(store.homeAddress.isEmpty
-                      ? 'Nog niet ingevuld (voor kilometers berekenen)'
-                      : store.homeAddress),
-                  trailing: const Icon(Icons.edit_outlined),
-                  onTap: () => askHomeAddress(context),
-                ),
-              ),
               if (device.supported) ...[
+                const SizedBox(height: 8),
+                const _NotesAppCard(),
+              ],
+              if (!isNoteFriend) ...[
                 const SizedBox(height: 8),
                 Card(
                   child: ListTile(
-                    leading: const Icon(Icons.alarm),
-                    title: const Text('Calltime-herinnering'),
-                    subtitle: const Text('Melding vóór de start van elke klus'),
-                    trailing: DropdownButton<int>(
-                      value: store.reminderMinutes,
-                      underline: const SizedBox(),
-                      items: [
-                        for (final m in const [0, 30, 60, 90, 120, 180, 240])
-                          DropdownMenuItem(
-                              value: m,
-                              child: Text(m == 0
-                                  ? 'Uit'
-                                  : m < 60
-                                      ? '$m min'
-                                      : '${nf(m / 60, m % 60 == 0 ? 0 : 1)} uur')),
-                      ],
-                      onChanged: (m) async {
-                        if (m == null) return;
-                        if (m > 0 && !await device.requestPermission()) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                    content: Text(
-                                        'Sta meldingen toe voor EventFriend in de Android-instellingen.')));
-                          }
-                          return;
-                        }
-                        await store.setPref('reminder', m);
-                      },
-                    ),
+                    leading: const Icon(Icons.home_outlined),
+                    title: const Text('Thuisadres'),
+                    subtitle: Text(store.homeAddress.isEmpty
+                        ? 'Nog niet ingevuld (voor kilometers berekenen)'
+                        : store.homeAddress),
+                    trailing: const Icon(Icons.edit_outlined),
+                    onTap: () => askHomeAddress(context),
                   ),
                 ),
+                if (device.supported) ...[
+                  const SizedBox(height: 8),
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.alarm),
+                      title: const Text('Calltime-herinnering'),
+                      subtitle:
+                          const Text('Melding vóór de start van elke klus'),
+                      trailing: DropdownButton<int>(
+                        value: store.reminderMinutes,
+                        underline: const SizedBox(),
+                        items: [
+                          for (final m in const [0, 30, 60, 90, 120, 180, 240])
+                            DropdownMenuItem(
+                                value: m,
+                                child: Text(m == 0
+                                    ? 'Uit'
+                                    : m < 60
+                                        ? '$m min'
+                                        : '${nf(m / 60, m % 60 == 0 ? 0 : 1)} uur')),
+                        ],
+                        onChanged: (m) async {
+                          if (m == null) return;
+                          if (m > 0 && !await device.requestPermission()) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                      content: Text(
+                                          'Sta meldingen toe voor $appName in de Android-instellingen.')));
+                            }
+                            return;
+                          }
+                          await store.setPref('reminder', m);
+                        },
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ],
           );
@@ -126,6 +139,44 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Welke app (EventFriend of NoteFriend) de notities op het vergrendelscherm
+/// en de notitie-widget zet. Gesynchroniseerd, zodat beide apps het weten.
+class _NotesAppCard extends StatelessWidget {
+  const _NotesAppCard();
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<bool>(
+        future: device.otherAppInstalled(),
+        builder: (context, snap) {
+          final other = snap.data ?? false;
+          return Card(
+            child: ListTile(
+              leading: const Icon(Icons.lock_outline),
+              title: const Text('Vergrendelscherm en widget'),
+              subtitle: Text(other
+                  ? 'Welke app vastgezette notities toont (EventFriend en NoteFriend staan allebei op dit apparaat)'
+                  : 'Alleen $appName staat op dit apparaat, dus $appName toont ze'),
+              trailing: DropdownButton<String>(
+                value: device.notesApp,
+                underline: const SizedBox(),
+                items: const [
+                  DropdownMenuItem(
+                      value: 'eventfriend', child: Text('EventFriend')),
+                  DropdownMenuItem(
+                      value: 'notefriend', child: Text('NoteFriend')),
+                ],
+                onChanged: (v) async {
+                  if (v == null) return;
+                  await store.setPref('notesApp', v);
+                  await device.refresh();
+                },
+              ),
+            ),
+          );
+        },
+      );
 }
 
 class AccountScreen extends StatefulWidget {
@@ -182,7 +233,8 @@ class _AccountScreenState extends State<AccountScreen> {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Ingelogd als', style: TextStyle(color: muted)),
+                        const Text('Ingelogd als',
+                            style: TextStyle(color: muted)),
                         Text(u.email ?? '',
                             style: const TextStyle(
                                 fontSize: 17, fontWeight: FontWeight.w600)),
@@ -198,7 +250,8 @@ class _AccountScreenState extends State<AccountScreen> {
                             padding: const EdgeInsets.only(top: 8),
                             child: Text(sync.lastError!,
                                 style: TextStyle(
-                                    color: Theme.of(context).colorScheme.error)),
+                                    color:
+                                        Theme.of(context).colorScheme.error)),
                           ),
                       ]),
                 ),
@@ -254,7 +307,8 @@ class _AccountScreenState extends State<AccountScreen> {
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: Text(_msg!,
-                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
               ),
             const SizedBox(height: 16),
             SizedBox(
@@ -279,7 +333,6 @@ class _AccountScreenState extends State<AccountScreen> {
     );
   }
 }
-
 
 /// Tabs aan/uit zetten (per apparaat).
 class TabsSettingsScreen extends StatelessWidget {

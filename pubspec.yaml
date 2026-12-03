@@ -38,6 +38,9 @@ dev_dependencies:
     sdk: flutter
 
 flutter:
+  # Android heeft twee varianten (eventfriend, notefriend); zonder --flavor
+  # wordt EventFriend gebouwd.
+  default-flavor: eventfriend
   uses-material-design: true
   assets:
     - assets/fonts/

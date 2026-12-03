@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:http/http.dart' as http;
 
+import 'app_mode.dart';
 import 'ical.dart';
 
 String newId() =>
@@ -441,17 +442,21 @@ class Store extends ChangeNotifier {
 
   Future<void> init() async {
     await Hive.initFlutter();
-    _cals = await Hive.openBox('calendars');
-    _jobs = await Hive.openBox('jobs');
-    _notes = await Hive.openBox('notes');
-    _photos = await Hive.openBox('photos');
-    _hours = await Hive.openBox('hours');
-    _calc = await Hive.openBox('calc');
-    _sync = await Hive.openBox('sync');
-    _docs = await Hive.openBox('docs');
-    _apps = await Hive.openBox('apps');
-    _meta = await Hive.openBox('jobmeta');
-    _prefs = await Hive.openBox('prefs');
+    // Op het web delen EventFriend en NoteFriend hetzelfde domein (en dus
+    // dezelfde browseropslag). NoteFriend krijgt daar eigen databases.
+    final p = isNoteFriend && kIsWeb ? 'nf_' : '';
+    Future<Box> open(String name) => Hive.openBox('$p$name');
+    _cals = await open('calendars');
+    _jobs = await open('jobs');
+    _notes = await open('notes');
+    _photos = await open('photos');
+    _hours = await open('hours');
+    _calc = await open('calc');
+    _sync = await open('sync');
+    _docs = await open('docs');
+    _apps = await open('apps');
+    _meta = await open('jobmeta');
+    _prefs = await open('prefs');
     await _repairHours();
   }
 
