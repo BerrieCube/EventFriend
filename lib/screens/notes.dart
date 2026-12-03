@@ -184,9 +184,8 @@ class _NoteEditorState extends State<_NoteEditor> {
 
   /// Haalt afgevinkte regels uit [ops] (naar [_checked]) en geeft de rest.
   List<Map<String, dynamic>> _splitChecked(List ops) {
-    final lines = splitLines(ops);
-    _checked.addAll(lines.where((l) => l.isChecked));
-    final rest = lines.where((l) => !l.isChecked).toList();
+    final (rest, checked) = splitCheckedGroups(splitLines(ops));
+    _checked.addAll(checked);
     return joinLines(rest.isEmpty ? [NoteLine([], null)] : rest);
   }
 
@@ -209,8 +208,11 @@ class _NoteEditorState extends State<_NoteEditor> {
   /// Net afgevinkt in de editor: naar het blok "afgevinkte items".
   void _onChange() {
     if (_moving) return;
+    // Alleen afgevinkte hoofditems verhuizen; sub-items blijven staan.
     final hasChecked = _docOps.any((o) =>
-        o['attributes'] is Map && (o['attributes'] as Map)['list'] == 'checked');
+        o['attributes'] is Map &&
+        (o['attributes'] as Map)['list'] == 'checked' &&
+        (o['attributes'] as Map)['indent'] == null);
     if (!hasChecked) return;
     Future.microtask(() {
       if (!mounted) return;
@@ -224,15 +226,26 @@ class _NoteEditorState extends State<_NoteEditor> {
 
   /// Afgevinkt item terugzetten: na het laatste open checklist-item.
   void _uncheck(int i) {
-    final l = _checked.removeAt(i)..setChecked(false);
+    // Hele groep (hoofditem + sub-items) terugzetten.
+    var start = i;
+    while (start > 0 && _checked[start].indent > 0) {
+      start--;
+    }
+    final end = groupEnd(_checked, start);
+    final group = _checked.sublist(start, end);
+    _checked.removeRange(start, end);
+    for (final l in group) {
+      if (l.isCheckItem) l.setChecked(false);
+    }
     final lines = splitLines(_docOps);
-    var at = lines.lastIndexWhere((x) => x.isCheckItem) + 1;
-    if (at == 0) {
+    final last = lines.lastIndexWhere((x) => x.isCheckItem);
+    var at = last < 0 ? 0 : groupEnd(lines, last);
+    if (last < 0) {
       at = lines.isNotEmpty && lines.last.plain.trim().isEmpty
           ? lines.length - 1
           : lines.length;
     }
-    lines.insert(at, l);
+    lines.insertAll(at, group);
     _setDoc(joinLines(lines));
     setState(() {});
   }
@@ -313,14 +326,20 @@ class _NoteEditorState extends State<_NoteEditor> {
     );
   }
 
-  /// Regel [from] naar de plek van regel [to].
+  /// Regel [from] (met zijn sub-items) naar de plek van regel [to].
   void _moveLine(int from, int to) {
     final lines = splitLines(_docOps);
     if (from < 0 || from >= lines.length || to < 0 || to >= lines.length) {
       return;
     }
-    final l = lines.removeAt(from);
-    lines.insert(to.clamp(0, lines.length), l);
+    final end = groupEnd(lines, from);
+    if (to >= from && to < end) return; // op zichzelf of eigen sub-item
+    final group = lines.sublist(from, end);
+    lines.removeRange(from, end);
+    final at = to > from
+        ? groupEnd(lines, to - group.length) // omlaag: na de groep eronder
+        : to; // omhoog: vóór het doel
+    lines.insertAll(at.clamp(0, lines.length), group);
     _setDoc(joinLines(lines));
     setState(() {});
   }
@@ -790,6 +809,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                   if (_showChecked) ...[
                     for (var i = 0; i < _checked.length; i++)
                       Row(children: [
+                        SizedBox(width: 24.0 * _checked[i].indent),
                         Checkbox(
                           value: true,
                           visualDensity: VisualDensity.compact,
@@ -881,6 +901,14 @@ class _NoteEditorState extends State<_NoteEditor> {
                     isSelected: _format,
                     icon: const Icon(Icons.text_format),
                     onPressed: () => setState(() => _format = !_format)),
+                IconButton(
+                    tooltip: 'Inspringen (sub-item)',
+                    icon: const Icon(Icons.format_indent_increase),
+                    onPressed: () => _quill.indentSelection(true)),
+                IconButton(
+                    tooltip: 'Terug inspringen',
+                    icon: const Icon(Icons.format_indent_decrease),
+                    onPressed: () => _quill.indentSelection(false)),
                 IconButton(
                     tooltip: 'Checklist',
                     icon: const Icon(Icons.check_box_outlined),
@@ -1993,17 +2021,20 @@ class NoteCard extends StatelessWidget {
     final primary = Theme.of(context).colorScheme.primary;
     final job = store.job(n.jobKey);
     final images = store.noteImages(n.id);
-    final all = n.text.trim().isEmpty ? <String>[] : n.text.trim().split('\n');
-    final checkedCount = all.where((l) => l.startsWith('☑')).length;
-    final open = all.where((l) => !l.startsWith('☑')).toList();
+    final (open, checkedCount) = n.text.trim().isEmpty
+        ? (<String>[], 0)
+        : openPlainLines(n.text.trim());
     final lines = open.take(10).toList();
     final more = open.length > 10;
 
-    Widget line(String l) {
+    Widget line(String raw) {
+      final l = raw.trimLeft();
+      final indent = (raw.length - l.length) / 2;
       final checked = l.startsWith('☑');
       final open = l.startsWith('☐');
       if (checked || open) {
         return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 14.0 * indent),
           Padding(
             padding: const EdgeInsets.only(top: 2, right: 6),
             child: Icon(
