@@ -294,4 +294,27 @@ void main() {
       DateTime(2027, 1, 29, 9),
     ]);
   });
+
+  test('checklist met sub-items', () {
+    String item(String t, {bool c = false, int ind = 0}) =>
+        '{"insert":"$t"},{"insert":"\\n","attributes":{"list":"${c ? 'checked' : 'unchecked'}"${ind > 0 ? ',"indent":$ind' : ''}}}';
+    final d = '[${item('Camera')},${item('Statief', ind: 1)},'
+        '${item('Accu', ind: 1)},${item('Kabels')}]';
+    expect(deltaToPlain(d), '☐ Camera\n  ☐ Statief\n  ☐ Accu\n☐ Kabels');
+    // Sub-item afvinken: blijft op zijn plek.
+    final a = setLineChecked(d, 2, true);
+    expect(deltaToPlain(a), '☐ Camera\n  ☐ Statief\n  ☑ Accu\n☐ Kabels');
+    // Hoofditem afvinken: gaat met sub-items naar het einde, alles afgevinkt.
+    final b = setLineChecked(a, 0, true);
+    expect(deltaToPlain(b), '☐ Kabels\n☑ Camera\n  ☑ Statief\n  ☑ Accu');
+    // Op kaart/melding: afgevinkte groep weg.
+    expect(withoutChecked(deltaToPlain(b)), '☐ Kabels\n+ 3 afgevinkt');
+    expect(openPlainLines(deltaToPlain(a)).$1,
+        ['☐ Camera', '  ☐ Statief', '  ☑ Accu', '☐ Kabels']);
+    // Terugzetten: hele groep weer open, na het laatste open item.
+    final c = setLineChecked(b, 1, false);
+    expect(deltaToPlain(c), '☐ Kabels\n☐ Camera\n  ☐ Statief\n  ☐ Accu');
+    // Afgevinkte verwijderen: alleen de afgevinkte groep.
+    expect(deltaToPlain(removeCheckedLines(b)), '☐ Kabels');
+  });
 }

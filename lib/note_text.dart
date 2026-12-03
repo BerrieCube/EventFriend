@@ -70,6 +70,7 @@ class NoteLine {
   NoteLine(this.ops, this.attrs);
 
   String? get list => attrs?['list'] as String?;
+  int get indent => (attrs?['indent'] as num?)?.toInt() ?? 0;
   bool get isChecked => list == 'checked';
   bool get isUnchecked => list == 'unchecked';
   bool get isCheckItem => isChecked || isUnchecked;
@@ -136,31 +137,92 @@ List<NoteLine> linesOf(String? deltaJson) {
   }
 }
 
-/// Vinkt regel [index] af of aan; afgevinkte regels gaan naar het einde
-/// (zoals in Keep), teruggezette regels na het laatste open item.
+/// Einde (exclusief) van de groep die bij regel [i] begint: de regel zelf
+/// plus alle direct volgende regels die dieper zijn ingesprongen.
+int groupEnd(List<NoteLine> lines, int i) {
+  var j = i + 1;
+  while (j < lines.length && lines[j].indent > lines[i].indent) {
+    j++;
+  }
+  return j;
+}
+
+/// Vinkt regel [index] af of aan, zoals in Keep:
+/// - een hoofditem gaat met zijn sub-items naar het einde (afgevinkt) of
+///   terug na het laatste open item (allemaal weer open);
+/// - een sub-item onder een open hoofditem blijft op zijn plek.
 String setLineChecked(String deltaJson, int index, bool checked) {
   final lines = linesOf(deltaJson);
   if (index < 0 || index >= lines.length) return deltaJson;
-  final l = lines.removeAt(index)..setChecked(checked);
+  if (lines[index].indent > 0) {
+    lines[index].setChecked(checked);
+    return jsonEncode(joinLines(lines));
+  }
+  final end = groupEnd(lines, index);
+  final group = lines.sublist(index, end);
+  lines.removeRange(index, end);
+  for (final l in group) {
+    if (l.isCheckItem || l == group.first) l.setChecked(checked);
+  }
   if (checked) {
-    lines.add(l);
+    lines.addAll(group);
   } else {
-    final lastOpen = lines.lastIndexWhere((x) => !x.isChecked);
-    lines.insert(lastOpen + 1, l);
+    final lastOpen = lines.lastIndexWhere((x) => x.isCheckItem && !x.isChecked);
+    final at = lastOpen < 0 ? 0 : groupEnd(lines, lastOpen);
+    lines.insertAll(at, group);
   }
   return jsonEncode(joinLines(lines));
 }
 
+/// Afgevinkte hoofditems (met hun sub-items) uit [lines] halen.
+/// Geeft (overige regels, afgevinkte regels).
+(List<NoteLine>, List<NoteLine>) splitCheckedGroups(List<NoteLine> lines) {
+  final rest = <NoteLine>[], checked = <NoteLine>[];
+  var i = 0;
+  while (i < lines.length) {
+    final l = lines[i];
+    if (l.isChecked && l.indent == 0) {
+      final end = groupEnd(lines, i);
+      for (final c in lines.sublist(i, end)) {
+        if (c.isCheckItem) c.setChecked(true);
+        checked.add(c);
+      }
+      i = end;
+    } else {
+      rest.add(l);
+      i++;
+    }
+  }
+  return (rest, checked);
+}
+
 /// Verwijdert alle afgevinkte regels.
-String removeCheckedLines(String deltaJson) => jsonEncode(
-    joinLines(linesOf(deltaJson).where((l) => !l.isChecked).toList()));
+String removeCheckedLines(String deltaJson) =>
+    jsonEncode(joinLines(splitCheckedGroups(linesOf(deltaJson)).$1));
+
+/// Platte-tekstregels zonder afgevinkte hoofditems (en hun sub-items).
+/// Geeft (open regels, aantal weggelaten regels).
+(List<String>, int) openPlainLines(String plain) {
+  final out = <String>[];
+  var hidden = 0;
+  var skipping = false;
+  for (final l in plain.split('\n')) {
+    final indented = l.startsWith(' ');
+    if (!indented) skipping = l.startsWith('☑');
+    if (skipping) {
+      hidden++;
+    } else {
+      out.add(l);
+    }
+  }
+  return (out, hidden);
+}
 
 /// Platte tekst zonder afgevinkte checklist-items (voor melding en widget),
 /// met onderaan hoeveel er zijn afgevinkt.
 String withoutChecked(String plain) {
-  final lines = plain.split('\n');
-  final checked = lines.where((l) => l.trimLeft().startsWith('☑')).length;
-  final open = lines.where((l) => !l.trimLeft().startsWith('☑')).join('\n').trimRight();
-  if (checked == 0) return open;
-  return '${open.isEmpty ? '' : '$open\n'}+ $checked afgevinkt';
+  final (open, checked) = openPlainLines(plain);
+  final text = open.join('\n').trimRight();
+  if (checked == 0) return text;
+  return '${text.isEmpty ? '' : '$text\n'}+ $checked afgevinkt';
 }

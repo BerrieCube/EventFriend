@@ -667,6 +667,15 @@ class Store extends ChangeNotifier {
         .toList();
   }
 
+  /// Klussen van vandaag die nog bezig zijn of hooguit een uur geleden
+  /// zijn afgelopen (daarna verdwijnen ze uit "Klus vandaag").
+  List<Job> get todayJobs {
+    final now = DateTime.now();
+    return jobsOn(now)
+        .where((j) => j.end.add(const Duration(hours: 1)).isAfter(now))
+        .toList();
+  }
+
   Future<void> saveManualJob(Job j) => _put('job', j.key, j.toMap());
 
   Future<void> deleteJob(String key) => _del('job', key);

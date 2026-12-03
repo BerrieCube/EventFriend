@@ -412,9 +412,12 @@ class _Block extends StatelessWidget {
       case 'clock':
         return const _ClockBlock();
       case 'today':
-        final jobs = store.jobsOn(now);
+        final jobs = store.todayJobs;
         return _JobBlock(
-            label: 'Vandaag', job: jobs.firstOrNull, empty: 'Geen klus vandaag',
+            label: 'Vandaag', job: jobs.firstOrNull,
+            empty: store.jobsOn(now).isEmpty
+                ? 'Geen klus vandaag'
+                : 'Klus van vandaag zit erop',
             more: jobs.length - 1);
       case 'next':
         // Eerste klus op een volgende dag (vandaag staat in 'Klus vandaag').
@@ -781,19 +784,27 @@ class _NoteBlock extends StatelessWidget {
       );
     }
     final lines = n.content != null ? linesOf(n.content) : <NoteLine>[];
-    final open = <(int, NoteLine)>[
-      for (var i = 0; i < lines.length; i++)
-        if (!lines[i].isChecked) (i, lines[i])
-    ];
-    final checked = lines.where((l) => l.isChecked).length;
-    final plainLines = n.content == null
-        ? n.text.split('\n').where((l) => !l.startsWith('☑')).take(10).toList()
-        : null;
+    // Afgevinkte hoofditems (met sub-items) verbergen; afgevinkte
+    // sub-items onder een open hoofditem blijven zichtbaar.
+    final open = <(int, NoteLine)>[];
+    var checked = 0;
+    for (var i = 0; i < lines.length;) {
+      if (lines[i].isChecked && lines[i].indent == 0) {
+        final end = groupEnd(lines, i);
+        checked += end - i;
+        i = end;
+      } else {
+        open.add((i, lines[i]));
+        i++;
+      }
+    }
+    final plainLines =
+        n.content == null ? openPlainLines(n.text).$1.take(10).toList() : null;
 
-    Future<void> toggle(int index) async {
+    Future<void> toggle(int index, bool value) async {
       final c = n.content;
       if (c == null) return;
-      n.content = setLineChecked(c, index, true);
+      n.content = setLineChecked(c, index, value);
       n.text = deltaToPlain(n.content);
       await store.saveNote(n);
     }
@@ -823,16 +834,28 @@ class _NoteBlock extends StatelessWidget {
                 Text(l, maxLines: 3, overflow: TextOverflow.ellipsis)
             else
               for (final (i, l) in open.take(12))
-                l.isUnchecked
+                l.isCheckItem
                     ? InkWell(
-                        onTap: () => toggle(i),
+                        onTap: () => toggle(i, !l.isChecked),
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          padding: EdgeInsets.only(
+                              left: 22.0 * l.indent, top: 2, bottom: 2),
                           child: Row(children: [
-                            const Icon(Icons.check_box_outline_blank,
-                                size: 20, color: muted),
+                            Icon(
+                                l.isChecked
+                                    ? Icons.check_box
+                                    : Icons.check_box_outline_blank,
+                                size: 20,
+                                color: muted),
                             const SizedBox(width: 8),
-                            Expanded(child: Text(l.plain)),
+                            Expanded(
+                                child: Text(l.plain,
+                                    style: l.isChecked
+                                        ? const TextStyle(
+                                            color: muted,
+                                            decoration:
+                                                TextDecoration.lineThrough)
+                                        : null)),
                           ]),
                         ),
                       )

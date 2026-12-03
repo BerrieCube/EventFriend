@@ -44,7 +44,7 @@ class _TodayScreenState extends State<TodayScreen> {
         actions: const [SettingsAction()],
       ),
       body: StoreBuilder(builder: (context) {
-        final today = store.jobsOn(now);
+        final today = store.todayJobs;
         final tomorrowDay = DateTime(now.year, now.month, now.day + 1);
         // Klussen die morgen beginnen (meerdaagse van vandaag staan al boven).
         final tomorrow = store
@@ -82,10 +82,12 @@ class _TodayScreenState extends State<TodayScreen> {
                   ),
                 )
               else if (today.isEmpty)
-                const Card(
+                Card(
                   child: EmptyHint(
                       icon: Icons.free_breakfast_outlined,
-                      title: 'Geen klus vandaag',
+                      title: store.jobsOn(now).isEmpty
+                          ? 'Geen klus vandaag'
+                          : 'Klus van vandaag zit erop',
                       body: 'Hieronder zie je wat er aankomt.'),
                 ),
               for (final j in today) ...[
