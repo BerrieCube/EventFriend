@@ -1862,7 +1862,12 @@ class _CreateBar extends StatelessWidget {
         ),
       ),
     );
-    return bottom ? SafeArea(top: false, child: bar) : bar;
+    // Onderaan: de balkkleur loopt door onder de (doorzichtige)
+    // Android-navigatiebalk.
+    return bottom
+        ? Material(
+            color: _cardColor, child: SafeArea(top: false, child: bar))
+        : bar;
   }
 }
 

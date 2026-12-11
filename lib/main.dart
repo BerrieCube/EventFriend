@@ -16,6 +16,7 @@ import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  applySystemBars();
   await store.init();
   await sync.init();
   unawaited(device.init());
@@ -41,6 +42,7 @@ class EventFriendApp extends StatelessWidget {
       localizationsDelegates: localizationsDelegates,
       theme: appTheme(),
       scrollBehavior: const AppScrollBehavior(),
+      builder: withSystemBars,
       home: const HomeShell(),
     );
   }
@@ -137,9 +139,17 @@ class _HomeShellState extends State<HomeShell> {
     // animatie álle tabbladen opnieuw door, ook als de notitie-editor
     // erbovenop ligt: dat gaf het haperen in EventFriend.
     final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
-    final mq = MediaQuery.of(context);
+    final full = MediaQuery.of(context);
+    final keyboardOpen = isCurrent && full.viewInsets.bottom > 0;
+    final wideLayout = full.size.width >= 800;
+    // Staat de tabbalk onderaan in beeld, dan neemt die de ruimte van de
+    // Android-navigatiebalk al voor zijn rekening: het tabblad zelf hoeft
+    // daar dan geen extra afstand voor te houden.
+    final navShown = !wideLayout && tabs.length >= 2 && !keyboardOpen;
+    final mq = navShown
+        ? full.removePadding(removeBottom: true).removeViewPadding(removeBottom: true)
+        : full;
     final calm = mq.removeViewInsets(removeBottom: true);
-    final keyboardOpen = isCurrent && mq.viewInsets.bottom > 0;
     final pages = [
       for (var i = 0; i < tabs.length; i++)
         TickerMode(
@@ -203,7 +213,7 @@ class _HomeShellState extends State<HomeShell> {
       body: body,
       // Tijdens typen de tabbalk verbergen (zoals veel apps): het tabblad
       // loopt dan tot onderaan en het toetsenbord past er precies onder.
-      bottomNavigationBar: tabs.length < 2 || keyboardOpen
+      bottomNavigationBar: !navShown
           ? null
           : NavigationBar(
               selectedIndex: index,
