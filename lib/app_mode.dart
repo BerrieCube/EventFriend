@@ -20,3 +20,8 @@ const noteFriendPackage = 'nl.eventfriend.notefriend';
 /// documenten e.d. blijven in EventFriend. Eigen klussen komen mee,
 /// zodat je een notitie aan een klus kunt koppelen.
 const noteFriendKinds = {'note', 'photo', 'setting', 'job'};
+
+/// Versienummer, bij het bouwen meegegeven met --dart-define=APP_VERSION=…
+/// (GitHub Actions: 0.1.<run>). Lokaal gebouwd: "ontwikkelversie".
+const appVersion =
+    String.fromEnvironment('APP_VERSION', defaultValue: 'ontwikkelversie');

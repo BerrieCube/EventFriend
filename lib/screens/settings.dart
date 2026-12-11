@@ -132,6 +132,11 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ],
               ],
+              const SizedBox(height: 24),
+              Center(
+                child: Text('$appName · versie $appVersion',
+                    style: const TextStyle(color: muted, fontSize: 12)),
+              ),
             ],
           );
         },

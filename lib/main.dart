@@ -115,6 +115,8 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  final _pages = <String, Widget>{};
+
   Widget _page(String id) => switch (id) {
         'dashboard' => const DashboardScreen(),
         'today' => TodayScreen(onOpenJobs: () => _go('jobs')),
@@ -129,8 +131,27 @@ class _HomeShellState extends State<HomeShell> {
     final tabs = store.enabledTabs;
     final id = tabs.contains(_tabId) ? _tabId! : tabs.first;
     final index = tabs.indexOf(id);
+    // Alle tabbladen blijven bewaard (IndexedStack), maar alleen het
+    // zichtbare tabblad krijgt het toetsenbord (viewInsets) door en mag
+    // animeren. Anders rekent Flutter bij elk beeld van de toetsenbord-
+    // animatie álle tabbladen opnieuw door, ook als de notitie-editor
+    // erbovenop ligt: dat gaf het haperen in EventFriend.
+    final isCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    final mq = MediaQuery.of(context);
+    final calm = mq.removeViewInsets(removeBottom: true);
+    final keyboardOpen = isCurrent && mq.viewInsets.bottom > 0;
     final pages = [
-      for (final t in tabs) KeyedSubtree(key: ValueKey(t), child: _page(t))
+      for (var i = 0; i < tabs.length; i++)
+        TickerMode(
+          key: ValueKey(tabs[i]),
+          enabled: i == index && isCurrent,
+          child: MediaQuery(
+            data: i == index && isCurrent ? mq : calm,
+            // Zelfde widget-object hergebruiken: dan bouwt Flutter het
+            // tabblad niet opnieuw op als alleen het toetsenbord beweegt.
+            child: _pages[tabs[i]] ??= _page(tabs[i]),
+          ),
+        ),
     ];
     final body = IndexedStack(index: index, children: pages);
     void select(int i) => setState(() => _tabId = tabs[i]);
@@ -140,6 +161,8 @@ class _HomeShellState extends State<HomeShell> {
       // Laptop/tablet: navigatie aan de zijkant.
       final extended = MediaQuery.sizeOf(context).width >= 1100;
       return Scaffold(
+        // Het tabblad zelf houdt rekening met het toetsenbord.
+        resizeToAvoidBottomInset: false,
         body: Row(children: [
           NavigationRail(
             selectedIndex: index,
@@ -176,8 +199,11 @@ class _HomeShellState extends State<HomeShell> {
       );
     }
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       body: body,
-      bottomNavigationBar: tabs.length < 2
+      // Tijdens typen de tabbalk verbergen (zoals veel apps): het tabblad
+      // loopt dan tot onderaan en het toetsenbord past er precies onder.
+      bottomNavigationBar: tabs.length < 2 || keyboardOpen
           ? null
           : NavigationBar(
               selectedIndex: index,

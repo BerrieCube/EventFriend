@@ -589,7 +589,8 @@ class _ClockBlockState extends State<_ClockBlock> {
   void initState() {
     super.initState();
     _t = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
+      // Alleen tikken als het dashboard echt in beeld is.
+      if (mounted && TickerMode.valuesOf(context).enabled) setState(() {});
     });
   }
 
