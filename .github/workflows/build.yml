@@ -61,6 +61,7 @@ jobs:
           flutter build apk --release --flavor eventfriend
           --build-name=0.1.${{ github.run_number }}
           --build-number=${{ github.run_number }}
+          --dart-define=APP_VERSION=0.1.${{ github.run_number }}
       - run: cp build/app/outputs/flutter-apk/app-eventfriend-release.apk EventFriend.apk
       # NoteFriend: alleen notities, eigen pakketnaam en icoon.
       - name: Build NoteFriend APK
@@ -69,6 +70,7 @@ jobs:
           -t lib/main_notes.dart
           --build-name=0.1.${{ github.run_number }}
           --build-number=${{ github.run_number }}
+          --dart-define=APP_VERSION=0.1.${{ github.run_number }}
       - run: cp build/app/outputs/flutter-apk/app-notefriend-release.apk NoteFriend.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -108,6 +110,8 @@ jobs:
       # manifest, offline-lijst en service worker).
       - name: Build web (EventFriend en NoteFriend)
         run: tool/build_web.sh /${{ github.event.repository.name }}/
+        env:
+          APP_VERSION: 0.1.${{ github.run_number }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/site
