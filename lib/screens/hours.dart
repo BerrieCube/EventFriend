@@ -39,8 +39,8 @@ class _HoursScreenState extends State<HoursScreen> {
         IconButton(
           tooltip: 'Overzicht per opdrachtgever',
           icon: const Icon(Icons.receipt_long_outlined),
-          onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const OverviewScreen())),
+          onPressed: () => Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => const OverviewScreen())),
         ),
         const SettingsAction(),
       ]),
@@ -60,44 +60,47 @@ class _HoursScreenState extends State<HoursScreen> {
           weeks.putIfAbsent(weekStart(e.start), () => []).add(e);
         }
         final keys = weeks.keys.toList()..sort((a, b) => b.compareTo(a));
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-          children: [
-            clock,
-            if (entries.isEmpty)
-              const EmptyHint(
-                  icon: Icons.schedule,
-                  title: 'Nog geen uren',
-                  body:
-                      'Klok in met de knop hierboven of voeg uren toe met de +.'),
-            for (final w in keys) ...[
-              _WeekHeader(start: w, entries: weeks[w]!),
-              for (final e in weeks[w]!)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Card(
-                    child: ListTile(
-                      title: Text(
-                          '${dateShort(e.start)} · ${hm(e.start)}–${e.end == null ? 'nu' : hm(e.end!)}'),
-                      subtitle: Text([
-                        if (e.jobTitle.isNotEmpty) e.jobTitle,
-                        if (e.pauseMin > 0) '${e.pauseMin} min pauze',
-                        if (e.km > 0) '${nf(e.km, 0)} km',
-                        if (e.note.isNotEmpty) e.note,
-                      ].join(' · ')),
-                      trailing: Text(duration(e.worked),
-                          style: TextStyle(
-                              fontWeight: FontWeight.w600,
-                              color: e.running
-                                  ? Theme.of(context).colorScheme.primary
-                                  : null)),
-                      onTap: () => editEntry(context, entry: e),
+        return RefreshIndicator(
+            onRefresh: refreshAll,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+              children: [
+                clock,
+                if (entries.isEmpty)
+                  const EmptyHint(
+                      icon: Icons.schedule,
+                      title: 'Nog geen uren',
+                      body:
+                          'Klok in met de knop hierboven of voeg uren toe met de +.'),
+                for (final w in keys) ...[
+                  _WeekHeader(start: w, entries: weeks[w]!),
+                  for (final e in weeks[w]!)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Card(
+                        child: ListTile(
+                          title: Text(
+                              '${dateShort(e.start)} · ${hm(e.start)}–${e.end == null ? 'nu' : hm(e.end!)}'),
+                          subtitle: Text([
+                            if (e.jobTitle.isNotEmpty) e.jobTitle,
+                            if (e.pauseMin > 0) '${e.pauseMin} min pauze',
+                            if (e.km > 0) '${nf(e.km, 0)} km',
+                            if (e.note.isNotEmpty) e.note,
+                          ].join(' · ')),
+                          trailing: Text(duration(e.worked),
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: e.running
+                                      ? Theme.of(context).colorScheme.primary
+                                      : null)),
+                          onTap: () => editEntry(context, entry: e),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-            ],
-          ],
-        );
+                ],
+              ],
+            ));
       }),
     );
   }
@@ -135,7 +138,8 @@ Future<void> editEntry(BuildContext context, {TimeEntry? entry}) async {
           end: DateTime(now.year, now.month, now.day, 17));
   var start = e.start;
   DateTime? end = e.end;
-  final pause = TextEditingController(text: e.pauseMin == 0 ? '' : '${e.pauseMin}');
+  final pause =
+      TextEditingController(text: e.pauseMin == 0 ? '' : '${e.pauseMin}');
   final km = TextEditingController(text: e.km == 0 ? '' : nf(e.km, 0));
   final title = TextEditingController(text: e.jobTitle);
   final note = TextEditingController(text: e.note);
@@ -174,7 +178,8 @@ Future<void> editEntry(BuildContext context, {TimeEntry? entry}) async {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.logout),
-              title: Text(end == null ? 'Loopt nog' : '${dateShort(end!)} ${hm(end!)}'),
+              title: Text(
+                  end == null ? 'Loopt nog' : '${dateShort(end!)} ${hm(end!)}'),
               subtitle: const Text('Einde'),
               onTap: () async {
                 final d = await pick(c, end ?? DateTime.now());
@@ -224,7 +229,8 @@ Future<void> editEntry(BuildContext context, {TimeEntry? entry}) async {
               child: const Text('Verwijderen'),
             ),
           TextButton(
-              onPressed: () => Navigator.pop(c), child: const Text('Annuleren')),
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Annuleren')),
           FilledButton(
             onPressed: () {
               if (end != null && !end!.isAfter(start)) {
@@ -270,13 +276,15 @@ class ClockCard extends StatelessWidget {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(
               'Ingeklokt om ${hm(r.start)}${r.jobTitle.isEmpty ? '' : ' · ${r.jobTitle}'}',
               style: const TextStyle(color: muted)),
           const SizedBox(height: 4),
           Text(duration(r.worked),
-              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600)),
+              style:
+                  const TextStyle(fontSize: 28, fontWeight: FontWeight.w600)),
           const SizedBox(height: 10),
           SizedBox(
             height: 52,

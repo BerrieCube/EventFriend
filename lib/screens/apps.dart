@@ -1,4 +1,3 @@
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:installed_apps/installed_apps.dart';
@@ -31,7 +30,8 @@ Future<void> launchTile(BuildContext context, AppTile a) async {
   if (a.isApp) {
     ok = await InstalledApps.startApp(a.package!) ?? false;
   } else {
-    ok = await launchUrl(Uri.parse(a.url!), mode: LaunchMode.externalApplication);
+    ok = await launchUrl(Uri.parse(a.url!),
+        mode: LaunchMode.externalApplication);
   }
   if (!ok && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -82,7 +82,8 @@ class AppTileCard extends StatelessWidget {
               }
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'edit', child: Text('Wijzigen / verplaatsen')),
+              PopupMenuItem(
+                  value: 'edit', child: Text('Wijzigen / verplaatsen')),
               PopupMenuItem(value: 'up', child: Text('Omhoog')),
               PopupMenuItem(value: 'down', child: Text('Omlaag')),
               PopupMenuItem(value: 'del', child: Text('Verwijderen')),
@@ -154,7 +155,8 @@ Future<void> addAppOrLink(BuildContext context, {String section = 'Algemeen'}) {
 }
 
 /// Naam, link en onderdeel instellen.
-Future<void> editTile(BuildContext context, AppTile a, {bool isNew = false}) async {
+Future<void> editTile(BuildContext context, AppTile a,
+    {bool isNew = false}) async {
   final name = TextEditingController(text: a.name);
   final url = TextEditingController(text: a.url ?? '');
   var section = a.section;
@@ -207,7 +209,8 @@ Future<void> editTile(BuildContext context, AppTile a, {bool isNew = false}) asy
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c), child: const Text('Annuleren')),
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Annuleren')),
           FilledButton(
             onPressed: () {
               if (name.text.trim().isEmpty) {
@@ -264,7 +267,8 @@ class _AppPickerState extends State<_AppPicker> {
           if (s.hasError) {
             return Center(child: Text('Apps ophalen mislukt: ${s.error}'));
           }
-          if (!s.hasData) return const Center(child: CircularProgressIndicator());
+          if (!s.hasData)
+            return const Center(child: CircularProgressIndicator());
           final q = _q.toLowerCase();
           final list =
               s.data!.where((a) => a.name.toLowerCase().contains(q)).toList();

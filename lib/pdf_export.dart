@@ -44,7 +44,7 @@ Future<void> exportJobPdf(BuildContext context, Job job) async {
         pw.Text('Notities',
             style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
         pw.SizedBox(height: 6),
-        for (final n in notes)
+        for (final n in notes) ...[
           pw.Container(
             margin: const pw.EdgeInsets.only(bottom: 8),
             padding: const pw.EdgeInsets.all(8),
@@ -63,6 +63,15 @@ Future<void> exportJobPdf(BuildContext context, Job job) async {
                   linkedText(n.text.replaceAll('☐', '[ ]').replaceAll('☑', '[x]')),
                 ]),
           ),
+          // Foto's die in de notitie zelf staan (los, zodat ze over
+          // pagina's kunnen doorlopen).
+          for (final img in store.noteImages(n.id))
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(bottom: 8),
+              child: pw.Image(pw.MemoryImage(img.bytes),
+                  height: 260, fit: pw.BoxFit.contain),
+            ),
+        ],
         pw.SizedBox(height: 12),
       ],
       if (photos.isNotEmpty) ...[

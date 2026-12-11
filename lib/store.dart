@@ -450,6 +450,7 @@ class Store extends ChangeNotifier {
     _jobs = await open('jobs');
     _notes = await open('notes');
     _photos = await open('photos');
+    _photos.watch().listen((_) => _invalidatePhotos());
     _hours = await open('hours');
     _calc = await open('calc');
     _sync = await open('sync');
@@ -879,11 +880,27 @@ class Store extends ChangeNotifier {
   }
 
   // ---------- Foto's ----------
-  List<Photo> photosFor(String jobKey) => _photos.values
-      .map((v) => Photo.fromMap(_m(v)))
-      .where((p) => p.jobKey == jobKey)
-      .toList()
-    ..sort((a, b) => a.created.compareTo(b.created));
+  /// Foto's per klus/notitie, bewaard tot er een foto bijkomt of verdwijnt.
+  /// Scheelt veel werk: kaartjes en de editor vragen dit bij elke
+  /// schermverversing op (bijv. tijdens de toetsenbord-animatie).
+  Map<String, List<Photo>>? _photoIndex;
+
+  void _invalidatePhotos() => _photoIndex = null;
+
+  List<Photo> photosFor(String jobKey) {
+    final index = _photoIndex ??= () {
+      final m = <String, List<Photo>>{};
+      for (final v in _photos.values) {
+        final p = Photo.fromMap(_m(v));
+        m.putIfAbsent(p.jobKey, () => []).add(p);
+      }
+      for (final l in m.values) {
+        l.sort((a, b) => a.created.compareTo(b.created));
+      }
+      return m;
+    }();
+    return List.of(index[jobKey] ?? const <Photo>[]);
+  }
 
   Future<void> addPhoto(String jobKey, Uint8List bytes) async {
     final p = Photo(
@@ -1059,6 +1076,7 @@ class Store extends ChangeNotifier {
 
   Future<void> _put(String kind, String id, Map<String, dynamic> m) async {
     await _box(kind).put(id, m);
+    if (kind == 'photo') _invalidatePhotos();
     await _setDirty(dirty..['$kind|$id'] = DateTime.now().toUtc().toIso8601String());
     notifyListeners();
     onLocalChange?.call();
@@ -1066,6 +1084,7 @@ class Store extends ChangeNotifier {
 
   Future<void> _del(String kind, String id) async {
     await _box(kind).delete(id);
+    if (kind == 'photo') _invalidatePhotos();
     await _setDirty(dirty..['$kind|$id'] = DateTime.now().toUtc().toIso8601String());
     notifyListeners();
     onLocalChange?.call();
@@ -1103,6 +1122,7 @@ class Store extends ChangeNotifier {
   Future<void> applyRemote(String kind, String id, Map<String, dynamic>? data,
       {Uint8List? bytes}) async {
     if (!kinds.contains(kind)) return; // nieuwere app-versie: overslaan
+    if (kind == 'photo') _invalidatePhotos();
     final box = _box(kind);
     if (data == null) {
       await box.delete(id);

@@ -35,7 +35,8 @@ ViewKind viewKindOf(Doc d) {
 
 /// Opent [doc] in de ingebouwde viewer. Afbeeldingen uit dezelfde lijst
 /// ([siblings]) kun je doorvegen.
-void openViewer(BuildContext context, Doc doc, {List<Doc> siblings = const []}) {
+void openViewer(BuildContext context, Doc doc,
+    {List<Doc> siblings = const []}) {
   final kind = viewKindOf(doc);
   Widget page;
   switch (kind) {
@@ -226,7 +227,8 @@ class _PdfViewScreenState extends State<PdfViewScreen> {
 class ImageViewScreen extends StatefulWidget {
   final List<Doc> images;
   final int initial;
-  const ImageViewScreen({super.key, required this.images, required this.initial});
+  const ImageViewScreen(
+      {super.key, required this.images, required this.initial});
 
   @override
   State<ImageViewScreen> createState() => _ImageViewScreenState();

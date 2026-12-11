@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../format.dart';
 import '../store.dart';
-import '../sync.dart';
 import 'calendars.dart';
 import 'common.dart';
 import 'job_detail.dart';
@@ -42,7 +41,8 @@ class _JobsScreenState extends State<JobsScreen> {
               },
               itemBuilder: (_) => const [
                 PopupMenuItem(
-                    value: 'cal', child: Text('Agenda toevoegen (Rentman/Google)')),
+                    value: 'cal',
+                    child: Text('Agenda toevoegen (Rentman/Google)')),
                 PopupMenuItem(
                     value: 'job', child: Text('Eigen klus toevoegen')),
               ],
@@ -80,14 +80,15 @@ class _JobsScreenState extends State<JobsScreen> {
           if (_calendar) return const MonthView();
           final now = DateTime.now();
           final all = store.jobs;
-          final coming = store.planningJobs
-              .where((j) => j.end.isAfter(now))
-              .toList();
+          final coming =
+              store.planningJobs.where((j) => j.end.isAfter(now)).toList();
           final past =
               all.where((j) => !j.end.isAfter(now)).toList().reversed.toList();
           return TabBarView(children: [
             _JobList(jobs: coming, emptyText: 'Geen komende klussen.'),
-            const _ToProcess(),
+            // Niet const: moet opnieuw tekenen als er iets gefactureerd is.
+            // ignore: prefer_const_constructors
+            _ToProcess(),
             _JobList(
                 jobs: past,
                 emptyText: 'Nog geen afgelopen klussen.',
@@ -99,10 +100,7 @@ class _JobsScreenState extends State<JobsScreen> {
   }
 }
 
-Future<void> _refresh() async {
-  await sync.run();
-  await store.syncAll();
-}
+Future<void> _refresh() => refreshAll();
 
 /// Kaart van één klus in een lijst.
 class JobCard extends StatelessWidget {
@@ -215,7 +213,10 @@ class _ToProcess extends StatelessWidget {
   const _ToProcess();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      RefreshIndicator(onRefresh: _refresh, child: _list(context));
+
+  Widget _list(BuildContext context) {
     final jobs = store.toProcess;
     final byClient = <String, List<Job>>{};
     for (final j in jobs) {
@@ -270,7 +271,7 @@ class _ToProcess extends StatelessWidget {
                 onPressed: () {
                   store.setInvoiced([j], true);
                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        persist: false,
+                    persist: false,
                     content: Text('"${j.title}" gemarkeerd als gefactureerd'),
                     action: SnackBarAction(
                         label: 'Ongedaan',

@@ -128,7 +128,8 @@ Future<void> _editSpace(BuildContext context, String s) async {
         ]),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c), child: const Text('Annuleren')),
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Annuleren')),
           FilledButton(
             onPressed: () async {
               final n = name.text.trim();
@@ -177,7 +178,8 @@ Future<String?> _askNewPin(BuildContext context) {
         ]),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c), child: const Text('Annuleren')),
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Annuleren')),
           FilledButton(
             onPressed: () {
               if (a.text.length < 4) {
@@ -279,7 +281,9 @@ Future<void> importKeepFlow(BuildContext context) async {
     builder: (_) => const AlertDialog(
       content: Row(children: [
         SizedBox(
-            width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(strokeWidth: 2)),
         SizedBox(width: 16),
         Expanded(child: Text('Notities importeren…')),
       ]),

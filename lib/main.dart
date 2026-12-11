@@ -40,6 +40,7 @@ class EventFriendApp extends StatelessWidget {
       supportedLocales: supportedLocales,
       localizationsDelegates: localizationsDelegates,
       theme: appTheme(),
+      scrollBehavior: const AppScrollBehavior(),
       home: const HomeShell(),
     );
   }

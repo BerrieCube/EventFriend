@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../format.dart';
 import '../store.dart';
-import '../sync.dart';
 import 'calendars.dart';
 import 'common.dart';
 import 'job_detail.dart';
@@ -59,10 +58,7 @@ class _TodayScreenState extends State<TodayScreen> {
             .take(3)
             .toList();
         return RefreshIndicator(
-          onRefresh: () async {
-            await sync.run();
-            await store.syncAll();
-          },
+          onRefresh: refreshAll,
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
             children: [
@@ -113,8 +109,7 @@ class _TodayScreenState extends State<TodayScreen> {
                             children: [
                               ClientLabel(j),
                               Text(j.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis),
+                                  maxLines: 1, overflow: TextOverflow.ellipsis),
                             ]),
                         subtitle: Text(
                             '${dateShort(j.start)} · ${hm(j.start)}${j.location.isEmpty ? '' : ' · ${j.location}'}',
@@ -149,25 +144,24 @@ class _TodayJob extends StatelessWidget {
           onTap: () => openJob(context, job.key),
           child: Padding(
             padding: const EdgeInsets.all(14),
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ClientLabel(job, size: 13),
-                  const SizedBox(height: 2),
-                  Text(job.title,
-                      style: const TextStyle(
-                          fontSize: 18, fontWeight: FontWeight.w600)),
-                  if (job.location.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Row(children: [
-                      const Icon(Icons.place_outlined, size: 16, color: muted),
-                      const SizedBox(width: 4),
-                      Expanded(
-                          child: Text(job.location,
-                              style: const TextStyle(color: muted))),
-                    ]),
-                  ],
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              ClientLabel(job, size: 13),
+              const SizedBox(height: 2),
+              Text(job.title,
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.w600)),
+              if (job.location.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Row(children: [
+                  const Icon(Icons.place_outlined, size: 16, color: muted),
+                  const SizedBox(width: 4),
+                  Expanded(
+                      child: Text(job.location,
+                          style: const TextStyle(color: muted))),
                 ]),
+              ],
+            ]),
           ),
         ),
       ),
@@ -177,12 +171,17 @@ class _TodayJob extends StatelessWidget {
           child: Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Start', style: TextStyle(color: muted, fontSize: 12)),
-                Text(hm(job.start),
-                    style: TextStyle(
-                        fontSize: 26, fontWeight: FontWeight.w600, color: amber)),
-              ]),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Start',
+                        style: TextStyle(color: muted, fontSize: 12)),
+                    Text(hm(job.start),
+                        style: TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w600,
+                            color: amber)),
+                  ]),
             ),
           ),
         ),
@@ -191,12 +190,15 @@ class _TodayJob extends StatelessWidget {
           child: Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Einde', style: TextStyle(color: muted, fontSize: 12)),
-                Text(hm(job.end),
-                    style: const TextStyle(
-                        fontSize: 26, fontWeight: FontWeight.w600)),
-              ]),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Einde',
+                        style: TextStyle(color: muted, fontSize: 12)),
+                    Text(hm(job.end),
+                        style: const TextStyle(
+                            fontSize: 26, fontWeight: FontWeight.w600)),
+                  ]),
             ),
           ),
         ),

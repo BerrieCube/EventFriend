@@ -37,6 +37,7 @@ class NoteFriendApp extends StatelessWidget {
         supportedLocales: supportedLocales,
         localizationsDelegates: localizationsDelegates,
         theme: appTheme(),
+        scrollBehavior: const AppScrollBehavior(),
         home: const NoteFriendHome(),
       );
 }

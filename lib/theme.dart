@@ -67,3 +67,13 @@ ThemeData appTheme() {
     ),
   );
 }
+
+/// Lijsten zijn altijd een beetje te verschuiven, ook als ze kort of leeg
+/// zijn: zo werkt trek-om-te-verversen overal.
+class AppScrollBehavior extends MaterialScrollBehavior {
+  const AppScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      AlwaysScrollableScrollPhysics(parent: super.getScrollPhysics(context));
+}
