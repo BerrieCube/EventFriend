@@ -6,7 +6,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../pdf_theme.dart' show splitLinks;
 import '../route.dart' show geocode;
+import '../app_mode.dart';
 import '../store.dart';
+import '../sync.dart';
 import 'settings.dart';
 
 const muted = Color(0xFF8A8984);
@@ -19,9 +21,16 @@ class SettingsAction extends StatelessWidget {
   Widget build(BuildContext context) => IconButton(
         tooltip: 'Instellingen',
         icon: const Icon(Icons.settings_outlined),
-        onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const SettingsScreen())),
+        onPressed: () => Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const SettingsScreen())),
       );
+}
+
+/// Trek-om-te-verversen: gegevens synchroniseren met je account en
+/// (alleen in EventFriend) de agenda's opnieuw ophalen.
+Future<void> refreshAll() async {
+  await sync.run();
+  if (!isNoteFriend) await store.syncAll();
 }
 
 /// Herbouwt bij elke wijziging in de opslag.
@@ -38,11 +47,13 @@ class StoreBuilder extends StatelessWidget {
 Future<void> openRoute(BuildContext context, String location) async {
   final q = Uri.encodeComponent(location);
   final options = <(IconData, String, Uri)>[
-    (Icons.map_outlined, 'Google Maps',
-        Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$q')),
+    (
+      Icons.map_outlined,
+      'Google Maps',
+      Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$q')
+    ),
     (Icons.navigation_outlined, 'Waze', Uri()), // zie _openWaze
-    if (!kIsWeb)
-      (Icons.apps, 'Andere app…', Uri.parse('geo:0,0?q=$q')),
+    if (!kIsWeb) (Icons.apps, 'Andere app…', Uri.parse('geo:0,0?q=$q')),
   ];
   await showModalBottomSheet(
     context: context,
@@ -120,9 +131,7 @@ Future<bool> confirm(BuildContext context, String title, String body,
         TextButton(
             onPressed: () => Navigator.pop(c, false),
             child: const Text('Annuleren')),
-        FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: Text(ok)),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(ok)),
       ],
     ),
   );
@@ -219,7 +228,6 @@ class TileGrid extends StatelessWidget {
         );
       });
 }
-
 
 /// Selecteerbare tekst waarin webadressen aantikbaar zijn.
 class LinkText extends StatefulWidget {

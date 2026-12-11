@@ -32,85 +32,88 @@ class ToolsScreen extends StatelessWidget {
       ]),
       body: StoreBuilder(builder: (context) {
         final general = visibleApps('Algemeen');
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          children: [
-            const Text('Calculators werken volledig offline.',
-                style: TextStyle(color: muted)),
-            const SizedBox(height: 12),
-            Row(children: [
-              Expanded(
-                child: _BigTile(
-                  icon: Icons.access_time,
-                  label: 'Klok',
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const ClockScreen())),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _BigTile(
-                  icon: Icons.folder_open,
-                  label: 'Documenten & links',
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const LibraryScreen())),
-                ),
-              ),
-            ]),
-            if (general.isNotEmpty) ...[
-              SectionTitle('Apps en links',
-                  trailing: _addButton(context, 'Algemeen')),
-              TileGrid(children: [
-                for (final a in general) AppTileCard(tile: a),
-              ]),
-            ],
-            for (final cat in categoryOrder) ...[
-              SectionTitle(cat, trailing: _addButton(context, cat)),
-              TileGrid(children: [
-                for (final c in calculators.where((c) => c.category == cat))
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Card(
-                      child: ListTile(
-                        leading: Icon(c.icon,
-                            color: Theme.of(context).colorScheme.primary),
-                        title: Text(c.title),
-                        subtitle: Text(c.subtitle),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                                builder: (_) => CalcScreen(calc: c))),
-                      ),
+        return RefreshIndicator(
+            onRefresh: refreshAll,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              children: [
+                const Text('Calculators werken volledig offline.',
+                    style: TextStyle(color: muted)),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(
+                    child: _BigTile(
+                      icon: Icons.access_time,
+                      label: 'Klok',
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const ClockScreen())),
                     ),
                   ),
-                if (cat == 'Stroom')
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Card(
-                      child: ListTile(
-                        leading: Icon(Icons.menu_book_outlined,
-                            color: Theme.of(context).colorScheme.primary),
-                        title: const Text('Spiekbrief stroom'),
-                        subtitle: const Text(
-                            'Aansluitingen, kabels, kleuren, vuistregels'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                                builder: (_) => const PowerSheetScreen())),
-                      ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _BigTile(
+                      icon: Icons.folder_open,
+                      label: 'Documenten & links',
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const LibraryScreen())),
                     ),
                   ),
-                for (final a in visibleApps(cat)) AppTileCard(tile: a),
-              ]),
-            ],
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () => addAppOrLink(context),
-              icon: const Icon(Icons.add),
-              label: const Text('App of link toevoegen'),
-            ),
-          ],
-        );
+                ]),
+                if (general.isNotEmpty) ...[
+                  SectionTitle('Apps en links',
+                      trailing: _addButton(context, 'Algemeen')),
+                  TileGrid(children: [
+                    for (final a in general) AppTileCard(tile: a),
+                  ]),
+                ],
+                for (final cat in categoryOrder) ...[
+                  SectionTitle(cat, trailing: _addButton(context, cat)),
+                  TileGrid(children: [
+                    for (final c in calculators.where((c) => c.category == cat))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Card(
+                          child: ListTile(
+                            leading: Icon(c.icon,
+                                color: Theme.of(context).colorScheme.primary),
+                            title: Text(c.title),
+                            subtitle: Text(c.subtitle),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                    builder: (_) => CalcScreen(calc: c))),
+                          ),
+                        ),
+                      ),
+                    if (cat == 'Stroom')
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Card(
+                          child: ListTile(
+                            leading: Icon(Icons.menu_book_outlined,
+                                color: Theme.of(context).colorScheme.primary),
+                            title: const Text('Spiekbrief stroom'),
+                            subtitle: const Text(
+                                'Aansluitingen, kabels, kleuren, vuistregels'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                    builder: (_) => const PowerSheetScreen())),
+                          ),
+                        ),
+                      ),
+                    for (final a in visibleApps(cat)) AppTileCard(tile: a),
+                  ]),
+                ],
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () => addAppOrLink(context),
+                  icon: const Icon(Icons.add),
+                  label: const Text('App of link toevoegen'),
+                ),
+              ],
+            ));
       }),
     );
   }
@@ -120,7 +123,8 @@ class _BigTile extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
-  const _BigTile({required this.icon, required this.label, required this.onTap});
+  const _BigTile(
+      {required this.icon, required this.label, required this.onTap});
 
   @override
   Widget build(BuildContext context) => Card(
@@ -130,7 +134,8 @@ class _BigTile extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 8),
             child: Column(children: [
-              Icon(icon, size: 28, color: Theme.of(context).colorScheme.primary),
+              Icon(icon,
+                  size: 28, color: Theme.of(context).colorScheme.primary),
               const SizedBox(height: 6),
               Text(label,
                   textAlign: TextAlign.center,
@@ -163,8 +168,7 @@ class _CalcScreenState extends State<CalcScreen> {
             TextEditingController(text: saved[f.id] ?? nf(f.def, f.decimals));
       } else if (f is ChoiceField) {
         final s = saved[f.id];
-        _choices[f.id] =
-            f.options.any((o) => o.$1 == s) ? s! : f.def;
+        _choices[f.id] = f.options.any((o) => o.$1 == s) ? s! : f.def;
       }
     }
   }
@@ -249,13 +253,15 @@ class _CalcScreenState extends State<CalcScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(f.label,
-                                    style: const TextStyle(color: muted, fontSize: 12)),
+                                    style: const TextStyle(
+                                        color: muted, fontSize: 12)),
                                 const SizedBox(height: 6),
                                 SegmentedButton<String>(
                                   showSelectedIcon: false,
                                   segments: [
                                     for (final o in f.options)
-                                      ButtonSegment(value: o.$1, label: Text(o.$2)),
+                                      ButtonSegment(
+                                          value: o.$1, label: Text(o.$2)),
                                   ],
                                   selected: {_choices[f.id]!},
                                   onSelectionChanged: (s) {
@@ -267,8 +273,9 @@ class _CalcScreenState extends State<CalcScreen> {
                             )
                           : TextField(
                               controller: _ctrl[f.id],
-                              keyboardType: const TextInputType.numberWithOptions(
-                                  decimal: true, signed: true),
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true, signed: true),
                               decoration: InputDecoration(
                                 labelText: f.label,
                                 suffixText: (f as NumField).unit,
@@ -320,7 +327,8 @@ class _CalcScreenState extends State<CalcScreen> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Text(r.label,
-                                style: const TextStyle(color: muted, fontSize: 12),
+                                style:
+                                    const TextStyle(color: muted, fontSize: 12),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis),
                             FittedBox(
@@ -346,7 +354,8 @@ class _CalcScreenState extends State<CalcScreen> {
                   for (final r in other)
                     ListTile(
                       dense: true,
-                      title: Text(r.label, style: const TextStyle(color: muted)),
+                      title:
+                          Text(r.label, style: const TextStyle(color: muted)),
                       trailing: Text(
                           '${r.value}${r.unit.isEmpty ? '' : ' ${r.unit}'}',
                           style: const TextStyle(
@@ -361,12 +370,16 @@ class _CalcScreenState extends State<CalcScreen> {
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: w.severe ? const Color(0xFF501313) : const Color(0xFF412402),
+                    color: w.severe
+                        ? const Color(0xFF501313)
+                        : const Color(0xFF412402),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(children: [
                     Icon(Icons.warning_amber_rounded,
-                        color: w.severe ? const Color(0xFFF09595) : const Color(0xFFFAC775)),
+                        color: w.severe
+                            ? const Color(0xFFF09595)
+                            : const Color(0xFFFAC775)),
                     const SizedBox(width: 10),
                     Expanded(
                         child: Text(w.text,
@@ -416,8 +429,7 @@ class _CalcScreenState extends State<CalcScreen> {
           // Groot scherm: invoer links, uitkomst en uitleg rechts.
           return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(
-                width: 380,
-                child: ListView(padding: pad, children: inputs)),
+                width: 380, child: ListView(padding: pad, children: inputs)),
             Expanded(child: ListView(padding: pad, children: results)),
           ]);
         }

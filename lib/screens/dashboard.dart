@@ -46,8 +46,18 @@ const _catalog = <(String, String, IconData, String)>[
   ('today', 'Klus vandaag', Icons.today, 'Klussen'),
   ('next', 'Volgende klus', Icons.event_outlined, 'Klussen'),
   ('tomorrow', 'Klus van morgen', Icons.event_available_outlined, 'Klussen'),
-  ('clock_in', 'In/uitklokken', Icons.play_circle_outline, 'Uren en facturatie'),
-  ('to_process', 'Te verwerken', Icons.receipt_long_outlined, 'Uren en facturatie'),
+  (
+    'clock_in',
+    'In/uitklokken',
+    Icons.play_circle_outline,
+    'Uren en facturatie'
+  ),
+  (
+    'to_process',
+    'Te verwerken',
+    Icons.receipt_long_outlined,
+    'Uren en facturatie'
+  ),
   ('note', 'Notitie kiezen…', Icons.sticky_note_2_outlined, 'Notities'),
   ('quick_note', 'Snel notitie maken', Icons.edit_note, 'Notities'),
   ('clock', 'Klok en datum', Icons.access_time, 'Tools'),
@@ -85,23 +95,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
         return SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final g in groups.entries) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
-                      child: Text(g.key,
-                          style: const TextStyle(color: muted, fontSize: 12)),
-                    ),
-                    for (final e in g.value)
-                      ListTile(
-                        leading: Icon(e.$3),
-                        title: Text(e.$2),
-                        onTap: () => Navigator.pop(c, e.$1),
-                      ),
-                  ],
-                ]),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              for (final g in groups.entries) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+                  child: Text(g.key,
+                      style: const TextStyle(color: muted, fontSize: 12)),
+                ),
+                for (final e in g.value)
+                  ListTile(
+                    leading: Icon(e.$3),
+                    title: Text(e.$2),
+                    onTap: () => Navigator.pop(c, e.$1),
+                  ),
+              ],
+            ]),
           ),
         );
       },
@@ -112,8 +121,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ref = await _pickNote();
       if (ref == null) return;
     } else if (type == 'calc') {
-      ref = await _pick(
-          'Calculator',
+      ref = await _pick('Calculator',
           [for (final c in calculators) (c.id, '${c.category} · ${c.title}')]);
       if (ref == null) return;
     } else if (type == 'app') {
@@ -126,8 +134,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ref = await _pick('App of link', [for (final a in apps) (a.id, a.name)]);
       if (ref == null) return;
     }
-    final wide = const {'today', 'next', 'tomorrow', 'quick_note', 'clock', 'note'}
-        .contains(type);
+    final wide = const {
+      'today',
+      'next',
+      'tomorrow',
+      'quick_note',
+      'clock',
+      'note'
+    }.contains(type);
     await _save([..._items, DashItem(type, wide: wide, ref: ref)]);
   }
 
@@ -138,8 +152,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         isScrollControlled: true,
         builder: (c) => SafeArea(
           child: ConstrainedBox(
-            constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(c).height * 0.7),
+            constraints:
+                BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.7),
             child: ListView(shrinkWrap: true, children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -148,7 +162,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         fontSize: 17, fontWeight: FontWeight.w600)),
               ),
               for (final o in options)
-                ListTile(title: Text(o.$2), onTap: () => Navigator.pop(c, o.$1)),
+                ListTile(
+                    title: Text(o.$2), onTap: () => Navigator.pop(c, o.$1)),
             ]),
           ),
         ),
@@ -164,7 +179,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final q = ctrl.text.trim().toLowerCase();
         final notes = store.notes
             .where((n) =>
-                (n.space != 'private' || store.privatePin == null || privateUnlocked) &&
+                (n.space != 'private' ||
+                    store.privatePin == null ||
+                    privateUnlocked) &&
                 (q.isEmpty ||
                     n.title.toLowerCase().contains(q) ||
                     n.text.toLowerCase().contains(q)))
@@ -174,8 +191,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Padding(
             padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(c).bottom),
             child: ConstrainedBox(
-              constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(c).height * 0.75),
+              constraints:
+                  BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.75),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -193,7 +210,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     for (final n in notes)
                       ListTile(
                         leading: Icon(
-                            n.pinned ? Icons.push_pin : Icons.sticky_note_2_outlined,
+                            n.pinned
+                                ? Icons.push_pin
+                                : Icons.sticky_note_2_outlined,
                             size: 20),
                         title: Text(n.heading,
                             maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -237,58 +256,64 @@ class _DashboardScreenState extends State<DashboardScreen> {
           final cols = (box.maxWidth / 230).floor().clamp(2, 6);
           final unit = (box.maxWidth - pad * 2 - gap * (cols - 1)) / cols;
           double widthOf(DashItem i) => i.wide ? unit * 2 + gap : unit;
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(pad, 4, pad, 24),
-            children: [
-              if (items.isEmpty && !_editing)
-                EmptyHint(
-                  icon: Icons.dashboard_customize_outlined,
-                  title: 'Stel je dashboard samen',
-                  body: 'Zet hier de onderdelen neer die je het meest gebruikt.',
-                  action: FilledButton.icon(
-                      onPressed: () => setState(() => _editing = true),
-                      icon: const Icon(Icons.edit_outlined),
-                      label: const Text('Bewerken')),
-                ),
-              Wrap(spacing: gap, runSpacing: gap, children: [
-                for (var i = 0; i < items.length; i++)
-                  SizedBox(
-                    width: widthOf(items[i]),
-                    child: _editing
-                        ? _editable(items, i, widthOf(items[i]))
-                        : _Block(item: items[i]),
-                  ),
-              ]),
-              if (_editing) ...[
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: _add,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Blok toevoegen'),
-                ),
-                const SizedBox(height: 8),
-                Row(children: [
-                  const Expanded(
-                    child: Text(
-                        '${kIsWeb ? 'Sleep een blok' : 'Houd een blok vast en sleep het'} '
-                        'naar een andere plek. Met de pijltjes rechtsonder maak je '
-                        'een blok breed of smal.',
-                        style: TextStyle(color: muted, fontSize: 12)),
-                  ),
-                  TextButton(
-                    onPressed: () async {
-                      if (await confirm(context, 'Standaardindeling terugzetten?',
-                          'Je eigen indeling wordt vervangen.',
-                          ok: 'Terugzetten')) {
-                        await _save(defaultDashboard());
-                      }
-                    },
-                    child: const Text('Standaard'),
-                  ),
-                ]),
-              ],
-            ],
-          );
+          return RefreshIndicator(
+              onRefresh: refreshAll,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(pad, 4, pad, 24),
+                children: [
+                  if (items.isEmpty && !_editing)
+                    EmptyHint(
+                      icon: Icons.dashboard_customize_outlined,
+                      title: 'Stel je dashboard samen',
+                      body:
+                          'Zet hier de onderdelen neer die je het meest gebruikt.',
+                      action: FilledButton.icon(
+                          onPressed: () => setState(() => _editing = true),
+                          icon: const Icon(Icons.edit_outlined),
+                          label: const Text('Bewerken')),
+                    ),
+                  Wrap(spacing: gap, runSpacing: gap, children: [
+                    for (var i = 0; i < items.length; i++)
+                      SizedBox(
+                        width: widthOf(items[i]),
+                        child: _editing
+                            ? _editable(items, i, widthOf(items[i]))
+                            : _Block(item: items[i]),
+                      ),
+                  ]),
+                  if (_editing) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: _add,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Blok toevoegen'),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(children: [
+                      const Expanded(
+                        child: Text(
+                            '${kIsWeb ? 'Sleep een blok' : 'Houd een blok vast en sleep het'} '
+                            'naar een andere plek. Met de pijltjes rechtsonder maak je '
+                            'een blok breed of smal.',
+                            style: TextStyle(color: muted, fontSize: 12)),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          if (await confirm(
+                              context,
+                              'Standaardindeling terugzetten?',
+                              'Je eigen indeling wordt vervangen.',
+                              ok: 'Terugzetten')) {
+                            await _save(defaultDashboard());
+                          }
+                        },
+                        child: const Text('Standaard'),
+                      ),
+                    ]),
+                  ],
+                ],
+              ));
         });
       }),
     );
@@ -296,8 +321,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _editable(List<DashItem> items, int i, double width) {
     final item = items[i];
-    final block = Stack(
-        clipBehavior: Clip.none, fit: StackFit.passthrough, children: [
+    final block =
+        Stack(clipBehavior: Clip.none, fit: StackFit.passthrough, children: [
       // Absorbeert tikken (blok opent niets tijdens bewerken), maar telt wel
       // als aanraakvlak zodat het blok versleept kan worden.
       AbsorbPointer(
@@ -355,8 +380,7 @@ Widget _dragSource(int i, DashItem item, double width, Widget block) {
   final feedback = Material(
     color: Colors.transparent,
     child: SizedBox(
-        width: width,
-        child: Opacity(opacity: 0.85, child: _Block(item: item))),
+        width: width, child: Opacity(opacity: 0.85, child: _Block(item: item))),
   );
   final ghost = Opacity(opacity: 0.3, child: block);
   if (kIsWeb) {
@@ -392,8 +416,7 @@ class _RoundButton extends StatelessWidget {
             customBorder: const CircleBorder(),
             onTap: onTap,
             child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: Icon(icon, size: 16)),
+                padding: const EdgeInsets.all(6), child: Icon(icon, size: 16)),
           ),
         ),
       );
@@ -414,7 +437,8 @@ class _Block extends StatelessWidget {
       case 'today':
         final jobs = store.todayJobs;
         return _JobBlock(
-            label: 'Vandaag', job: jobs.firstOrNull,
+            label: 'Vandaag',
+            job: jobs.firstOrNull,
             empty: store.jobsOn(now).isEmpty
                 ? 'Geen klus vandaag'
                 : 'Klus van vandaag zit erop',
@@ -426,7 +450,9 @@ class _Block extends StatelessWidget {
             .where((j) => !j.start.isBefore(tomorrowStart))
             .firstOrNull;
         return _JobBlock(
-            label: j == null ? 'Volgende klus' : 'Volgende · ${dateShort(j.start)}',
+            label: j == null
+                ? 'Volgende klus'
+                : 'Volgende · ${dateShort(j.start)}',
             job: j,
             empty: 'Geen klussen gepland');
       case 'tomorrow':
@@ -448,12 +474,13 @@ class _Block extends StatelessWidget {
         final clients = jobs.map(store.clientName).toSet().length;
         return _Tile(
           icon: Icons.receipt_long_outlined,
-          title: jobs.isEmpty ? 'Alles verwerkt' : '${jobs.length} te verwerken',
+          title:
+              jobs.isEmpty ? 'Alles verwerkt' : '${jobs.length} te verwerken',
           subtitle: jobs.isEmpty
               ? 'Niets te factureren'
               : '$clients opdrachtgever${clients == 1 ? '' : 's'}',
-          onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const OverviewScreen())),
+          onTap: () => Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => const OverviewScreen())),
         );
       case 'note':
         return _NoteBlock(noteId: item.ref);
@@ -484,8 +511,8 @@ class _Block extends StatelessWidget {
           icon: Icons.folder_open,
           title: 'Documenten & links',
           subtitle: '${store.libraryDocs.length} items',
-          onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const LibraryScreen())),
+          onTap: () => Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => const LibraryScreen())),
         );
     }
     return const _Missing('Onbekend blok');
@@ -515,13 +542,15 @@ class _Tile extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Icon(icon, color: primary, size: 26),
             const SizedBox(height: 8),
             Text(title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+                style:
+                    const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
             Text(subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -581,7 +610,8 @@ class _ClockBlockState extends State<_ClockBlock> {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
           child: Column(children: [
-            Text(dateLong(n), style: const TextStyle(color: muted, fontSize: 12)),
+            Text(dateLong(n),
+                style: const TextStyle(color: muted, fontSize: 12)),
             FittedBox(
               child: Text('${hm(n)}:${two(n.second)}',
                   style: const TextStyle(
@@ -617,7 +647,8 @@ class _JobBlock extends StatelessWidget {
       return Card(
         child: Padding(
           padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label, style: const TextStyle(color: muted, fontSize: 12)),
             const SizedBox(height: 4),
             Text(empty, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -638,7 +669,8 @@ class _JobBlock extends StatelessWidget {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(label, style: const TextStyle(color: muted, fontSize: 12)),
+                    Text(label,
+                        style: const TextStyle(color: muted, fontSize: 12)),
                     ClientLabel(j, size: 12),
                     Text(j.title,
                         maxLines: 2,
@@ -660,7 +692,8 @@ class _JobBlock extends StatelessWidget {
                           if (docs.isNotEmpty)
                             ActionChip(
                               visualDensity: VisualDensity.compact,
-                              avatar: const Icon(Icons.description_outlined, size: 16),
+                              avatar: const Icon(Icons.description_outlined,
+                                  size: 16),
                               label: const Text('Callsheet'),
                               onPressed: () =>
                                   openDoc(context, docs.first, siblings: docs),
@@ -668,7 +701,8 @@ class _JobBlock extends StatelessWidget {
                           if (phones.isNotEmpty)
                             ActionChip(
                               visualDensity: VisualDensity.compact,
-                              avatar: const Icon(Icons.phone_outlined, size: 16),
+                              avatar:
+                                  const Icon(Icons.phone_outlined, size: 16),
                               label: const Text('Bellen'),
                               onPressed: () => callNumber(phones.first),
                             ),
@@ -741,11 +775,12 @@ class _ClockInBlockState extends State<_ClockInBlock> {
     return _Tile(
       icon: Icons.stop_circle_outlined,
       title: 'Uitklokken · ${duration(r.worked)}',
-      subtitle: 'Sinds ${hm(r.start)}${r.jobTitle.isEmpty ? '' : ' · ${r.jobTitle}'}',
+      subtitle:
+          'Sinds ${hm(r.start)}${r.jobTitle.isEmpty ? '' : ' · ${r.jobTitle}'}',
       color: const Color(0xFFE24B4A).withValues(alpha: 0.18),
       onTap: () async {
-        if (await confirm(context, 'Uitklokken?',
-            'Je hebt ${duration(r.worked)} gewerkt.',
+        if (await confirm(
+            context, 'Uitklokken?', 'Je hebt ${duration(r.worked)} gewerkt.',
             ok: 'Uitklokken')) {
           await store.clockOut();
         }
@@ -815,7 +850,8 @@ class _NoteBlock extends StatelessWidget {
         onTap: () => editNote(context, note: n),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               Expanded(
                 child: Text(n.title.trim().isEmpty ? 'Notitie' : n.title.trim(),
@@ -861,10 +897,8 @@ class _NoteBlock extends StatelessWidget {
                       )
                     : l.plain.trim().isEmpty
                         ? const SizedBox(height: 6)
-                        : Text(
-                            '${l.list == 'bullet' ? '• ' : ''}${l.plain}',
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis),
+                        : Text('${l.list == 'bullet' ? '• ' : ''}${l.plain}',
+                            maxLines: 3, overflow: TextOverflow.ellipsis),
             if (open.length > 12)
               const Text('…', style: TextStyle(color: muted)),
             if (checked > 0)

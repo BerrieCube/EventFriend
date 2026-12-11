@@ -78,7 +78,8 @@ Future<void> editExpenses(BuildContext context, Job job) async {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(
               controller: km,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
                   labelText: 'Kilometers (heen en terug)', suffixText: 'km'),
             ),
@@ -103,14 +104,16 @@ Future<void> editExpenses(BuildContext context, Job job) async {
               ),
             TextField(
               controller: parking,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration:
-                  const InputDecoration(labelText: 'Parkeren', prefixText: '€ '),
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                  labelText: 'Parkeren', prefixText: '€ '),
             ),
             const SizedBox(height: 8),
             TextField(
               controller: costs,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
                   labelText: 'Overige kosten', prefixText: '€ '),
             ),
@@ -131,7 +134,8 @@ Future<void> editExpenses(BuildContext context, Job job) async {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c), child: const Text('Annuleren')),
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Annuleren')),
           FilledButton(
             onPressed: () {
               m.km = parseNum(km.text) ?? 0;

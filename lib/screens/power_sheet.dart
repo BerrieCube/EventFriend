@@ -20,7 +20,11 @@ class PowerSheetScreen extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
             children: [
               const SectionTitle('Aansluitingen'),
-              _table(context, const ['Aansluiting', 'Net', 'Max. vermogen'], const [
+              _table(context, const [
+                'Aansluiting',
+                'Net',
+                'Max. vermogen'
+              ], const [
                 ['Schuko (randaarde)', '230 V · 16 A', '3,7 kW'],
                 ['CEE 16 A blauw (3-polig)', '230 V · 16 A', '3,7 kW'],
                 ['CEE 32 A blauw (3-polig)', '230 V · 32 A', '7,4 kW'],
@@ -33,7 +37,11 @@ class PowerSheetScreen extends StatelessWidget {
               const _Note('Bij cos φ = 1. 3-fase: P = √3 × 400 V × I. '
                   'CEE-kleur: geel 110 V, blauw 230 V, rood 400 V.'),
               const SectionTitle('Kabel (H07RN-F) en stroom'),
-              _table(context, const ['Doorsnede', 'Gangbaar voor', 'Let op'], const [
+              _table(context, const [
+                'Doorsnede',
+                'Gangbaar voor',
+                'Let op'
+              ], const [
                 ['1,5 mm²', '16 A', 'korte lengtes'],
                 ['2,5 mm²', '16 A', 'langere Schuko/CEE16-lijnen'],
                 ['4 mm²', '32 A', ''],
@@ -136,7 +144,8 @@ class PowerSheetScreen extends StatelessWidget {
     );
   }
 
-  Widget _table(BuildContext context, List<String> head, List<List<String>> rows) {
+  Widget _table(
+      BuildContext context, List<String> head, List<List<String>> rows) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -154,7 +163,9 @@ class PowerSheetScreen extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
                   child: Text(h,
                       style: const TextStyle(
-                          color: muted, fontSize: 12, fontWeight: FontWeight.w600)),
+                          color: muted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600)),
                 ),
             ]),
             for (final r in rows)
@@ -222,7 +233,12 @@ class _Wire extends StatelessWidget {
                       Color(0xFFE8D23A),
                       Color(0xFF3D9A3D),
                       Color(0xFF3D9A3D),
-                    ], stops: [0, 0.5, 0.5, 1])
+                    ], stops: [
+                      0,
+                      0.5,
+                      0.5,
+                      1
+                    ])
                   : null,
             ),
           ),

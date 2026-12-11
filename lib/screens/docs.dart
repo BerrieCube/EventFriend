@@ -65,7 +65,8 @@ Future<void> addLinkDialog(BuildContext context, {Doc? edit}) async {
         ]),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c), child: const Text('Annuleren')),
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Annuleren')),
           FilledButton(
             onPressed: () {
               if (name.text.trim().isEmpty || url.text.trim().isEmpty) {
@@ -162,7 +163,8 @@ class DocTile extends StatelessWidget {
     final d = doc;
     final sub = <String>[
       if (d.isLink) d.url ?? '' else fileSize(d.size),
-      if (d.deleteAfter != null) 'wordt verwijderd op ${dateShort(d.deleteAfter!)}',
+      if (d.deleteAfter != null)
+        'wordt verwijderd op ${dateShort(d.deleteAfter!)}',
     ].join(' · ');
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -179,7 +181,9 @@ class DocTile extends StatelessWidget {
                 openBytes(d.name, d.mime, d.bytes!);
               }
               if (v == 'rename') {
-                d.isLink ? addLinkDialog(context, edit: d) : _rename(context, d);
+                d.isLink
+                    ? addLinkDialog(context, edit: d)
+                    : _rename(context, d);
               }
               if (v == 'del' &&
                   await confirm(context, 'Verwijderen?',
@@ -255,15 +259,18 @@ class LibraryScreen extends StatelessWidget {
             ),
           );
         }
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
-          children: [
-            if (files.isNotEmpty) const SectionTitle('Documenten'),
-            for (final d in files) DocTile(doc: d, siblings: files),
-            if (links.isNotEmpty) const SectionTitle('Links'),
-            for (final d in links) DocTile(doc: d),
-          ],
-        );
+        return RefreshIndicator(
+            onRefresh: refreshAll,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+              children: [
+                if (files.isNotEmpty) const SectionTitle('Documenten'),
+                for (final d in files) DocTile(doc: d, siblings: files),
+                if (links.isNotEmpty) const SectionTitle('Links'),
+                for (final d in links) DocTile(doc: d),
+              ],
+            ));
       }),
     );
   }

@@ -24,12 +24,15 @@ class OverviewScreen extends StatefulWidget {
   State<OverviewScreen> createState() => _OverviewScreenState();
 }
 
-DateTime _weekBack(DateTime w, int n) => DateTime(w.year, w.month, w.day - 7 * n);
+DateTime _weekBack(DateTime w, int n) =>
+    DateTime(w.year, w.month, w.day - 7 * n);
 
 class _OverviewScreenState extends State<OverviewScreen> {
   late bool _pending = widget.pending;
   int _weeksShown = 12;
-  late final Set<DateTime> _selected = {_weekBack(weekStart(DateTime.now()), 1)};
+  late final Set<DateTime> _selected = {
+    _weekBack(weekStart(DateTime.now()), 1)
+  };
 
   List<DateTime> get _weeks {
     final current = weekStart(DateTime.now());
@@ -46,8 +49,8 @@ class _OverviewScreenState extends State<OverviewScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-          title: Text(widget.client ?? 'Overzicht per opdrachtgever')),
+      appBar:
+          AppBar(title: Text(widget.client ?? 'Overzicht per opdrachtgever')),
       body: StoreBuilder(builder: (context) {
         final now = DateTime.now();
         final jobs = (_pending
@@ -65,74 +68,75 @@ class _OverviewScreenState extends State<OverviewScreen> {
         }
         final clients = byClient.keys.toList()..sort();
         final weeks = (_pending
-                ? jobs.map((j) => weekStart(j.start)).toSet().toList()
-                : _selected.toList())
+            ? jobs.map((j) => weekStart(j.start)).toSet().toList()
+            : _selected.toList())
           ..sort();
         final weeksText = weeks.map((w) => '${isoWeek(w)}').join(', ');
 
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
-          children: [
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(
-                    value: true,
-                    icon: Icon(Icons.pending_actions_outlined),
-                    label: Text('Te factureren')),
-                ButtonSegment(
-                    value: false,
-                    icon: Icon(Icons.date_range),
-                    label: Text('Per week')),
-              ],
-              selected: {_pending},
-              onSelectionChanged: (s) => setState(() => _pending = s.first),
-            ),
-            const SizedBox(height: 10),
-            Text(
-                _pending
-                    ? 'Alle afgelopen klussen die je nog niet als gefactureerd hebt gemarkeerd.'
-                    : 'Kies de weken. Je ziet alle klussen die in die weken zijn geweest.',
-                style: const TextStyle(color: muted)),
-            if (!_pending) ...[
-              const SectionTitle('Weken'),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final w in _weeks)
-                  FilterChip(
-                    label: Text(_weekLabel(w)),
-                    selected: _selected.contains(w),
-                    onSelected: (v) => setState(
-                        () => v ? _selected.add(w) : _selected.remove(w)),
-                  ),
-                ActionChip(
-                  avatar: const Icon(Icons.history, size: 18),
-                  label: const Text('Eerdere weken'),
-                  onPressed: () => setState(() => _weeksShown += 12),
+        return RefreshIndicator(
+            onRefresh: refreshAll,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+              children: [
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(
+                        value: true,
+                        icon: Icon(Icons.pending_actions_outlined),
+                        label: Text('Te factureren')),
+                    ButtonSegment(
+                        value: false,
+                        icon: Icon(Icons.date_range),
+                        label: Text('Per week')),
+                  ],
+                  selected: {_pending},
+                  onSelectionChanged: (s) => setState(() => _pending = s.first),
                 ),
-              ]),
-            ],
-            const SizedBox(height: 8),
-            if (!_pending && _selected.isEmpty)
-              const EmptyHint(
-                  icon: Icons.date_range,
-                  title: 'Kies een of meer weken',
-                  body: 'Tik hierboven op de weken die je wilt factureren.')
-            else if (clients.isEmpty)
-              EmptyHint(
-                  icon: _pending ? Icons.task_alt : Icons.event_busy,
-                  title: _pending
-                      ? 'Alles is gefactureerd'
-                      : 'Geen klussen in deze weken',
-                  body: _pending
-                      ? 'Nieuwe klussen verschijnen hier zodra ze voorbij zijn.'
-                      : 'Klussen komen uit je Rentman-agenda\'s en je eigen klussen.')
-            else
-              for (final c in clients)
-                ClientCard(
-                    client: c,
-                    jobs: byClient[c]!,
-                    weeksText: weeksText),
-          ],
-        );
+                const SizedBox(height: 10),
+                Text(
+                    _pending
+                        ? 'Alle afgelopen klussen die je nog niet als gefactureerd hebt gemarkeerd.'
+                        : 'Kies de weken. Je ziet alle klussen die in die weken zijn geweest.',
+                    style: const TextStyle(color: muted)),
+                if (!_pending) ...[
+                  const SectionTitle('Weken'),
+                  Wrap(spacing: 6, runSpacing: 6, children: [
+                    for (final w in _weeks)
+                      FilterChip(
+                        label: Text(_weekLabel(w)),
+                        selected: _selected.contains(w),
+                        onSelected: (v) => setState(
+                            () => v ? _selected.add(w) : _selected.remove(w)),
+                      ),
+                    ActionChip(
+                      avatar: const Icon(Icons.history, size: 18),
+                      label: const Text('Eerdere weken'),
+                      onPressed: () => setState(() => _weeksShown += 12),
+                    ),
+                  ]),
+                ],
+                const SizedBox(height: 8),
+                if (!_pending && _selected.isEmpty)
+                  const EmptyHint(
+                      icon: Icons.date_range,
+                      title: 'Kies een of meer weken',
+                      body: 'Tik hierboven op de weken die je wilt factureren.')
+                else if (clients.isEmpty)
+                  EmptyHint(
+                      icon: _pending ? Icons.task_alt : Icons.event_busy,
+                      title: _pending
+                          ? 'Alles is gefactureerd'
+                          : 'Geen klussen in deze weken',
+                      body: _pending
+                          ? 'Nieuwe klussen verschijnen hier zodra ze voorbij zijn.'
+                          : 'Klussen komen uit je Rentman-agenda\'s en je eigen klussen.')
+                else
+                  for (final c in clients)
+                    ClientCard(
+                        client: c, jobs: byClient[c]!, weeksText: weeksText),
+              ],
+            ));
       }),
     );
   }
@@ -193,7 +197,8 @@ class ClientCard extends StatelessWidget {
     final b = StringBuffer('$client – $_period\n\n');
     for (final j in jobs) {
       b.writeln(j.title);
-      b.writeln('  Wk ${isoWeek(j.start)} · ${_when(j)} (${duration(_planned(j))})');
+      b.writeln(
+          '  Wk ${isoWeek(j.start)} · ${_when(j)} (${duration(_planned(j))})');
       if (j.location.isNotEmpty) b.writeln('  ${j.location}');
       final c = _clocked(j);
       if (c > Duration.zero) b.writeln('  Geklokt: ${duration(c)}');
@@ -216,7 +221,8 @@ class ClientCard extends StatelessWidget {
       build: (c) => [
         pw.Text(client,
             style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold)),
-        pw.Text('Overzicht klussen, $_period', style: pw.TextStyle(color: grey)),
+        pw.Text('Overzicht klussen, $_period',
+            style: pw.TextStyle(color: grey)),
         pw.SizedBox(height: 14),
         pw.TableHelper.fromTextArray(
           headers: [
@@ -261,7 +267,8 @@ class ClientCard extends StatelessWidget {
             style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
         if (jobs.any((j) => store.meta(j.key).costNote.isNotEmpty)) ...[
           pw.SizedBox(height: 10),
-          pw.Text('Onkosten', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+          pw.Text('Onkosten',
+              style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
           for (final j in jobs)
             if (store.meta(j.key).expenses > 0)
               pw.Text('${dateShort(j.start)} ${j.title}: ${_extras(j)}',
@@ -283,7 +290,8 @@ class ClientCard extends StatelessWidget {
       child: Card(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               Expanded(
                 child: Column(

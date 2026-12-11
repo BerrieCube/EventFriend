@@ -30,14 +30,16 @@ class _CalendarDialogState extends State<_CalendarDialog> {
     final name = _name.text.trim();
     final url = _url.text.trim();
     if (name.isEmpty) {
-      setState(() => _error = 'Geef de agenda een naam, bijvoorbeeld de opdrachtgever.');
+      setState(() =>
+          _error = 'Geef de agenda een naam, bijvoorbeeld de opdrachtgever.');
       return;
     }
     final lower = url.toLowerCase();
     if (!(lower.startsWith('https://') ||
         lower.startsWith('http://') ||
         lower.startsWith('webcal://'))) {
-      setState(() => _error = 'Plak de volledige iCal-link (begint met https:// of webcal://).');
+      setState(() => _error =
+          'Plak de volledige iCal-link (begint met https:// of webcal://).');
       return;
     }
     setState(() {
@@ -177,7 +179,9 @@ class CalendarsScreen extends StatelessWidget {
               child: ListTile(
                 contentPadding: const EdgeInsets.only(left: 16, right: 4),
                 leading: Icon(
-                    c.error == null ? Icons.event_available : Icons.error_outline,
+                    c.error == null
+                        ? Icons.event_available
+                        : Icons.error_outline,
                     color: c.error == null
                         ? Theme.of(context).colorScheme.primary
                         : Theme.of(context).colorScheme.error),
@@ -186,11 +190,11 @@ class CalendarsScreen extends StatelessWidget {
                 subtitle: Text(c.personal && c.enabled && c.error == null
                     ? 'Persoonlijk · $count afspraken · telt niet mee voor facturen'
                     : !c.enabled
-                    ? 'Uit: verborgen in je planning; afgelopen klussen blijven in Te verwerken en het overzicht'
-                    : c.error ??
-                    (c.lastSync == null
-                        ? 'Nog niet gesynchroniseerd'
-                        : '$count klussen · bijgewerkt ${dateShort(c.lastSync!)} ${hm(c.lastSync!)}')),
+                        ? 'Uit: verborgen in je planning; afgelopen klussen blijven in Te verwerken en het overzicht'
+                        : c.error ??
+                            (c.lastSync == null
+                                ? 'Nog niet gesynchroniseerd'
+                                : '$count klussen · bijgewerkt ${dateShort(c.lastSync!)} ${hm(c.lastSync!)}')),
                 isThreeLine: c.error != null || !c.enabled,
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                   Switch(
@@ -198,21 +202,21 @@ class CalendarsScreen extends StatelessWidget {
                     onChanged: (v) => store.setCalendarEnabled(c, v),
                   ),
                   PopupMenuButton<String>(
-                  onSelected: (v) async {
-                    if (v == 'sync') store.syncCalendar(c);
-                    if (v == 'edit') showAddCalendar(context, edit: c);
-                    if (v == 'del' &&
-                        await confirm(context, 'Agenda verwijderen?',
-                            'De klussen uit "${c.name}" verdwijnen uit de app. Je notities en foto\'s blijven bewaard.')) {
-                      store.removeCalendar(c.id);
-                    }
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'sync', child: Text('Nu verversen')),
-                    PopupMenuItem(value: 'edit', child: Text('Wijzigen')),
-                    PopupMenuItem(value: 'del', child: Text('Verwijderen')),
-                  ],
-                ),
+                    onSelected: (v) async {
+                      if (v == 'sync') store.syncCalendar(c);
+                      if (v == 'edit') showAddCalendar(context, edit: c);
+                      if (v == 'del' &&
+                          await confirm(context, 'Agenda verwijderen?',
+                              'De klussen uit "${c.name}" verdwijnen uit de app. Je notities en foto\'s blijven bewaard.')) {
+                        store.removeCalendar(c.id);
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'sync', child: Text('Nu verversen')),
+                      PopupMenuItem(value: 'edit', child: Text('Wijzigen')),
+                      PopupMenuItem(value: 'del', child: Text('Verwijderen')),
+                    ],
+                  ),
                 ]),
               ),
             );

@@ -119,10 +119,9 @@ class SettingsScreen extends StatelessWidget {
                           if (m == null) return;
                           if (m > 0 && !await device.requestPermission()) {
                             if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                      content: Text(
-                                          'Sta meldingen toe voor $appName in de Android-instellingen.')));
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                  content: Text(
+                                      'Sta meldingen toe voor $appName in de Android-instellingen.')));
                             }
                             return;
                           }

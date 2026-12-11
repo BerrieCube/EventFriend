@@ -27,8 +27,8 @@ class JobDetailScreen extends StatelessWidget {
       await store.addPhoto(jobKey, await x.readAsBytes());
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Foto toevoegen mislukt: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Foto toevoegen mislukt: $e')));
       }
     }
   }
@@ -92,8 +92,7 @@ class JobDetailScreen extends StatelessWidget {
                 style:
                     const TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
-            Text(
-                '${dateLong(job.start)} · ${hm(job.start)}–${hm(job.end)}',
+            Text('${dateLong(job.start)} · ${hm(job.start)}–${hm(job.end)}',
                 style: const TextStyle(color: muted)),
             if (job.location.isNotEmpty || phones.isNotEmpty) ...[
               const SizedBox(height: 12),
@@ -184,7 +183,8 @@ class JobDetailScreen extends StatelessWidget {
                         builder: (_) => _PhotoView(photo: p))),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(8),
-                      child: Image.memory(p.bytes, fit: BoxFit.cover),
+                      child: Image.memory(p.bytes,
+                          cacheWidth: 400, fit: BoxFit.cover),
                     ),
                   ),
               ],
