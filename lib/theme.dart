@@ -2,6 +2,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_quill/flutter_quill.dart'
     show FlutterQuillLocalizations;
@@ -44,7 +45,9 @@ ThemeData appTheme() {
           borderRadius: BorderRadius.all(Radius.circular(12))),
     ),
     appBarTheme: const AppBarTheme(
-        backgroundColor: bg, surfaceTintColor: Colors.transparent),
+        backgroundColor: bg,
+        surfaceTintColor: Colors.transparent,
+        systemOverlayStyle: appOverlayStyle),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: const Color(0xFF141518),
       indicatorColor: amber.withValues(alpha: 0.18),
@@ -77,3 +80,27 @@ class AppScrollBehavior extends MaterialScrollBehavior {
   ScrollPhysics getScrollPhysics(BuildContext context) =>
       AlwaysScrollableScrollPhysics(parent: super.getScrollPhysics(context));
 }
+
+/// Statusbalk en Android-navigatiebalk: doorzichtig met lichte iconen, zodat
+/// het donkere thema (en de tabbalk) er doorheen loopt. Zonder dit tekent
+/// Android 15/16 een witte navigatiebalk op schermen zonder titelbalk.
+const appOverlayStyle = SystemUiOverlayStyle(
+  statusBarColor: Color(0x00000000),
+  statusBarIconBrightness: Brightness.light,
+  statusBarBrightness: Brightness.dark,
+  systemNavigationBarColor: Color(0x00000000),
+  systemNavigationBarDividerColor: Color(0x00000000),
+  systemNavigationBarIconBrightness: Brightness.light,
+  systemNavigationBarContrastEnforced: false,
+);
+
+/// Bij het opstarten aanroepen (beide apps).
+void applySystemBars() {
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  SystemChrome.setSystemUIOverlayStyle(appOverlayStyle);
+}
+
+/// Om de hele app heen: geldt ook voor schermen zonder titelbalk.
+Widget withSystemBars(BuildContext context, Widget? child) =>
+    AnnotatedRegion<SystemUiOverlayStyle>(
+        value: appOverlayStyle, child: child ?? const SizedBox());

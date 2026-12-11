@@ -19,6 +19,7 @@ import 'theme.dart';
 Future<void> main() async {
   appMode = AppMode.noteFriend;
   WidgetsFlutterBinding.ensureInitialized();
+  applySystemBars();
   await store.init();
   await sync.init();
   unawaited(device.init());
@@ -38,6 +39,7 @@ class NoteFriendApp extends StatelessWidget {
         localizationsDelegates: localizationsDelegates,
         theme: appTheme(),
         scrollBehavior: const AppScrollBehavior(),
+      builder: withSystemBars,
         home: const NoteFriendHome(),
       );
 }
