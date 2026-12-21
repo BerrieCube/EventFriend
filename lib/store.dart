@@ -1156,9 +1156,14 @@ class Store extends ChangeNotifier {
   }
 
   /// Alle lokale gegevens markeren om te uploaden (bij eerste keer inloggen).
+  ///
+  /// Krijgt een heel oud tijdstempel: zo komen gegevens die alleen op dit
+  /// apparaat staan alsnog naar je account, maar wint bij een conflict altijd
+  /// de versie die al op de server staat (bijv. van je telefoon). Vroeger
+  /// kreeg alles "nu" mee en overschreef een oude browserkopie nieuwer werk.
   Future<void> markAllDirty() async {
     final d = dirty;
-    final now = DateTime.now().toUtc().toIso8601String();
+    const now = '1970-01-01T00:00:00.000Z';
     for (final k in kinds) {
       for (final id in _box(k).keys) {
         if (k == 'job' && !(id as String).startsWith('manual|')) continue;
