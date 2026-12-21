@@ -30,14 +30,12 @@ class SyncService extends ChangeNotifier {
       await Supabase.initialize(
         url: supabaseUrl,
         anonKey: supabaseKey,
-        // Webversies van EventFriend en NoteFriend delen de browseropslag:
-        // NoteFriend bewaart zijn inlog apart, anders zitten ze elkaar
-        // bij het verversen van de sessie in de weg.
-        authOptions: isNoteFriend && kIsWeb
-            ? FlutterAuthClientOptions(
-                localStorage: SharedPreferencesLocalStorage(
-                    persistSessionKey: 'sb-notefriend-auth-token'))
-            : const FlutterAuthClientOptions(),
+        // Webversies van EventFriend en NoteFriend draaien op hetzelfde
+        // webadres. Ze delen daarom bewust één inlog: de inlogbibliotheek
+        // stuurt verversingen via een gedeeld kanaal naar alle tabbladen van
+        // dit adres. Met aparte inlogs botsten die verversingen en werd je
+        // steeds uitgelogd.
+        authOptions: const FlutterAuthClientOptions(),
       );
       _ready = true;
     } catch (e) {
