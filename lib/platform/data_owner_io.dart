@@ -43,7 +43,9 @@ class DataOwner {
   }
 
   Future<void> _onMessage(dynamic message) async {
-    final (cmd as String, reply as SendPort) = message as (Object?, Object?);
+    // Een gewone lijst: app en achtergrondtaak draaien in losse engines en
+    // die kunnen elkaar alleen eenvoudige gegevens sturen.
+    final [cmd as String, reply as SendPort] = message as List;
     try {
       if (cmd == 'sync') await onSyncRequest?.call();
       if (cmd == 'yield') {
@@ -71,7 +73,7 @@ class DataOwner {
 
   Future<bool> _ask(SendPort other, String cmd, Duration timeout) async {
     final reply = ReceivePort();
-    other.send((cmd, reply.sendPort));
+    other.send([cmd, reply.sendPort]);
     try {
       await reply.first.timeout(timeout);
       return true;
