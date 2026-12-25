@@ -86,13 +86,16 @@ Future<void> _finish() => _finishing ??= () async {
 
 // ---------------------------------------------------------------- In de app
 
+bool _started = false;
+
 /// Vóór het openen van de gegevens aanroepen: wacht zo nodig tot een lopende
 /// achtergrondtaak is afgesloten.
 Future<void> takeOverData() async {
   dataOwner
     ..onYield = store.close
     ..onSyncRequest = () async {
-      if (!store.autoSync) return;
+      // Nog aan het opstarten: dan synchroniseert de app zo meteen zelf al.
+      if (!_started || !store.autoSync) return;
       await sync.run(quiet: true);
       if (!isNoteFriend) {
         await store.syncAll(olderThan: const Duration(minutes: 55));
@@ -105,6 +108,7 @@ Future<void> takeOverData() async {
 /// Na het opstarten: luisteren naar terugkeren in de app en de
 /// achtergrondtaak inplannen.
 void startAutoSync() {
+  _started = true;
   AppLifecycleListener(onResume: sync.auto, onHide: sync.cancelAuto);
   unawaited(updateBackgroundTask());
 }
