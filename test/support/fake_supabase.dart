@@ -20,6 +20,9 @@ class FakeSupabase {
   /// Tegen al gebruikte sleutels: de hele sessie ongeldig (zoals Supabase).
   int reuseDetected = 0;
   bool offline = false;
+
+  /// Records die de server weigert.
+  final reject = <String>{};
   Duration delay = Duration.zero;
 
   /// Wordt vóór het verwerken van elk verzoek aangeroepen.
@@ -93,13 +96,15 @@ class FakeSupabase {
   Map<String, dynamic> session() {
     final refresh = 'r${++_n}';
     _tokens[refresh] = false;
-    final exp =
-        DateTime.now().millisecondsSinceEpoch ~/ 1000 + tokenSeconds;
+    final exp = DateTime.now().millisecondsSinceEpoch ~/ 1000 + tokenSeconds;
     String b(Object o) =>
         base64Url.encode(utf8.encode(jsonEncode(o))).replaceAll('=', '');
     return {
-      'access_token':
-          '${b({'alg': 'HS256', 'typ': 'JWT'})}.${b({'sub': 'u1', 'exp': exp, 'n': _n})}.c2ln',
+      'access_token': '${b({'alg': 'HS256', 'typ': 'JWT'})}.${b({
+            'sub': 'u1',
+            'exp': exp,
+            'n': _n
+          })}.c2ln',
       'token_type': 'bearer',
       'expires_in': tokenSeconds,
       'expires_at': exp,
@@ -119,6 +124,16 @@ class FakeSupabase {
     if (offline) {
       final s = await r.response.detachSocket(writeHeaders: false);
       s.destroy();
+      return;
+    }
+    // Voor de webversie: elke herkomst mag.
+    r.response.headers
+      ..set('Access-Control-Allow-Origin', '*')
+      ..set('Access-Control-Allow-Methods', '*')
+      ..set('Access-Control-Allow-Headers',
+          r.headers.value('access-control-request-headers') ?? '*');
+    if (r.method == 'OPTIONS') {
+      await r.response.close();
       return;
     }
     await before?.call(r);
@@ -223,6 +238,9 @@ class FakeSupabase {
               .compareTo(DateTime.parse(b['server_updated_at'])));
         return send(rows.take(int.parse(q['limit'] ?? '1000')).toList());
       case 'POST':
+        if (reject.contains(body['id'])) {
+          return send({'code': '23514', 'message': 'geweigerd'}, 400);
+        }
         if (records.containsKey('${body['kind']}|${body['id']}')) {
           return send({'code': '23505', 'message': 'duplicate key'}, 409);
         }

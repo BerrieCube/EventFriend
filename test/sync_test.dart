@@ -177,6 +177,23 @@ void main() {
     expect(store.dirty, isEmpty);
   });
 
+  test('één geweigerd gegeven houdt de rest niet tegen', () async {
+    server.reject.add('fout');
+    await store.saveNote(note('fout', 'x'));
+    await store.saveNote(note('goed', 'y'));
+    server.assistant(
+        'note', 'nieuw', {...server.data('note', 'a')!, 'id': 'nieuw'});
+    await sync.run();
+    expect(sync.lastError, isNotNull);
+    expect(server.data('note', 'goed')!['text'], 'y');
+    expect(store.note('nieuw'), isNotNull);
+    expect(store.isEdited('note', 'fout'), isTrue);
+    server.reject.clear();
+    await sync.run();
+    expect(sync.lastError, isNull);
+    expect(server.data('note', 'fout')!['text'], 'x');
+  });
+
   test('meer dan één pagina wijzigingen', () async {
     for (var i = 0; i < 1203; i++) {
       server.assistant('app', 'app$i', {'id': 'app$i', 'name': '$i'});
