@@ -103,7 +103,8 @@ void main() {
   });
 
   test('notitie-opmaak naar platte tekst', () {
-    const delta = '[{"insert":"Inpakken"},{"insert":"\\n","attributes":{"list":"checked"}},'
+    const delta =
+        '[{"insert":"Inpakken"},{"insert":"\\n","attributes":{"list":"checked"}},'
         '{"insert":"Kabels"},{"insert":"\\n","attributes":{"list":"unchecked"}},'
         '{"insert":"Eerste"},{"insert":"\\n","attributes":{"list":"ordered"}},'
         '{"insert":"Tweede"},{"insert":"\\n","attributes":{"list":"ordered"}},'
@@ -136,11 +137,13 @@ void main() {
     final p = splitLinks('Zie https://rentman.io/x. en www.voorbeeld.nl!');
     expect(p.where((e) => e.$2 != null).map((e) => e.$2),
         ['https://rentman.io/x', 'https://www.voorbeeld.nl']);
-    expect(p.map((e) => e.$1).join(), 'Zie https://rentman.io/x. en www.voorbeeld.nl!');
+    expect(p.map((e) => e.$1).join(),
+        'Zie https://rentman.io/x. en www.voorbeeld.nl!');
   });
 
   test('klusgegevens bewaren', () {
-    final m = JobMeta(id: 'a|1', km: 84, parking: 7.5, costs: 3, costNote: 'tol');
+    final m =
+        JobMeta(id: 'a|1', km: 84, parking: 7.5, costs: 3, costNote: 'tol');
     final r = JobMeta.fromMap(m.toMap());
     expect(r.km, 84);
     expect(r.expenses, 10.5);
@@ -150,7 +153,9 @@ void main() {
   test('Google Keep-export inlezen', () {
     Uint8List js(Map m) => Uint8List.fromList(utf8.encode(jsonEncode(m)));
     final zip = Archive()
-      ..add(ArchiveFile.bytes('Takeout/Keep/Inpaklijst.json', js({
+      ..add(ArchiveFile.bytes(
+          'Takeout/Keep/Inpaklijst.json',
+          js({
             'title': 'Inpaklijst',
             'textContent': '',
             'isPinned': true,
@@ -169,19 +174,25 @@ void main() {
               {'filePath': 'abc.jpeg', 'mimetype': 'image/jpeg'}
             ],
           })))
-      ..add(ArchiveFile.bytes('Takeout/Keep/abc.jpg', Uint8List.fromList([1, 2, 3])))
-      ..add(ArchiveFile.bytes('Takeout/Keep/Weg.json', js({
+      ..add(ArchiveFile.bytes(
+          'Takeout/Keep/abc.jpg', Uint8List.fromList([1, 2, 3])))
+      ..add(ArchiveFile.bytes(
+          'Takeout/Keep/Weg.json',
+          js({
             'title': 'Weg',
             'textContent': 'x',
             'isTrashed': true,
           })))
-      ..add(ArchiveFile.bytes('Takeout/Keep/Wifi.json', js({
+      ..add(ArchiveFile.bytes(
+          'Takeout/Keep/Wifi.json',
+          js({
             'title': '',
             'textContent': 'Wifi zaal 3: geheim',
             'isArchived': true,
             'createdTimestampUsec': 1600000000000000,
           })));
-    final r = parseKeep([('takeout.zip', Uint8List.fromList(ZipEncoder().encode(zip)))]);
+    final r = parseKeep(
+        [('takeout.zip', Uint8List.fromList(ZipEncoder().encode(zip)))]);
     expect(r.notes, hasLength(2));
     expect(r.skippedTrashed, 1);
     final list = r.notes.firstWhere((n) => n.title == 'Inpaklijst');
@@ -270,8 +281,8 @@ void main() {
         'DURATION:PT2H\n'
         'END:VEVENT\n'
         'END:VCALENDAR\n';
-    final e = parseIcal(ics,
-        from: DateTime(2026, 10, 1), to: DateTime(2027, 1, 1));
+    final e =
+        parseIcal(ics, from: DateTime(2026, 10, 1), to: DateTime(2027, 1, 1));
     final sport = e.where((x) => x.title.startsWith('Sport')).toList();
     // 6 keer (3, 5, 10, 12, 17, 19 nov), min uitgezonderd 5 en afgezegd 12.
     expect(sport.map((x) => x.start.day), [3, 10, 17, 19]);

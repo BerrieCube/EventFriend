@@ -9,6 +9,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -17,21 +18,6 @@ import 'app_mode.dart';
 import 'config.dart';
 import 'merge.dart';
 import 'store.dart';
-
-/// Sessieopslag voor de achtergrondtaak. Een vernieuwde sessie wordt bewaard,
-/// maar de taak mag de inlog nooit wissen: uitloggen beslist alleen de app.
-class _BackgroundSession extends SharedPreferencesLocalStorage {
-  _BackgroundSession({required super.persistSessionKey});
-
-  Future<void> pending = Future.value();
-
-  @override
-  Future<void> persistSession(String persistSessionString) =>
-      pending = super.persistSession(persistSessionString);
-
-  @override
-  Future<void> removePersistedSession() async {}
-}
 
 /// Gegevens zijn afgesloten: stoppen, de volgende keer verder.
 class _Stopped implements Exception {}
@@ -42,21 +28,61 @@ class SyncService extends ChangeNotifier {
   String? lastError;
   Timer? _debounce;
 
-  SupabaseClient get _db => Supabase.instance.client;
+  /// In de achtergrondtaak een eigen, kale verbinding.
+  SupabaseClient? _bgClient;
+  SharedPreferencesLocalStorage? _bgStorage;
+  SupabaseClient get _db => _bgClient ?? Supabase.instance.client;
   User? get user => _ready ? _db.auth.currentUser : null;
   bool get loggedIn => user != null;
 
-  _BackgroundSession? _bgSession;
+  /// Voor de achtergrondtaak: leest de opgeslagen inlog en zorgt dat die nog
+  /// ruim geldig is. Geeft false als er niet is ingelogd.
+  ///
+  /// Bewust zonder Supabase.initialize(): die logt bij een verlopen sessie
+  /// soms uit, ook op de server. Hier wordt een inlog alleen gelezen of
+  /// vernieuwd, nooit gewist. Uitloggen beslist alleen de app zelf.
+  Future<bool> initBackground({String url = supabaseUrl}) async {
+    final storage = _bgStorage =
+        SharedPreferencesLocalStorage(persistSessionKey: _sessionKey(url));
+    await storage.initialize();
+    final saved = await storage.accessToken();
+    if (saved == null) return false;
+    _bgClient = SupabaseClient(url, supabaseKey,
+        authOptions: const AuthClientOptions(
+            autoRefreshToken: false, authFlowType: AuthFlowType.implicit));
+    await _db.auth.setInitialSession(saved);
+    _ready = true;
+    await (_sessionWork = _refreshIfNeeded());
+    return loggedIn;
+  }
 
-  /// [background]: in de achtergrondtaak. Vernieuwt de sessie alleen op
-  /// verzoek, en kan de inlog niet wissen.
-  /// [url] is alleen voor tests.
-  Future<void> init({bool background = false, String url = supabaseUrl}) async {
-    if (background) {
-      _bgSession = _BackgroundSession(
-          persistSessionKey:
-              'sb-${Uri.parse(url).host.split('.').first}-auth-token');
+  /// Zelfde naam als supabase_flutter standaard gebruikt.
+  static String _sessionKey(String url) =>
+      'sb-${Uri.parse(url).host.split('.').first}-auth-token';
+
+  Future<void>? _sessionWork;
+
+  Future<void> _refreshIfNeeded() async {
+    final expires = _db.auth.currentSession?.expiresAt;
+    if (expires == null) return;
+    final left = DateTime.fromMillisecondsSinceEpoch(expires * 1000)
+        .difference(DateTime.now());
+    if (left > const Duration(minutes: 10)) return;
+    final session = (await _db.auth.refreshSession()).session;
+    if (session != null) {
+      await _bgStorage!.persistSession(jsonEncode(session.toJson()));
     }
+  }
+
+  /// Wacht een lopende sessievernieuwing af voordat de app het overneemt.
+  Future<void> settleSession() async {
+    try {
+      await _sessionWork?.timeout(const Duration(seconds: 10));
+    } catch (_) {}
+  }
+
+  /// [url] is alleen voor tests.
+  Future<void> init({String url = supabaseUrl}) async {
     try {
       await Supabase.initialize(
         url: url,
@@ -66,12 +92,7 @@ class SyncService extends ChangeNotifier {
         // stuurt verversingen via een gedeeld kanaal naar alle tabbladen van
         // dit adres. Met aparte inlogs botsten die verversingen en werd je
         // steeds uitgelogd.
-        authOptions: background
-            ? FlutterAuthClientOptions(
-                autoRefreshToken: false,
-                detectSessionInUri: false,
-                localStorage: _bgSession)
-            : const FlutterAuthClientOptions(),
+        authOptions: const FlutterAuthClientOptions(),
       );
       _ready = true;
     } catch (e) {
@@ -141,35 +162,6 @@ class SyncService extends ChangeNotifier {
   Future<void> signOut() async {
     await _db.auth.signOut();
     notifyListeners();
-  }
-
-  Future<void>? _sessionWork;
-
-  /// Achtergrondtaak: zorgt vooraf dat de sessie nog ruim geldig is, zodat er
-  /// tijdens het synchroniseren niets vernieuwd hoeft te worden.
-  Future<void> prepareSession() => _sessionWork = () async {
-        final s = _db.auth.currentSession;
-        final expires = s?.expiresAt;
-        if (expires == null) return;
-        final left = DateTime.fromMillisecondsSinceEpoch(expires * 1000)
-            .difference(DateTime.now());
-        if (left > const Duration(minutes: 10)) return;
-        await _db.auth.refreshSession();
-        await _flushSession();
-      }();
-
-  /// Wacht tot een vernieuwde sessie echt is opgeslagen.
-  Future<void> _flushSession() async {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await _bgSession?.pending;
-  }
-
-  /// Wacht een lopende sessievernieuwing af voordat de app het overneemt.
-  Future<void> settleSession() async {
-    try {
-      await _sessionWork?.timeout(const Duration(seconds: 8));
-      await _flushSession();
-    } catch (_) {}
   }
 
   Future<void>? _running;
