@@ -2,8 +2,10 @@
 /// agenda's, eigen klussen, notities, foto's en uren.
 ///
 /// Werkwijze: elke lokale wijziging wordt als "dirty" bewaard en bij de
-/// volgende sync geüpload (laatste wijziging wint). Daarna worden alle
-/// wijzigingen van de server sinds de vorige keer opgehaald.
+/// volgende sync geüpload. Is hetzelfde gegeven intussen op de server
+/// gewijzigd, dan worden beide wijzigingen samengevoegd (zie merge.dart).
+/// Daarna worden alle wijzigingen van de server sinds de vorige keer
+/// opgehaald.
 library;
 
 import 'dart:async';
@@ -13,7 +15,26 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_mode.dart';
 import 'config.dart';
+import 'merge.dart';
 import 'store.dart';
+
+/// Sessieopslag voor de achtergrondtaak. Een vernieuwde sessie wordt bewaard,
+/// maar de taak mag de inlog nooit wissen: uitloggen beslist alleen de app.
+class _BackgroundSession extends SharedPreferencesLocalStorage {
+  _BackgroundSession({required super.persistSessionKey});
+
+  Future<void> pending = Future.value();
+
+  @override
+  Future<void> persistSession(String persistSessionString) =>
+      pending = super.persistSession(persistSessionString);
+
+  @override
+  Future<void> removePersistedSession() async {}
+}
+
+/// Gegevens zijn afgesloten: stoppen, de volgende keer verder.
+class _Stopped implements Exception {}
 
 class SyncService extends ChangeNotifier {
   bool _ready = false;
@@ -25,17 +46,32 @@ class SyncService extends ChangeNotifier {
   User? get user => _ready ? _db.auth.currentUser : null;
   bool get loggedIn => user != null;
 
-  Future<void> init() async {
+  _BackgroundSession? _bgSession;
+
+  /// [background]: in de achtergrondtaak. Vernieuwt de sessie alleen op
+  /// verzoek, en kan de inlog niet wissen.
+  /// [url] is alleen voor tests.
+  Future<void> init({bool background = false, String url = supabaseUrl}) async {
+    if (background) {
+      _bgSession = _BackgroundSession(
+          persistSessionKey:
+              'sb-${Uri.parse(url).host.split('.').first}-auth-token');
+    }
     try {
       await Supabase.initialize(
-        url: supabaseUrl,
+        url: url,
         anonKey: supabaseKey,
         // Webversies van EventFriend en NoteFriend draaien op hetzelfde
         // webadres. Ze delen daarom bewust één inlog: de inlogbibliotheek
         // stuurt verversingen via een gedeeld kanaal naar alle tabbladen van
         // dit adres. Met aparte inlogs botsten die verversingen en werd je
         // steeds uitgelogd.
-        authOptions: const FlutterAuthClientOptions(),
+        authOptions: background
+            ? FlutterAuthClientOptions(
+                autoRefreshToken: false,
+                detectSessionInUri: false,
+                localStorage: _bgSession)
+            : const FlutterAuthClientOptions(),
       );
       _ready = true;
     } catch (e) {
@@ -107,130 +143,321 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Volledige sync: eerst uploaden, dan ophalen.
-  Future<void> run() async {
-    if (!loggedIn || busy) return;
+  Future<void>? _sessionWork;
+
+  /// Achtergrondtaak: zorgt vooraf dat de sessie nog ruim geldig is, zodat er
+  /// tijdens het synchroniseren niets vernieuwd hoeft te worden.
+  Future<void> prepareSession() => _sessionWork = () async {
+        final s = _db.auth.currentSession;
+        final expires = s?.expiresAt;
+        if (expires == null) return;
+        final left = DateTime.fromMillisecondsSinceEpoch(expires * 1000)
+            .difference(DateTime.now());
+        if (left > const Duration(minutes: 10)) return;
+        await _db.auth.refreshSession();
+        await _flushSession();
+      }();
+
+  /// Wacht tot een vernieuwde sessie echt is opgeslagen.
+  Future<void> _flushSession() async {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await _bgSession?.pending;
+  }
+
+  /// Wacht een lopende sessievernieuwing af voordat de app het overneemt.
+  Future<void> settleSession() async {
+    try {
+      await _sessionWork?.timeout(const Duration(seconds: 8));
+      await _flushSession();
+    } catch (_) {}
+  }
+
+  Future<void>? _running;
+  bool _again = false;
+
+  /// Volledige sync: eerst uploaden, dan ophalen. Loopt er al een, dan wordt
+  /// daarop gewacht en volgt er zo nodig nog een ronde.
+  /// [quiet]: automatisch gestart, dus geen foutmelding tonen.
+  Future<void> run({bool quiet = false}) {
+    if (!loggedIn) return Future.value();
+    if (_running != null) {
+      _again = true;
+      return _running!;
+    }
+    return _running = _run(quiet).whenComplete(() => _running = null);
+  }
+
+  Future<void> _run(bool quiet) async {
     busy = true;
     lastError = null;
     notifyListeners();
     try {
-      await _push();
-      final newCalendars = await _pull();
+      final newCalendars = <String>{};
+      for (var round = 0; round < 4; round++) {
+        _again = false;
+        await _push();
+        newCalendars.addAll(await _pull());
+        // Nog iets gewijzigd of samengevoegd? Meteen meenemen.
+        if (!_again && store.dirty.isEmpty) break;
+      }
+      _check();
       await store.setLastSyncTime(DateTime.now());
       store.refresh();
       for (final id in newCalendars) {
         final c = store.calendar(id);
         if (c != null) await store.syncCalendar(c);
       }
+    } on _Stopped {
+      // De app neemt het over; wat nog klaarstond blijft klaarstaan.
     } catch (e) {
-      lastError = 'Synchroniseren mislukt: $e';
+      debugPrint('Synchroniseren mislukt: $e');
+      if (!quiet) lastError = 'Synchroniseren mislukt: $e';
     } finally {
       busy = false;
       notifyListeners();
     }
   }
 
+  // ---------- Automatisch bijwerken ----------
+  static const _autoEvery = Duration(seconds: 30);
+  DateTime? _lastAuto;
+  Timer? _autoTimer;
+
+  /// Bij het starten van en terugkeren naar de app. Hooguit eens per 30
+  /// seconden; kom je eerder terug, dan volgt de sync zodra dat weer mag.
+  Future<void> auto({bool starting = false}) async {
+    if (!loggedIn || (!starting && !store.autoSync)) return;
+    final since =
+        _lastAuto == null ? _autoEvery : DateTime.now().difference(_lastAuto!);
+    if (since < _autoEvery && !since.isNegative) {
+      _autoTimer ??= Timer(_autoEvery - since, () {
+        _autoTimer = null;
+        auto();
+      });
+      return;
+    }
+    _autoTimer?.cancel();
+    _autoTimer = null;
+    _lastAuto = DateTime.now();
+    await run(quiet: true);
+    if (!starting && !isNoteFriend) {
+      await store.syncAll(olderThan: const Duration(minutes: 15));
+    }
+  }
+
+  /// App naar de achtergrond: een uitgestelde sync hoeft niet meer.
+  void cancelAuto() {
+    _autoTimer?.cancel();
+    _autoTimer = null;
+  }
+
+  /// Na elke wachttijd aanroepen, vóór er iets wordt opgeslagen.
+  void _check() {
+    if (store.closed || !loggedIn) throw _Stopped();
+  }
+
   Future<void> _push() async {
     final uid = user!.id;
-    final dirty = store.dirty;
-    for (final entry in dirty.entries) {
-      final sep = entry.key.indexOf('|');
-      final kind = entry.key.substring(0, sep);
-      final id = entry.key.substring(sep + 1);
-      final data = store.localRecord(kind, id);
-      if (kind == 'photo') {
-        final path = '$uid/$id.jpg';
-        if (data != null) {
-          final bytes = store.photoBytes(id);
-          if (bytes != null) {
-            await _db.storage.from('photos').uploadBinary(path, bytes,
-                fileOptions:
-                    const FileOptions(upsert: true, contentType: 'image/jpeg'));
+    final byKind = <String, List<String>>{};
+    for (final key in store.dirty.keys) {
+      final sep = key.indexOf('|');
+      byKind
+          .putIfAbsent(key.substring(0, sep), () => [])
+          .add(key.substring(sep + 1));
+    }
+    for (final MapEntry(key: kind, value: ids) in byKind.entries) {
+      if (kind == 'photo' || kind == 'doc') await store.ensureMedia();
+      for (var i = 0; i < ids.length; i += 25) {
+        final part = ids.skip(i).take(25).toList();
+        // Wat staat er nu op de server?
+        final rows = await _db
+            .from('records')
+            .select('id,data,deleted,updated_at,server_updated_at')
+            .eq('kind', kind)
+            .inFilter('id', part);
+        final remote = {for (final r in rows) r['id'] as String: r};
+        for (final id in part) {
+          _check();
+          await _pushOne(uid, kind, id, remote[id]);
+        }
+      }
+    }
+  }
+
+  Future<void> _pushOne(
+      String uid, String kind, String id, Map<String, dynamic>? row) async {
+    final key = '$kind|$id';
+    final stamp = store.dirty[key];
+    if (stamp == null) return;
+    var data = store.localRecord(kind, id);
+    var at = stamp;
+    if (row != null) {
+      // Stond al op dit apparaat bij het inloggen: de server gaat voor en
+      // wordt hierna opgehaald.
+      if (stamp == Store.oldStamp) return store.settlePushed(key, stamp, data);
+      final rowAt = DateTime.parse(row['updated_at']);
+      final localNewer = !DateTime.parse(stamp).isBefore(rowAt);
+      final remote = row['deleted'] == true || row['data'] == null
+          ? null
+          : Map<String, dynamic>.from(row['data'] as Map);
+      final base = store.baseOf(key);
+      final before = (base?['d'] as Map?)?.cast<String, dynamic>();
+      final media = kind == 'photo' || kind == 'doc';
+      if (!media && remote != null && !sameJson(remote, before)) {
+        // Ook op de server gewijzigd sinds wij hem voor het laatst zagen.
+        if (data == null) {
+          if (!localNewer) {
+            // Verwijderd, maar daarna elders nog gewijzigd: bewaren.
+            await store.applyRemote(kind, id, remote);
+            return store.settlePushed(key, stamp, remote);
           }
         } else {
-          try {
-            await _db.storage.from('photos').remove([path]);
-          } catch (_) {}
-        }
-      }
-      if (kind == 'doc') {
-        final path = '$uid/$id';
-        final isLink = data != null && data['type'] == 'link';
-        if (data != null && !isLink) {
-          final bytes = store.docBytes(id);
-          if (bytes != null) {
-            await _db.storage.from('files').uploadBinary(path, bytes,
-                fileOptions: FileOptions(
-                    upsert: true,
-                    contentType: (data['mime'] as String?)?.isNotEmpty == true
-                        ? data['mime'] as String
-                        : 'application/octet-stream'));
+          final merged = merge3(kind, before ?? const {}, data, remote,
+              localNewer: localNewer);
+          if (!await store.applyMerged(kind, id, stamp, merged, remote)) {
+            _again = true;
+            return;
           }
-        } else if (data == null) {
-          try {
-            await _db.storage.from('files').remove([path]);
-          } catch (_) {}
+          _check();
+          data = store.localRecord(kind, id);
         }
       }
-      await _db.from('records').upsert({
-        'kind': kind,
-        'id': id,
-        'data': data,
-        'deleted': data == null,
-        'updated_at': entry.value,
-      });
-      await store.clearDirty(entry.key, entry.value);
+      // De server weigert een ouder tijdstempel dan wat er al staat.
+      if (!localNewer) {
+        at = rowAt
+            .toUtc()
+            .add(const Duration(milliseconds: 1))
+            .toIso8601String();
+      }
     }
+    if (kind == 'photo') {
+      final path = '$uid/$id.jpg';
+      if (data != null) {
+        final bytes = store.photoBytes(id);
+        if (bytes != null) {
+          await _db.storage.from('photos').uploadBinary(path, bytes,
+              fileOptions:
+                  const FileOptions(upsert: true, contentType: 'image/jpeg'));
+        }
+      } else {
+        try {
+          await _db.storage.from('photos').remove([path]);
+        } catch (_) {}
+      }
+    }
+    if (kind == 'doc') {
+      final path = '$uid/$id';
+      final isLink = data != null && data['type'] == 'link';
+      if (data != null && !isLink) {
+        final bytes = store.docBytes(id);
+        if (bytes != null) {
+          await _db.storage.from('files').uploadBinary(path, bytes,
+              fileOptions: FileOptions(
+                  upsert: true,
+                  contentType: (data['mime'] as String?)?.isNotEmpty == true
+                      ? data['mime'] as String
+                      : 'application/octet-stream'));
+        }
+      } else if (data == null) {
+        try {
+          await _db.storage.from('files').remove([path]);
+        } catch (_) {}
+      }
+    }
+    _check();
+    final values = {'data': data, 'deleted': data == null, 'updated_at': at};
+    if (row == null) {
+      try {
+        await _db.from('records').insert({'kind': kind, 'id': id, ...values});
+      } on PostgrestException catch (e) {
+        if (e.code != '23505') rethrow;
+        _again = true; // net door een ander toegevoegd: nieuwe ronde
+        return;
+      }
+    } else {
+      // Alleen opslaan als er intussen niets is veranderd, anders eerst
+      // opnieuw samenvoegen.
+      final done = await _db
+          .from('records')
+          .update(values)
+          .eq('kind', kind)
+          .eq('id', id)
+          .eq('server_updated_at', row['server_updated_at'])
+          .select('id');
+      if (done.isEmpty) {
+        _again = true;
+        return;
+      }
+    }
+    _check();
+    await store.settlePushed(key, stamp, data);
   }
 
   /// Geeft de id's terug van agenda's die nieuw binnenkwamen.
   Future<List<String>> _pull() async {
     final uid = user!.id;
-    final since = store.lastPull;
-    var q = _db.from('records').select();
-    if (since != null) q = q.gt('server_updated_at', since);
-    final rows = await q.order('server_updated_at');
-    final dirty = store.dirty;
     final newCalendars = <String>[];
-    String? newest = since;
+    var hold = false; // iets kon nu niet worden opgehaald
+    var since = store.lastPull;
+    String? seen; // tot hier is alles binnen
 
-    for (final r in rows) {
-      final kind = r['kind'] as String;
-      final id = r['id'] as String;
-      newest = r['server_updated_at'] as String;
-      if (isNoteFriend && !_noteFriendWants(kind, r['data'])) continue;
-      final local = dirty['$kind|$id'];
-      if (local != null &&
-          DateTime.parse(local).isAfter(DateTime.parse(r['updated_at']))) {
-        continue; // lokale wijziging is nieuwer en wordt bij de volgende push verstuurd
+    while (true) {
+      var q = _db.from('records').select();
+      if (since != null) q = q.gt('server_updated_at', since);
+      final rows = await q.order('server_updated_at').limit(_pageSize);
+      _check();
+
+      for (final r in rows) {
+        final kind = r['kind'] as String;
+        final id = r['id'] as String;
+        final done = await _pullOne(uid, kind, id, r, newCalendars);
+        if (!done) hold = true;
+        // Bij een gemiste download blijft de leeswijzer staan, zodat hij de
+        // volgende keer opnieuw wordt geprobeerd.
+        since = r['server_updated_at'] as String;
+        if (!hold) seen = since;
       }
-      final deleted = r['deleted'] == true;
-      final data = deleted ? null : Map<String, dynamic>.from(r['data'] as Map);
-      if (kind == 'calendar' && data != null && !store.hasLocal(kind, id)) {
-        newCalendars.add(id);
-      }
-      Uint8List? bytes;
+      if (seen != null) await store.setLastPull(seen);
+      _check();
+      if (rows.length < _pageSize) return newCalendars;
+    }
+  }
+
+  static const _pageSize = 500;
+
+  Future<bool> _pullOne(String uid, String kind, String id,
+      Map<String, dynamic> r, List<String> newCalendars) async {
+    if (isNoteFriend && !_noteFriendWants(kind, r['data'])) return true;
+    final data = r['deleted'] == true || r['data'] == null
+        ? null
+        : Map<String, dynamic>.from(r['data'] as Map);
+    if (kind == 'photo' || kind == 'doc') await store.ensureMedia();
+    Uint8List? bytes;
+    try {
       if (kind == 'photo' && data != null && store.photoBytes(id) == null) {
-        try {
-          bytes = await _db.storage.from('photos').download('$uid/$id.jpg');
-        } catch (_) {
-          continue; // foto nog niet beschikbaar; volgende keer opnieuw
-        }
+        bytes = await _db.storage.from('photos').download('$uid/$id.jpg');
       }
       if (kind == 'doc' &&
           data != null &&
           data['type'] != 'link' &&
           store.docBytes(id) == null) {
-        try {
-          bytes = await _db.storage.from('files').download('$uid/$id');
-        } catch (_) {
-          continue;
-        }
+        bytes = await _db.storage.from('files').download('$uid/$id');
       }
-      await store.applyRemote(kind, id, data, bytes: bytes);
+    } on StorageException catch (e) {
+      // Bestand bestaat niet (meer): niet eindeloos blijven proberen.
+      return e.statusCode == '404';
+    } catch (_) {
+      return false;
     }
-    await store.setLastPull(newest);
-    return newCalendars;
+    _check();
+    // Hier wacht nog een eigen wijziging op uploaden. Niet overschrijven:
+    // bij het uploaden worden beide versies samengevoegd.
+    if (store.isEdited(kind, id)) return true;
+    if (kind == 'calendar' && data != null && !store.hasLocal(kind, id)) {
+      newCalendars.add(id);
+    }
+    await store.applyRemote(kind, id, data, bytes: bytes);
+    return true;
   }
 }
 
