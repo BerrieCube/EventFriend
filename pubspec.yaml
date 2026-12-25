@@ -32,6 +32,8 @@ dependencies:
   flutter_quill: ^11.6.0
   timezone: ^0.11.2
   archive: ^4.0.0
+  # Vaste versie: achtergrondsynchronisatie (lib/background.dart).
+  workmanager: 0.10.10
 
 dev_dependencies:
   flutter_test:

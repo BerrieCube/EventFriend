@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'app_mode.dart';
+import 'background.dart';
 import 'device.dart';
 import 'screens/notes.dart';
 import 'store.dart';
@@ -20,11 +21,13 @@ Future<void> main() async {
   appMode = AppMode.noteFriend;
   WidgetsFlutterBinding.ensureInitialized();
   applySystemBars();
+  await takeOverData();
   await store.init();
   await sync.init();
   unawaited(device.init());
   runApp(const NoteFriendApp());
-  sync.run().whenComplete(store.cleanupTrash);
+  startAutoSync();
+  sync.auto(starting: true).whenComplete(store.cleanupTrash);
 }
 
 class NoteFriendApp extends StatelessWidget {

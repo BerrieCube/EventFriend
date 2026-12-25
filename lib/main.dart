@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'background.dart';
 import 'screens/dashboard.dart';
 import 'screens/hours.dart';
 import 'screens/job_detail.dart';
@@ -17,12 +18,14 @@ import 'theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   applySystemBars();
+  await takeOverData();
   await store.init();
   await sync.init();
   unawaited(device.init());
   runApp(const EventFriendApp());
   // Op de achtergrond: gegevens synchroniseren en agenda's verversen.
-  sync.run().whenComplete(() async {
+  startAutoSync();
+  sync.auto(starting: true).whenComplete(() async {
     await store.cleanupExpiredDocs();
     await store.cleanupTrash();
     await store.syncAll();

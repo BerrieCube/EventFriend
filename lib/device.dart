@@ -19,8 +19,6 @@ import 'store.dart';
 
 class DeviceIntegration {
   final _notifications = FlutterLocalNotificationsPlugin();
-  final _shown = <int>{};
-  final _scheduled = <int>{};
   Timer? _debounce;
   bool _ready = false;
 
@@ -31,7 +29,8 @@ class DeviceIntegration {
   bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  Future<void> init() async {
+  /// [background]: vanuit de achtergrondtaak, één keer bijwerken.
+  Future<void> init({bool background = false}) async {
     if (!supported) return;
     try {
       tzdata.initializeTimeZones();
@@ -42,17 +41,17 @@ class DeviceIntegration {
         onDidReceiveNotificationResponse: (r) => openRequest.value = r.payload,
       );
       // App gestart door op een melding te tikken?
-      final launch = await _notifications.getNotificationAppLaunchDetails();
+      final launch = background
+          ? null
+          : await _notifications.getNotificationAppLaunchDetails();
       if (launch?.didNotificationLaunchApp == true) {
         openRequest.value = launch!.notificationResponse?.payload;
       }
-      // Na een herstart van de telefoon zijn meldingen weg: opnieuw tonen.
-      await _notifications.cancelAll();
       _ready = true;
     } catch (e) {
       debugPrint('Meldingen niet beschikbaar: $e');
     }
-    store.addListener(_schedule);
+    if (!background) store.addListener(_schedule);
     await refresh();
   }
 
@@ -69,8 +68,27 @@ class DeviceIntegration {
     return await android?.requestNotificationsPermission() ?? true;
   }
 
+  Future<void>? _refreshing;
+  bool _again = false;
+
+  /// Meldingen, herinneringen en widgets gelijk maken aan de gegevens.
+  /// Loopt er al een ronde, dan volgt er daarna nog één.
   Future<void> refresh() async {
     if (!supported) return;
+    if (_refreshing != null) {
+      _again = true;
+      return _refreshing;
+    }
+    return _refreshing = () async {
+      do {
+        _again = false;
+        await _refreshOnce();
+      } while (_again);
+    }()
+        .whenComplete(() => _refreshing = null);
+  }
+
+  Future<void> _refreshOnce() async {
     final notes = await handlesNotes();
     await _refreshLockscreen(notes);
     if (!isNoteFriend) await _refreshReminders();
@@ -101,32 +119,64 @@ class DeviceIntegration {
     }
   }
 
-  int _idFor(String noteId) => noteId.hashCode & 0x7fffffff;
+  /// Vast nummer bij een tekst (FNV-1a): altijd hetzelfde, ook in de
+  /// achtergrondtaak en in een volgende app-versie.
+  static int stableId(String s) {
+    var h = 0x811c9dc5;
+    for (final c in s.codeUnits) {
+      h = ((h ^ c) * 0x01000193) & 0xffffffff;
+    }
+    return h & 0x7fffffff;
+  }
 
+  /// Een kanaal kan achteraf niet belangrijker worden gemaakt, vandaar een
+  /// nieuw kanaal. Het oude was "stil" en zulke meldingen laat Android vaak
+  /// niet op het vergrendelscherm zien.
+  static const _oldLockChannel = 'lockscreen_notes';
+  static const _lockChannel = 'lockscreen_notes_2';
+
+  /// Vergelijkt met wat er echt in beeld staat. Alleen wat nieuw of gewijzigd
+  /// is wordt getoond en alleen wat weg moet verdwijnt, dus niets knippert.
   Future<void> _refreshLockscreen(bool mine) async {
     if (!_ready) return;
+    final active = {
+      for (final a in await _notifications.getActiveNotifications())
+        if (a.id != null &&
+            (a.channelId == _lockChannel || a.channelId == _oldLockChannel))
+          a.id!: a
+    };
     final notes =
         mine ? store.notes.where((n) => n.lockscreen).toList() : <Note>[];
-    final now = <int>{};
+    final want = <int>{};
     for (final n in notes) {
-      final id = _idFor(n.id);
-      now.add(id);
+      final id = stableId('note|${n.id}');
+      want.add(id);
       final title = n.title.trim().isNotEmpty
           ? n.title.trim()
           : (n.jobTitle ?? 'Notitie');
+      var body = withoutChecked(n.text);
+      if (body.length > 3000) body = '${body.substring(0, 3000)}…';
+      final now = active[id];
+      if (now != null &&
+          now.channelId == _lockChannel &&
+          now.title == title &&
+          (now.body ?? '') == body) {
+        continue;
+      }
       await _notifications.show(
         id: id,
         title: title,
-        body: withoutChecked(n.text),
+        body: body,
         payload: 'note:${n.id}',
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
-            'lockscreen_notes',
-            'Notities op vergrendelscherm',
+            _lockChannel,
+            'Notities op het vergrendelscherm',
             channelDescription:
                 'Notities die je zelf op het vergrendelscherm hebt vastgezet',
-            importance: Importance.low,
-            priority: Priority.low,
+            // Normaal belang, maar zonder geluid of trilling.
+            importance: Importance.defaultImportance,
+            priority: Priority.defaultPriority,
             ongoing: true,
             autoCancel: false,
             onlyAlertOnce: true,
@@ -135,19 +185,25 @@ class DeviceIntegration {
             enableVibration: false,
             visibility: NotificationVisibility.public,
             category: AndroidNotificationCategory.reminder,
-            styleInformation: BigTextStyleInformation(withoutChecked(n.text),
-                contentTitle: title),
+            styleInformation:
+                BigTextStyleInformation(body, contentTitle: title),
           ),
         ),
       );
     }
-    for (final id in _shown.difference(now)) {
-      await _notifications.cancel(id: id);
+    for (final id in active.keys) {
+      if (!want.contains(id)) await _notifications.cancel(id: id);
     }
-    _shown
-      ..clear()
-      ..addAll(now);
+    if (!_oldChannelGone) {
+      _oldChannelGone = true;
+      await _notifications
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>()
+          ?.deleteNotificationChannel(channelId: _oldLockChannel);
+    }
   }
+
+  bool _oldChannelGone = false;
 
   /// Calltime-herinneringen voor de klussen van de komende 14 dagen.
   Future<void> _refreshReminders() async {
@@ -159,23 +215,32 @@ class DeviceIntegration {
       for (final j in store.planningJobs) {
         final at = j.start.subtract(Duration(minutes: before));
         if (at.isAfter(now) && at.isBefore(now.add(const Duration(days: 14)))) {
-          want[('rem|${j.key}|${j.start}|$before').hashCode & 0x7fffffff] =
-              (j, at);
+          want[stableId('rem|${j.key}|${j.start}|$before')] = (j, at);
         }
       }
     }
-    for (final id in _scheduled.difference(want.keys.toSet())) {
-      await _notifications.cancel(id: id);
+    // Wat staat er al ingepland bij Android?
+    final pending = {
+      for (final p in await _notifications.pendingNotificationRequests())
+        if ((p.payload ?? '').startsWith('job:')) p.id: p
+    };
+    for (final id in pending.keys) {
+      if (!want.containsKey(id)) await _notifications.cancel(id: id);
     }
     for (final e in want.entries) {
-      if (_scheduled.contains(e.key)) continue;
       final (j, at) = e.value;
-      final client = store.clientName(j);
+      final title = 'Om ${hm(j.start)}: ${j.title}';
+      final body = [
+        store.clientName(j),
+        if (j.location.isNotEmpty) j.location,
+      ].join(' · ');
+      final p = pending[e.key];
+      if (p != null && p.title == title && p.body == body) continue;
       Future<void> schedule(AndroidScheduleMode mode) =>
           _notifications.zonedSchedule(
             id: e.key,
-            title: 'Om ${hm(j.start)}: ${j.title}',
-            body: [client, if (j.location.isNotEmpty) j.location].join(' · '),
+            title: title,
+            body: body,
             payload: 'job:${j.key}',
             scheduledDate: tz.TZDateTime.from(at, tz.UTC),
             androidScheduleMode: mode,
@@ -196,9 +261,7 @@ class DeviceIntegration {
         // Geen toestemming voor exacte wekkers: iets minder precies.
         await schedule(AndroidScheduleMode.inexactAllowWhileIdle);
       }
-      _scheduled.add(e.key);
     }
-    _scheduled.removeWhere((id) => !want.containsKey(id));
   }
 
   Future<void> _refreshWidgets(bool mine) async {

@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 
 import 'app_mode.dart';
 import 'ical.dart';
+import 'merge.dart';
 
 String newId() =>
     '${DateTime.now().microsecondsSinceEpoch}${Random().nextInt(9999)}';
@@ -440,24 +441,57 @@ class Store extends ChangeNotifier {
   Future<String> Function(String url)? remoteIcalFetch;
   bool syncing = false;
 
-  Future<void> init() async {
-    await Hive.initFlutter();
+  /// Gegevens zijn afgesloten (achtergrondtaak die plaatsmaakt voor de app).
+  /// Lopend werk controleert dit na elke wachttijd en schrijft dan niet meer.
+  bool closed = false;
+  Future<void>? _opening;
+
+  /// [media] = false: foto's en documenten pas inlezen als ze nodig zijn
+  /// (achtergrondtaak). [path] is alleen voor tests.
+  Future<void> init({bool media = true, String? path}) {
+    closed = false;
+    return _opening = _init(media, path);
+  }
+
+  /// Sluit alle gegevens af; wacht tot alles op schijf staat.
+  Future<void> close() async {
+    closed = true;
+    try {
+      await _opening;
+      await _mediaOpening;
+    } catch (_) {}
+    await Hive.close();
+    _photoIndex = null;
+    _mediaOpening = null;
+  }
+
+  Future<void>? _mediaOpening;
+
+  /// Opent foto's en documenten als dat nog niet gebeurd is.
+  Future<void> ensureMedia() => _mediaOpening ??= () async {
+        _photos = await _openBox('photos');
+        _photos.watch().listen((_) => _invalidatePhotos());
+        _docs = await _openBox('docs');
+      }();
+
+  Future<Box> _openBox(String name) {
     // Op het web delen EventFriend en NoteFriend hetzelfde domein (en dus
     // dezelfde browseropslag). NoteFriend krijgt daar eigen databases.
-    final p = isNoteFriend && kIsWeb ? 'nf_' : '';
-    Future<Box> open(String name) => Hive.openBox('$p$name');
-    _cals = await open('calendars');
-    _jobs = await open('jobs');
-    _notes = await open('notes');
-    _photos = await open('photos');
-    _photos.watch().listen((_) => _invalidatePhotos());
-    _hours = await open('hours');
-    _calc = await open('calc');
-    _sync = await open('sync');
-    _docs = await open('docs');
-    _apps = await open('apps');
-    _meta = await open('jobmeta');
-    _prefs = await open('prefs');
+    return Hive.openBox(isNoteFriend && kIsWeb ? 'nf_$name' : name);
+  }
+
+  Future<void> _init(bool media, String? path) async {
+    path == null ? await Hive.initFlutter() : Hive.init(path);
+    _cals = await _openBox('calendars');
+    _jobs = await _openBox('jobs');
+    _notes = await _openBox('notes');
+    _hours = await _openBox('hours');
+    _calc = await _openBox('calc');
+    _sync = await _openBox('sync');
+    _apps = await _openBox('apps');
+    _meta = await _openBox('jobmeta');
+    _prefs = await _openBox('prefs');
+    if (media) await ensureMedia();
     await _repairHours();
   }
 
@@ -532,15 +566,28 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> syncAll() async {
+  /// Alle agenda's ophalen. Met [olderThan] alleen agenda's die langer dan
+  /// die tijd niet zijn opgehaald (automatisch bijwerken).
+  Future<void> syncAll({Duration? olderThan}) async {
     if (syncing) return;
+    final limit =
+        olderThan == null ? null : DateTime.now().subtract(olderThan);
+    final todo = calendars
+        .where((c) =>
+            c.enabled && (limit == null || !(c.lastSync?.isAfter(limit) ?? false)))
+        .toList();
+    if (todo.isEmpty) return;
     syncing = true;
     notifyListeners();
-    for (final c in calendars.where((c) => c.enabled)) {
-      await syncCalendar(c, notify: false);
+    try {
+      for (final c in todo) {
+        if (closed) return;
+        await syncCalendar(c, notify: false);
+      }
+    } finally {
+      syncing = false;
+      notifyListeners();
     }
-    syncing = false;
-    notifyListeners();
   }
 
   Future<void> syncCalendar(CalendarSource c, {bool notify = true}) async {
@@ -564,15 +611,11 @@ class Store extends ChangeNotifier {
       if (!body.contains('BEGIN:VCALENDAR')) {
         throw Exception('Dit lijkt geen iCal-agenda te zijn');
       }
+      if (closed) return;
       final events = parseIcal(body);
       // Afgelopen klussen die uit de feed verdwijnen (Rentman toont vaak
       // maar een beperkte periode) blijven bewaard voor je administratie.
       final now = DateTime.now();
-      final old = _jobs.keys.where((k) {
-        final m = _m(_jobs.get(k));
-        return m['calId'] == c.id && !DateTime.parse(m['end']).isBefore(now);
-      }).toList();
-      await _jobs.deleteAll(old);
       final entries = <String, dynamic>{};
       for (final e in events) {
         final key = '${c.id}|${e.uid}';
@@ -586,13 +629,29 @@ class Store extends ChangeNotifier {
           end: e.end,
         ).toMap();
       }
+      final gone = _jobs.keys.where((k) {
+        if (entries.containsKey(k)) return false;
+        final m = _m(_jobs.get(k));
+        return m['calId'] == c.id && !DateTime.parse(m['end']).isBefore(now);
+      }).toList();
+      // Agenda intussen verwijderd: niets terugzetten.
+      if (!_cals.containsKey(c.id)) return;
+      // Eerst toevoegen, dan pas opruimen: nooit een moment zonder klussen.
       await _jobs.putAll(entries);
+      if (closed) return;
+      await _jobs.deleteAll(gone);
       c.lastSync = DateTime.now();
       c.error = null;
     } catch (e) {
       c.error = 'Ophalen mislukt: ${e.toString().replaceFirst('Exception: ', '')}';
     }
-    await _cals.put(c.id, c.toMap());
+    // Alleen de ophaalstatus bijwerken: de agenda kan intussen zijn gewijzigd.
+    final cur = closed ? null : calendar(c.id);
+    if (cur == null) return;
+    cur
+      ..lastSync = c.lastSync
+      ..error = c.error;
+    await _cals.put(c.id, cur.toMap());
     if (notify) notifyListeners();
   }
 
@@ -725,7 +784,8 @@ class Store extends ChangeNotifier {
     await saveNote(n, touch: false);
   }
 
-  Future<void> restoreNote(Note n) async {
+  Future<void> restoreNote(Note note_) async {
+    final n = note(note_.id) ?? note_;
     n.trashed = null;
     await saveNote(n, touch: false);
   }
@@ -1074,20 +1134,127 @@ class Store extends ChangeNotifier {
 
   Future<void> _setDirty(Map<String, String> d) => _sync.put('dirty', d);
 
+  /// Tijdstempel voor "stond al op dit apparaat bij het inloggen": geen echte
+  /// wijziging, de server gaat voor.
+  static const oldStamp = '1970-01-01T00:00:00.000Z';
+
+  /// Staat er een echte, nog niet geüploade wijziging klaar?
+  bool isEdited(String kind, String id) {
+    final s = (_sync.get('dirty') as Map?)?['$kind|$id'];
+    return s != null && s != oldStamp;
+  }
+
+  /// Zoals de server het gegeven kende vóór de eerste nog niet geüploade
+  /// wijziging: {'d': gegeven of null}. Nodig om wijzigingen van twee kanten
+  /// samen te voegen. null = onbekend.
+  Map<String, dynamic>? baseOf(String key) {
+    final v = _bases[key];
+    return v == null ? null : _m(v);
+  }
+
+  Map get _bases => Map.of((_sync.get('base') ?? const {}) as Map);
+
+  static bool _isMedia(String kind) => kind == 'photo' || kind == 'doc';
+
+  /// Markeert een wijziging. Dit gebeurt altijd vóór of tegelijk met het
+  /// opslaan zelf, zodat een wijziging nooit ongemerkt blijft liggen.
+  Future<void> _markDirty(String kind, String id) {
+    final key = '$kind|$id';
+    final d = dirty;
+    final updates = <String, dynamic>{};
+    if (!_isMedia(kind) && (d[key] == null || d[key] == oldStamp)) {
+      updates['base'] = _bases..[key] = {'d': localRecord(kind, id)};
+    }
+    updates['dirty'] = d..[key] = DateTime.now().toUtc().toIso8601String();
+    return _sync.putAll(updates);
+  }
+
   Future<void> _put(String kind, String id, Map<String, dynamic> m) async {
-    await _box(kind).put(id, m);
+    // Zonder wachttijd ertussen: in het geheugen klopt alles meteen.
+    final marked = _markDirty(kind, id);
+    final saved = _box(kind).put(id, m);
     if (kind == 'photo') _invalidatePhotos();
-    await _setDirty(dirty..['$kind|$id'] = DateTime.now().toUtc().toIso8601String());
+    await Future.wait([marked, saved]);
     notifyListeners();
     onLocalChange?.call();
   }
 
   Future<void> _del(String kind, String id) async {
-    await _box(kind).delete(id);
+    final marked = _markDirty(kind, id);
+    final saved = _box(kind).delete(id);
     if (kind == 'photo') _invalidatePhotos();
-    await _setDirty(dirty..['$kind|$id'] = DateTime.now().toUtc().toIso8601String());
+    await Future.wait([marked, saved]);
     notifyListeners();
     onLocalChange?.call();
+  }
+
+  /// Uploaden gelukt. Is er tijdens het uploaden opnieuw gewijzigd, dan blijft
+  /// die nieuwere wijziging klaarstaan.
+  Future<void> settlePushed(
+      String key, String stamp, Map<String, dynamic>? pushed) {
+    final d = dirty, b = _bases;
+    if (d[key] == stamp) {
+      d.remove(key);
+      b.remove(key);
+    } else if (b.containsKey(key)) {
+      b[key] = {'d': pushed};
+    }
+    return _sync.putAll({'dirty': d, 'base': b});
+  }
+
+  /// Bewaart het samengevoegde resultaat, nog als "te uploaden". Geeft false
+  /// als er intussen opnieuw gewijzigd is (dan volgt een nieuwe ronde).
+  Future<bool> applyMerged(String kind, String id, String stamp, Merged merged,
+      Map<String, dynamic>? remote) async {
+    final key = '$kind|$id';
+    if (dirty[key] != stamp) return false;
+    final copy = merged.loser == null
+        ? null
+        : keepCopy(merged.data, merged.loser!, notify: false);
+    final base = _sync.put('base', _bases..[key] = {'d': remote});
+    final saved = _box(kind).put(id, merged.data);
+    await Future.wait([base, saved, if (copy != null) copy]);
+    notifyListeners();
+    return true;
+  }
+
+  /// Zet de andere versie van een notitie als losse notitie ernaast.
+  Future<void> keepCopy(Map<String, dynamic> note, Map<String, dynamic> other,
+      {bool notify = true}) {
+    final title = '${other['title'] ?? ''}'.trim();
+    final id = newId();
+    final now = DateTime.now().toIso8601String();
+    final m = {
+      ...note,
+      'id': id,
+      'title': title.isEmpty ? 'Andere versie' : '$title (andere versie)',
+      'text': other['text'] ?? '',
+      'content': other['content'],
+      'created': now,
+      'updated': now,
+      'lockscreen': false,
+      'widget': false,
+      'pinned': false,
+      'trashed': null,
+    };
+    return notify
+        ? _put('note', id, m)
+        : Future.wait([_markDirty('note', id), _notes.put(id, m)]);
+  }
+
+  /// Notitie opslaan vanuit de editor. [opened] is de notitie zoals hij was
+  /// toen de editor openging. Is hij intussen elders gewijzigd (bijvoorbeeld
+  /// aangevuld door de assistent), dan worden beide wijzigingen samengevoegd.
+  Future<void> saveEdited(Note n, Map<String, dynamic>? opened,
+      {bool touch = true}) async {
+    final fresh = note(n.id)?.toMap();
+    if (opened == null || fresh == null || sameJson(opened, fresh)) {
+      return saveNote(n, touch: touch);
+    }
+    if (touch) n.updated = DateTime.now();
+    final r = merge3('note', opened, n.toMap(), fresh, localNewer: true);
+    if (r.loser != null) await keepCopy(r.data, r.loser!);
+    await _put('note', n.id, r.data);
   }
 
   /// Lokale gegevens als record voor de server (null = verwijderd).
@@ -1110,13 +1277,6 @@ class Store extends ChangeNotifier {
 
   bool hasLocal(String kind, String id) => _box(kind).containsKey(id);
 
-  Future<void> clearDirty(String key, String stamp) async {
-    final d = dirty;
-    if (d[key] == stamp) {
-      d.remove(key);
-      await _setDirty(d);
-    }
-  }
 
   /// Wijziging van de server toepassen zonder hem opnieuw als "dirty" te markeren.
   Future<void> applyRemote(String kind, String id, Map<String, dynamic>? data,
@@ -1163,7 +1323,7 @@ class Store extends ChangeNotifier {
   /// kreeg alles "nu" mee en overschreef een oude browserkopie nieuwer werk.
   Future<void> markAllDirty() async {
     final d = dirty;
-    const now = '1970-01-01T00:00:00.000Z';
+    const now = oldStamp;
     for (final k in kinds) {
       for (final id in _box(k).keys) {
         if (k == 'job' && !(id as String).startsWith('manual|')) continue;
@@ -1171,6 +1331,13 @@ class Store extends ChangeNotifier {
       }
     }
     await _setDirty(d);
+  }
+
+  /// "Automatisch bijwerken" (per apparaat, niet gesynchroniseerd).
+  bool get autoSync => (_sync.get('autoSync') as bool?) ?? true;
+  Future<void> setAutoSync(bool v) async {
+    await _sync.put('autoSync', v);
+    notifyListeners();
   }
 
   String? get lastPull => _sync.get('lastPull') as String?;

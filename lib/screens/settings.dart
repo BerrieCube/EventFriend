@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_mode.dart';
+import '../background.dart';
 import '../format.dart';
 import '../store.dart';
 import '../sync.dart';
@@ -38,6 +39,26 @@ class SettingsScreen extends StatelessWidget {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const AccountScreen())),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Card(
+                clipBehavior: Clip.antiAlias,
+                child: SwitchListTile(
+                  secondary: const Icon(Icons.sync),
+                  title: const Text('Automatisch bijwerken'),
+                  subtitle: Text([
+                    device.supported
+                        ? 'Bij terugkeren in de app en ongeveer elk kwartier op de achtergrond'
+                        : 'Bij terugkeren naar dit venster',
+                    lastSyncLabel(),
+                  ].join('\n')),
+                  value: store.autoSync,
+                  onChanged: (v) async {
+                    await store.setAutoSync(v);
+                    await updateBackgroundTask();
+                    if (v) await sync.auto();
+                  },
                 ),
               ),
               if (!isNoteFriend) ...[
@@ -380,4 +401,13 @@ class TabsSettingsScreen extends StatelessWidget {
       }),
     );
   }
+}
+
+/// Wanneer er voor het laatst is gesynchroniseerd, ook op de achtergrond.
+String lastSyncLabel() {
+  final t = store.lastSyncTime;
+  if (sync.user == null) return 'Log in om bij te werken';
+  if (t == null) return 'Nog niet gesynchroniseerd';
+  final day = sameDay(t, DateTime.now()) ? 'vandaag' : dateShort(t);
+  return 'Laatst gesynchroniseerd: $day ${hm(t)}';
 }

@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import '../app_mode.dart';
 import '../device.dart';
 import '../format.dart';
+import '../merge.dart';
 import '../note_text.dart';
 import '../store.dart';
 import 'common.dart';
@@ -120,6 +121,10 @@ class _NoteEditor extends StatefulWidget {
 
 class _NoteEditorState extends State<_NoteEditor> {
   late final String _id = widget.note?.id ?? newId();
+
+  /// De notitie en inhoud zoals ze waren bij het openen.
+  late final Map<String, dynamic>? _opened;
+  late final String _openedContent;
   late final _title = TextEditingController(text: widget.note?.title ?? '');
   late final QuillController _quill;
   final _focus = FocusNode();
@@ -176,6 +181,10 @@ class _NoteEditorState extends State<_NoteEditor> {
     _quill = QuillController(
         document: doc, selection: const TextSelection.collapsed(offset: 0));
     _quill.addListener(_onChange);
+    _opened = widget.note == null
+        ? null
+        : {...widget.note!.toMap(), 'tags': List.of(widget.note!.tags)};
+    _openedContent = _content;
     if (widget.photo) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _addImage());
     } else if (widget.note == null) {
@@ -467,8 +476,11 @@ class _NoteEditorState extends State<_NoteEditor> {
     final title = _title.text.trim();
     final images = store.noteImages(_id);
     if (plain.trim().isEmpty && title.isEmpty && images.isEmpty) {
-      if (widget.note != null) {
-        await store.trashNote(widget.note!);
+      final cur = store.note(_id);
+      if (widget.note != null && 
+          cur != null &&
+          (content != _openedContent || cur.title.trim().isNotEmpty)) {
+        await store.trashNote(cur);
         messenger.showSnackBar(
             const SnackBar(content: Text('Lege notitie naar de prullenbak')));
       }
@@ -476,17 +488,23 @@ class _NoteEditorState extends State<_NoteEditor> {
       return;
     }
     final now = DateTime.now();
-    final n =
-        widget.note ?? Note(id: _id, text: '', created: now, updated: now);
-    if (widget.note == null) n.order = store.topOrder;
-    final changed = widget.note == null ||
-        n.title != title ||
-        n.content != content ||
+    final opened = _opened;
+    final n = opened == null
+        ? Note(id: _id, text: '', created: now, updated: now)
+        : Note.fromMap(opened);
+    if (opened == null) n.order = store.topOrder;
+    // De editor kan de opmaakcode anders opschrijven zonder dat er iets
+    // gewijzigd is; vergelijk daarom met de inhoud bij het openen.
+    final bodyChanged = opened == null || content != _openedContent;
+    final changed = bodyChanged ||
+        n.title.trim() != title ||
         n.tags.join(',') != _tags.join(',') ||
         n.jobKey != _jobKey;
-    n.title = title;
-    n.content = content;
-    n.text = plain;
+    if (n.title.trim() != title) n.title = title;
+    if (bodyChanged) {
+      n.content = content;
+      n.text = plain;
+    }
     n.jobKey = _jobKey;
     n.jobTitle = _jobTitle;
     n.space = _jobKey != null ? 'jobs' : (_space == 'jobs' ? 'work' : _space);
@@ -501,7 +519,11 @@ class _NoteEditorState extends State<_NoteEditor> {
       }
     }
     n.widget = _widget;
-    await store.saveNote(n, touch: changed);
+    // Niets gewijzigd: ook niets opslaan. Anders zou alleen bekijken al een
+    // wijziging van een ander apparaat of de assistent terugdraaien.
+    if (opened == null || !sameJson(n.toMap(), opened)) {
+      await store.saveEdited(n, opened, touch: changed);
+    }
     if (after != null) messenger.showSnackBar(after);
     if (mounted) Navigator.pop(context);
   }
@@ -685,7 +707,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                     Navigator.pop(c);
                     _saved = true;
                     final messenger = ScaffoldMessenger.of(context);
-                    final n = widget.note!;
+                    final n = store.note(_id) ?? widget.note!;
                     await store.trashNote(n);
                     messenger.showSnackBar(SnackBar(
                       persist: false,
@@ -1344,7 +1366,8 @@ class _NotesScreenState extends State<NotesScreen> {
         action: SnackBarAction(
             label: 'Ongedaan',
             onPressed: () async {
-              for (final n in notes) {
+              for (final o in notes) {
+                final n = store.note(o.id) ?? o;
                 n.archived = !archive;
                 await store.saveNote(n, touch: false);
               }
