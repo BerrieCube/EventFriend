@@ -199,6 +199,7 @@ class SyncService extends ChangeNotifier {
         newCalendars.addAll(await _pull());
         // Nog iets gewijzigd of samengevoegd? Meteen meenemen.
         if (!_again && store.dirty.isEmpty) break;
+        if (!_again && _itemError != null) break;
       }
       _check();
       await store.setLastSyncTime(DateTime.now());
@@ -207,6 +208,7 @@ class SyncService extends ChangeNotifier {
         final c = store.calendar(id);
         if (c != null) await store.syncCalendar(c);
       }
+      if (_itemError != null) throw _itemError!;
     } on _Stopped {
       // De app neemt het over; wat nog klaarstond blijft klaarstaan.
     } catch (e) {
@@ -256,7 +258,12 @@ class SyncService extends ChangeNotifier {
     if (store.closed || !loggedIn) throw _Stopped();
   }
 
+  /// Eén gegeven dat de server weigert mag de rest niet tegenhouden. Het
+  /// blijft klaarstaan en wordt de volgende keer opnieuw geprobeerd.
+  Object? _itemError;
+
   Future<void> _push() async {
+    _itemError = null;
     final uid = user!.id;
     final byKind = <String, List<String>>{};
     for (final key in store.dirty.keys) {
@@ -278,7 +285,13 @@ class SyncService extends ChangeNotifier {
         final remote = {for (final r in rows) r['id'] as String: r};
         for (final id in part) {
           _check();
-          await _pushOne(uid, kind, id, remote[id]);
+          try {
+            await _pushOne(uid, kind, id, remote[id]);
+          } on StorageException catch (e) {
+            _itemError = e;
+          } on PostgrestException catch (e) {
+            _itemError = e;
+          }
         }
       }
     }
