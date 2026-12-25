@@ -51,6 +51,8 @@ class SyncService extends ChangeNotifier {
         authOptions: const AuthClientOptions(
             autoRefreshToken: false, authFlowType: AuthFlowType.implicit));
     await _db.auth.setInitialSession(saved);
+    _savedToken = _db.auth.currentSession?.refreshToken;
+    _db.auth.onAuthStateChange.listen((_) => _saveSession(), onError: (_) {});
     _ready = true;
     await (_sessionWork = _refreshIfNeeded());
     return loggedIn;
@@ -68,10 +70,19 @@ class SyncService extends ChangeNotifier {
     final left = DateTime.fromMillisecondsSinceEpoch(expires * 1000)
         .difference(DateTime.now());
     if (left > const Duration(minutes: 10)) return;
-    final session = (await _db.auth.refreshSession()).session;
-    if (session != null) {
-      await _bgStorage!.persistSession(jsonEncode(session.toJson()));
-    }
+    await _db.auth.refreshSession();
+    await _saveSession();
+  }
+
+  String? _savedToken;
+
+  /// Bewaart de inlog als hij is vernieuwd (ook als dat tussendoor gebeurde,
+  /// bijvoorbeeld doordat de klok van de telefoon niet klopt).
+  Future<void> _saveSession() async {
+    final s = _bgClient?.auth.currentSession;
+    if (s == null || s.refreshToken == _savedToken) return;
+    _savedToken = s.refreshToken;
+    await _bgStorage!.persistSession(jsonEncode(s.toJson()));
   }
 
   /// Wacht een lopende sessievernieuwing af voordat de app het overneemt.
@@ -79,6 +90,7 @@ class SyncService extends ChangeNotifier {
     try {
       await _sessionWork?.timeout(const Duration(seconds: 10));
     } catch (_) {}
+    await _saveSession();
   }
 
   /// [url] is alleen voor tests.

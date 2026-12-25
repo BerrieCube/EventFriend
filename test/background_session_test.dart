@@ -65,6 +65,17 @@ void main() {
     expect(server.log.where((l) => l.contains('logout')), isEmpty);
   });
 
+  test('ook een vernieuwing tussendoor wordt bewaard', () async {
+    login(seconds: -100);
+    server.tokenSeconds = -50; // elke nieuwe sleutel lijkt meteen verlopen
+    await sync.initBackground(url: server.url);
+    await sync.run(quiet: true);
+    await sync.settleSession();
+    expect(server.refreshes, greaterThan(1));
+    expect(await token(), 'r${server.refreshes + 1}');
+    expect(server.reuseDetected, 0);
+  });
+
   test('ingetrokken sessie: overslaan, inlog niet wissen', () async {
     server.tokenSeconds = -100;
     SharedPreferences.setMockInitialValues({
