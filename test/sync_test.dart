@@ -30,6 +30,9 @@ void main() {
     await store.init(path: dir.path);
     await sync.init(url: server.url);
     expect(await sync.signIn('test@example.com', 'geheim'), isNull);
+    // Hier leest de achtergrondtaak de inlog (zie sync.initBackground).
+    expect((await SharedPreferences.getInstance()).getKeys(),
+        contains('sb-127-auth-token'));
   });
 
   tearDownAll(() async {
@@ -75,7 +78,8 @@ void main() {
       () async {
     server.offline = true;
     await store.saveNote(store.note('a')!..text = 'van mij');
-    server.assistant('note', 'a', {...server.data('note', 'a')!, 'widget': true},
+    server.assistant(
+        'note', 'a', {...server.data('note', 'a')!, 'widget': true},
         at: DateTime.now().add(const Duration(seconds: 5)));
     server.offline = false;
     await sync.run();
@@ -89,8 +93,8 @@ void main() {
   test('beide tekst gewijzigd: nieuwste blijft, andere als kopie', () async {
     server.offline = true;
     await store.saveNote(store.note('a')!..text = 'mijn versie');
-    server.assistant('note', 'a',
-        {...server.data('note', 'a')!, 'text': 'assistent-versie'},
+    server.assistant(
+        'note', 'a', {...server.data('note', 'a')!, 'text': 'assistent-versie'},
         at: DateTime.now().add(const Duration(seconds: 20)));
     server.offline = false;
     await sync.run();
@@ -125,8 +129,10 @@ void main() {
   });
 
   test('zelf wijzigen tijdens het ophalen wordt niet overschreven', () async {
-    server.assistant(
-        'note', 'b', {...server.data('note', 'b')!, 'tags': ['nieuw']});
+    server.assistant('note', 'b', {
+      ...server.data('note', 'b')!,
+      'tags': ['nieuw']
+    });
     var once = true;
     server.before = (r) async {
       if (r.method == 'GET' && once) {

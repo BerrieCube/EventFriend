@@ -56,9 +56,7 @@ Future<void> _backgroundSync() async {
     await store.init(media: false);
     if (!store.autoSync || store.closed) return;
     try {
-      await sync.init(background: true);
-      await sync.prepareSession();
-      if (!store.closed) {
+      if (await sync.initBackground() && !store.closed) {
         await sync.run(quiet: true);
         if (!isNoteFriend) {
           await store.syncAll(olderThan: const Duration(minutes: 55));
