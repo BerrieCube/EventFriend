@@ -6,13 +6,15 @@ De werkapp voor de freelance event technicus. Android-app (APK) en webversie uit
 
 | Tab | Inhoud |
 |---|---|
-| **Vandaag** | Klus van vandaag uit Rentman: tijden, locatie met route, bellen, in-/uitklokken |
-| **Klussen** | Komende en afgelopen klussen uit al je Rentman-agenda's (+ eigen klussen), per klus notities, foto's en PDF-export |
-| **Uren** | In-/uitklokken, pauze, kilometers, overzicht per week |
-| **Notities** | Alle notities, doorzoekbaar, los of gekoppeld aan een klus |
-| **Tools** | Offline calculators, elk met uitklapbare uitleg "Zo is het berekend" |
+| **Vandaag** | Zelf in te delen startscherm: klus van vandaag met vertrektijd, route en bellen, wijzigingen in Rentman, notitie maken |
+| **Klussen** | Komende en afgelopen klussen uit al je Rentman-agenda's (+ eigen klussen), per klus uren, notities, foto's en PDF-export |
+| **Uren** | Uren per klus, kilometers, overzicht per week |
+| **Notities** | Alle notities, met herinneringen en eerdere versies |
+| **Tools** | Offline calculators met uitleg "Zo is het berekend", contacten, jaaroverzicht, documenten en ShowFriend |
 
-**Calculators:** LED-wall, beeld schalen, projectie, opname/bitrate, bridle (op hoek of op apex-diepte), truss-puntlast, vermogen ↔ stroom, spanningsval en kabel, delay, dB optellen en afstand, DMX-adressen, DIP-switch.
+Verder: zoeken in alles, reservekopie maken en terugzetten, en meldingen als een klus verandert of vervalt.
+
+**Calculators:** LED-wall, LED-poorten en datalijnen, beeld schalen, projectie, opname/bitrate, bridle (op hoek of op apex-diepte), truss-puntlast, vermogen en stroom, stroomgroepen verdelen, spanningsval en kabel, delay, dB optellen en afstand, DMX-adressen, DIP-switch.
 
 ## NoteFriend
 
@@ -21,6 +23,10 @@ De werkapp voor de freelance event technicus. Android-app (APK) en webversie uit
 - Klusnotities tonen in NoteFriend alleen de klusnaam; de klus zelf open je in EventFriend.
 - Staan beide apps op je telefoon, dan kies je onder **Instellingen → Vergrendelscherm en widget** welke app de vastgezette notities en de notitie-widget verzorgt (standaard EventFriend).
 - Op de laptop: open de NoteFriend-webversie in Chrome of Edge en kies **App installeren** (adresbalk of menu). Dan heb je een eigen venster en icoon, en werkt hij ook offline.
+
+## ShowFriend
+
+**ShowFriend** (`web_show/`, online onder `…/EventFriend/show/`) is een klok met draaiboek voor op locatie: bedienen vanaf je laptop of telefoon, tonen op een tweede scherm of via een link. Een gewone webpagina zonder Flutter; het tweede scherm werkt ook zonder internet. Draaiboeken lees je in uit Excel of CSV.
 
 ## Rentman koppelen
 

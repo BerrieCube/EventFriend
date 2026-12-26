@@ -9,6 +9,7 @@ import 'package:eventfriend/screens/notes.dart';
 import 'package:eventfriend/store.dart';
 import 'package:eventfriend/theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
@@ -322,6 +323,54 @@ void main() {
     await t.tap(find.text('Gezien'));
     await settle(t);
     expect(find.text('Gala'), findsNothing);
+    await stop(t);
+  });
+
+  testWidgets('ctrl+enter bewaart en sluit, enter alleen niet', (t) async {
+    await start(t);
+    editNote(nav.currentContext!);
+    await settle(t);
+    await t.enterText(title(), 'Snel');
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(t);
+    expect(find.text('thuis'), findsNothing);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(t);
+    expect(find.text('thuis'), findsOneWidget);
+    expect(store.notes.single.title, 'Snel');
+    await stop(t);
+  });
+
+  testWidgets('oudere versie terugzetten, en dat ook weer terug', (t) async {
+    await start(t);
+    await act(t, () async {
+      Note n(String text) => Note(
+          id: 'v',
+          title: 'Lijst',
+          text: text,
+          created: DateTime(2026),
+          updated: DateTime(2026));
+      await store.saveNote(n('eerst'));
+      await store.applyRemote('note', 'v', n('overschreven').toMap());
+    });
+    editNote(nav.currentContext!, note: store.note('v'));
+    await settle(t);
+    await t.tap(find.byIcon(Icons.more_vert));
+    await settle(t);
+    await t.ensureVisible(find.text('Eerdere versies'));
+    await t.tap(find.text('Eerdere versies'));
+    await settle(t);
+    await t.tap(find.textContaining('eerst'));
+    await settle(t);
+    await t.tap(find.text('Terugzetten'));
+    await settle(t);
+    expect(store.note('v')!.text, 'eerst');
+    late List<String> texts;
+    await act(t, () async =>
+        texts = (await store.versionsOf('v')).map((v) => v.text).toList());
+    expect(texts, ['overschreven', 'eerst']);
     await stop(t);
   });
 
