@@ -1,7 +1,7 @@
-import { act, change, clockText, cornerText, current, durText, face, newId, newShow, newTimer, parseDur, plan, running, settle } from './core.js';
+import { act, change, clocks, clockText, COLORS, cornerText, durText, face, groups, isDone, isTodo, newId, newSec, newShow, newTimer, newTodo, parseDur, plan, running, settle } from './core.js';
 import { live } from './config.js';
-import { build, FIELDS, findHeader, guessColumns, guessPair, hm, parseCsv, readFile, span } from './import.js';
-import { newKeys, packKeys, Room, unpackKeys } from './net.js';
+import { build, FIELDS, findHeader, guessColumns, guessPair, hm, parseCsv, readFile, sections } from './import.js';
+import { crewSecret, newKeys, packKeys, Room, unpackKeys } from './net.js';
 import { qrSvg } from './qr.js';
 
 // ---------- Hulpjes ----------
@@ -26,6 +26,7 @@ const ICONS = {
   share: 'M12 15V4M8 8l4-4 4 4M5 13v7h14v-7', screen: 'M3 5h18v11H3zM9 20h6M12 16v4', grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
   clock: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2', send: 'M4 12l16-8-5 16-3-7z', full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   file: 'M6 3h8l4 4v14H6zM14 3v4h4M12 11v6M9 14l3 3 3-3',
+  check: 'M5 13l5 5 9-11', pin: 'M9 3h6l-1 7 3 3v2H7v-2l3-3zM12 15v6', down: 'M6 9l6 6 6-6',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
 };
 function icon(n) {
@@ -118,6 +119,9 @@ function faceView() {
   };
 }
 
+/** Meer regels past niet in één live-bericht. */
+const MAX = 300;
+
 const mins = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} u ${m % 60} min`);
 
 /** Geplande tijd links, verwachte tijd rechts (alleen als die afwijkt). */
@@ -137,6 +141,26 @@ function timeCells() {
     },
   };
 }
+
+const lenText = (t) => (t.mode === 'until' ? 'tot ' + t.until : t.mode === 'clock' ? 'klok' : t.mode === 'up' ? '↑' + (t.dur ? ' ' + durText(t.dur) : '') : durText(t.dur));
+const pick = (value, options, onchange) => h('select', { onchange }, options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
+
+/** Vinkvakje. fn krijgt de nieuwe stand. */
+function tickBox(done, name, fn) {
+  const el = h('button', { type: 'button', className: 'ck', role: 'checkbox', 'aria-label': `${name} afvinken`, onclick: () => fn(!el.classList.contains('on')) }, icon('check'));
+  el.set = (v) => { el.classList.toggle('on', v); el.setAttribute('aria-checked', String(v)); };
+  el.set(done);
+  return el;
+}
+
+/** Vóór een punaise of bewust gat: hoeveel tijd er over is of te kort. */
+const roomHint = (p) => (p?.over ? h('p', { className: 'hint late' }, `${mins(Math.round(p.over / 60_000))} te veel, past niet voor de vaste tijd`)
+  : p?.room ? h('p', { className: 'hint' }, `${mins(Math.round(p.room / 60_000))} ruimte`) : null);
+
+const countText = (s) => {
+  const c = clocks(s).length, p = s.timers.length - c;
+  return [(c || !p) && `${c} ${c === 1 ? 'timer' : 'timers'}`, p && `${p} ${p === 1 ? 'punt' : 'punten'}`].filter(Boolean).join(' · ');
+};
 
 // ---------- Schermen ----------
 let room, ticker;
@@ -161,7 +185,7 @@ function home() {
     h('div', { style: 'margin:18px 0 6px' }, btn('Nieuwe show', make, { ic: 'plus', cls: 'main' })),
     shows.map(([id, x]) => h('div', { className: 'item' },
       h('button', { className: 'open', type: 'button', onclick: () => go('s=' + id) }, h('span', {}, x.state.name),
-        h('small', { className: 'mut', style: 'font-weight:400' }, `${x.state.timers.length} ${x.state.timers.length === 1 ? 'timer' : 'timers'}`)),
+        h('small', { className: 'mut', style: 'font-weight:400' }, countText(x.state))),
       btn('', async () => {
         const c = change(x.state, Date.now(), (s) => { act.restart(s); s.name += ' (kopie)'; });
         await create(c); home(); toast('Kopie gemaakt');
@@ -177,6 +201,9 @@ function control(id) {
   if (!rec) return home();
   awake(true);
   let s = rec.state, dragging = false;
+  // Voorbereiden of Live. Een show met onderdelen begint bij Voorbereiden.
+  let tab = rec.tab ?? (s.secs?.length && !s.begun ? 'prep' : 'live');
+  const shut = new Set(rec.shut ?? []);
   // Net binnen met een bedienlink: pas bedienen als de show er is.
   const wait = h('div', { className: 'wait', style: 'position:fixed;z-index:5' }, h('b', { className: 'brand' }, 'ShowFriend'), h('p', {}, 'Show ophalen…'),
     h('p', { className: 'mut small' }, 'Laat de show op je andere apparaat even open staan.'), btn('Alle shows', () => go('')));
@@ -187,6 +214,11 @@ function control(id) {
       s = state; saved.put(id, { state, packet }); wait.remove(); render();
     },
     onChange: status, onOffset: (offset) => saved.put(id, { offset }),
+    // Vinkje van de crew: alleen punten, nooit een timer.
+    onTick(row, done) {
+      const t = s.timers.find((x) => x.id === row);
+      if (t && isTodo(t) && isDone(s, t) !== done) apply((c, now) => act.tick(c, now, row, done));
+    },
   });
   const r = room;
   // Eigen laatste stand is leidend zolang er niets nieuwers binnenkomt.
@@ -202,35 +234,62 @@ function control(id) {
   const on = (name, ...a) => () => apply((c, now) => act[name](c, now, ...a));
 
   const pv = faceView(), name = h('button', { className: 'name', type: 'button', onclick: () => settings() }),
-    net = h('span', { className: 'small mut', role: 'status' }), tod = h('span', { className: 'num' }), late = h('span'), list = h('div'), msgs = h('div'), log = h('div', { className: 'log' }),
+    net = h('span', { className: 'small mut net', role: 'status' }), tod = h('span', { className: 'num tod2' }), late = h('span'), list = h('div'), prep = h('div'), msgs = h('div'), log = h('div', { className: 'log' }),
     goBtn = h('button', { className: 'go main', type: 'button', onclick: on('toggle') }),
     clockBtn = btn('Huidige tijd', () => apply((c) => { c.view = c.view === 'clock' ? 'timer' : 'clock'; }), { cls: 'half', ic: 'clock' }),
     blackBtn = btn('Zwart beeld', () => apply((c) => { c.view = c.view === 'black' ? 'timer' : 'black'; }), { cls: 'half danger' });
 
   const free = h('input', { placeholder: 'Bericht voor de spreker', maxLength: 160, 'aria-label': 'Bericht voor de spreker' }),
-    floor = h('input', { placeholder: 'Bericht voor de vloer', maxLength: 300, 'aria-label': 'Bericht voor de vloer' });
+    floor = h('input', { placeholder: 'Bericht voor de crew', maxLength: 300, 'aria-label': 'Bericht voor de crew' });
   const send = (input, fn) => (e) => { e.preventDefault(); const t = input.value.trim(); if (t) { fn(t); input.value = ''; } };
+
+  // Snel een timer erbij, direct na de huidige.
+  const qName = h('input', { placeholder: 'Snel een timer erbij', maxLength: 80, 'aria-label': 'Naam van de nieuwe timer' }), qMin = h('input', { className: 'm num', value: '5', inputMode: 'text', 'aria-label': 'Minuten' });
+  const quick = h('form', {
+    className: 'quick', onsubmit: (e) => {
+      e.preventDefault();
+      const dur = parseDur(qMin.value);
+      if (!dur) { toast('Vul een tijd in, bijvoorbeeld 5 of 2:30.'); return qMin.focus(); }
+      if (full()) return;
+      apply((c, now) => act.insert(c, now, newTimer({ title: qName.value.trim() || 'Extra timer', dur })));
+      qName.value = ''; qName.focus();
+    },
+  }, qName, qMin, btn('Timer', null, { type: 'submit', ic: 'plus', cls: 'main', title: 'Timer toevoegen na de huidige' }));
+  const full = () => s.timers.length >= MAX && (toast(`Er passen ${MAX} regels in een show.`), true);
+  const restartBtn = () => btn('Opnieuw beginnen', restart, { ic: 'reset', cls: 'small' });
+
+  const tabs = Object.entries({ prep: 'Voorbereiden', live: 'Live' }).map(([k, l]) => h('button', { type: 'button', role: 'tab', id: 'tab-' + k, onclick: () => setTab(k) }, l));
+  const liveEl = h('div', { className: 'cols', role: 'tabpanel', 'aria-labelledby': 'tab-live' },
+    h('section', {}, h('div', { className: 'pv' }, pv.el),
+      h('div', { className: 'keys' }, goBtn,
+        btn('−1 min', on('add', -60_000)), btn('+1 min', on('add', 60_000)),
+        btn('', on('step', -1), { ic: 'prev', title: 'Vorige timer' }), btn('', on('reset'), { ic: 'reset', title: 'Terug naar het begin van deze timer' }),
+        btn('Volgende', on('step', 1), { ic: 'next', cls: 'half' }), clockBtn, blackBtn)),
+    h('section', {}, h('div', { className: 'lb' }, 'DRAAIBOEK', late), quick, list, h('div', { style: 'margin-top:8px' }, restartBtn())),
+    h('section', {}, h('div', { className: 'lb' }, 'OP HET SCHERM VAN DE SPREKER'),
+      h('form', { className: 'say', onsubmit: send(free, (text) => apply((c) => { const m = { id: newId(), text, flash: false }; c.msgs.unshift(m); c.msgs = c.msgs.slice(0, 40); c.stage = m.id; })) }, free, btn('Toon', null, { type: 'submit' })),
+      msgs, h('div', { className: 'lb', style: 'margin-top:14px' }, 'NAAR DE CREW'),
+      h('form', { className: 'say', onsubmit: send(floor, (text) => apply((c, now) => act.say(c, now, text))) }, floor, btn('', null, { type: 'submit', ic: 'send', title: 'Versturen naar de crew' })), log));
+  const prepEl = h('div', { className: 'prep', role: 'tabpanel', 'aria-labelledby': 'tab-prep' },
+    h('div', { className: 'bar2' }, btn('Onderdeel', () => editSec(), { ic: 'plus', title: 'Onderdeel toevoegen' }),
+      btn('Timer', () => edit(), { ic: 'clock', title: 'Timer toevoegen' }),
+      btn('Importeren', () => importer(s, loadList), { ic: 'file', title: 'Draaiboek importeren uit Excel of CSV' }), h('span', { className: 'spacer' }), restartBtn()), prep);
 
   app.replaceChildren(h('div', { className: 'ctl' },
     h('div', { className: 'top' },
-      btn('', () => go(''), { ic: 'back', cls: 'ic', title: 'Alle shows' }), name, net, h('span', { className: 'spacer' }), tod,
+      btn('', () => go(''), { ic: 'back', cls: 'ic', title: 'Alle shows' }), name, h('div', { className: 'tabs', role: 'tablist' }, tabs), net, h('span', { className: 'spacer' }), tod,
       btn('', () => settings(), { ic: 'gear', cls: 'ic', title: 'Instellingen van de show' }),
       btn('Tweede scherm', () => second(id), { ic: 'screen', cls: 'txt', title: 'Klok op je tweede scherm' }),
       btn('Link delen', () => share(id, rec), { ic: 'share', cls: 'main txt', title: 'Link delen' })),
-    h('div', { className: 'cols' },
-      h('section', {}, h('div', { className: 'pv' }, pv.el),
-        h('div', { className: 'keys' }, goBtn,
-          btn('−1 min', on('add', -60_000)), btn('+1 min', on('add', 60_000)),
-          btn('', on('step', -1), { ic: 'prev', title: 'Vorige timer' }), btn('', on('reset'), { ic: 'reset', title: 'Terug naar het begin van deze timer' }),
-          btn('Volgende', on('step', 1), { ic: 'next', cls: 'half' }), clockBtn, blackBtn)),
-      h('section', {}, h('div', { className: 'lb' }, 'DRAAIBOEK', late, h('span', { className: 'spacer' }),
-          btn('Importeren', () => importer(s, loadList), { ic: 'file', cls: 'txt', title: 'Draaiboek importeren uit Excel of CSV' }),
-          btn('Timer', () => edit(), { ic: 'plus', title: 'Timer toevoegen' })), list,
-        btn('Draaiboek opnieuw beginnen', () => ask('Opnieuw beginnen?', 'Alle tijden en berichten naar de vloer worden gewist. Je timers blijven staan.', 'Opnieuw beginnen', () => apply((c) => act.restart(c))), { ic: 'reset', cls: 'small', style: 'margin-top:6px' })),
-      h('section', {}, h('div', { className: 'lb' }, 'OP HET SCHERM VAN DE SPREKER'),
-        h('form', { className: 'say', onsubmit: send(free, (text) => apply((c) => { const m = { id: newId(), text, flash: false }; c.msgs.unshift(m); c.msgs = c.msgs.slice(0, 40); c.stage = m.id; })) }, free, btn('Toon', null, { type: 'submit' })),
-        msgs, h('div', { className: 'lb', style: 'margin-top:14px' }, 'NAAR DE VLOER'),
-        h('form', { className: 'say', onsubmit: send(floor, (text) => apply((c, now) => act.say(c, now, text))) }, floor, btn('', null, { type: 'submit', ic: 'send', title: 'Versturen naar de vloer' })), log))));
+    prepEl, liveEl));
+
+  function setTab(k) { tab = k; saved.put(id, { tab }); scrollTo(0, 0); render(); }
+
+  function restart() {
+    const [ticks, label] = check('Ook alle afgevinkte punten weer openzetten', false);
+    dialog('Opnieuw beginnen?', h('div', {}, h('p', { className: 'mut', style: 'margin-bottom:12px' }, 'Alle gelopen tijden en berichten naar de crew worden gewist. Je draaiboek blijft staan.'), label),
+      (close) => [btn('Annuleren', close), btn('Opnieuw beginnen', () => { close(); apply((c) => act.restart(c, ticks.checked)); }, { cls: 'main' })]);
+  }
 
   function status() {
     if (room !== r) return;
@@ -249,57 +308,161 @@ function control(id) {
     msgs.replaceChildren(...s.msgs.map((m) => h('div', { className: 'msg' },
       h('button', { className: 'open', type: 'button', title: 'Bericht wijzigen', onclick: () => editMsg(m) }, m.text),
       btn(s.stage === m.id ? 'Verberg' : 'Toon', () => apply((c) => { c.stage = c.stage === m.id ? null : m.id; }), { cls: 'show' + (s.stage === m.id ? ' main' : '') }))));
+    tabs.forEach((t) => { const v = t.id === 'tab-' + tab; t.classList.toggle('on', v); t.setAttribute('aria-selected', String(v)); });
+    prepEl.hidden = tab !== 'prep'; liveEl.hidden = tab !== 'live';
     log.replaceChildren(...[...s.crew].reverse().map((m) => h('div', {}, h('span', { className: 'mut num' }, clockText(m.at) + '  '), m.text)));
     if (!dragging) rows();
     status(); tick();
   }
 
-  let drawn = {};
+  let drawn = [];
+  const adders = new Map();
+
+  /** Lijst opnieuw tekenen, maar waar je typt blijf je typen. */
   function rows() {
-    drawn = {};
-    list.replaceChildren(...s.timers.map((t, i) => {
-      const when = timeCells();
-      const row = h('div', { className: 'row' },
-        h('span', { className: 'grip', title: 'Versleep om te ordenen', onpointerdown: (e) => drag(e, row, t.id) }, icon('grip')), when.planned,
-        h('button', { className: 'open', type: 'button', title: 'Timer wijzigen', onclick: () => edit(t) }, h('b', {}, t.title || `Timer ${i + 1}`),
-          h('small', {}, [t.speaker, t.auto && 'daarna automatisch door'].filter(Boolean).join(' · '))),
-        when.expected, h('span', { className: 'len num' }, t.mode === 'until' ? 'tot ' + t.until : t.mode === 'clock' ? 'klok' : t.mode === 'up' ? '↑' + (t.dur ? ' ' + durText(t.dur) : '') : durText(t.dur)),
-        btn('', on('play', t.id), { ic: 'play', cls: 'ic', title: `${t.title || 'Timer ' + (i + 1)} nu starten` }));
-      drawn[t.id] = { row, when };
-      return row;
-    }));
-    if (!s.timers.length) list.append(h('p', { className: 'mut' }, 'Nog geen timers. Voeg er een toe.'));
+    const typing = document.activeElement;
+    drawn = [];
+    const p = plan(s, r.now()).planned;
+    tab === 'prep' ? prepRows(p) : liveRows(p);
+    if (typing !== document.activeElement && typing?.isConnected) typing.focus({ preventScroll: true });
   }
 
-  function drag(e, row, id) {
+  const nameOf = (t) => t.title || (isTodo(t) ? 'Punt' : 'Timer');
+  const tick1 = (t) => (done) => apply((c, now) => act.tick(c, now, t.id, done));
+  const grip = (t, start) => (t.pin && tab === 'live'
+    ? h('button', { type: 'button', className: 'grip pinned', title: 'Staat vast op zijn begintijd. Klik om te wijzigen.', onclick: () => edit(t) }, icon('pin'))
+    : h('span', { className: 'grip', title: 'Versleep om te ordenen', onpointerdown: start }, icon('grip')));
+
+  function prepRows(p) {
+    const spots = [], out = [], timed = Object.keys(p).length > 0 || s.timers.some((t) => isTodo(t) && t.at);
+    for (const { sec, rows: list } of groups(s)) {
+      const sid = sec?.id ?? '', closed = shut.has(sid), els = [];
+      if (sec) {
+        const left = list.filter((t) => isDone(s, t)).length;
+        const head = h('div', { className: 'sh' },
+          h('button', { type: 'button', className: 'ic fold' + (closed ? ' shut' : ''), 'aria-expanded': String(!closed), title: closed ? 'Uitklappen' : 'Inklappen', onclick: () => { closed ? shut.delete(sid) : shut.add(sid); saved.put(id, { shut: [...shut] }); rows(); tick(); } }, icon('down')),
+          h('i', { className: 'bol', style: `background:${sec.color}` }),
+          h('button', { type: 'button', className: 'open', title: 'Onderdeel wijzigen', onclick: () => editSec(sec) }, h('b', {}, sec.name)),
+          h('span', { className: 'mut small' }, list.length ? `${left} van ${list.length} klaar` : 'leeg'));
+        els.push(head);
+        spots.push({ el: head, sec: sid, before: list[0]?.id ?? null });
+      }
+      if (!closed) {
+        list.forEach((t, i) => {
+          const hint = roomHint(p[t.id]), when = timeCells(), todo = isTodo(t);
+          const ck = tickBox(isDone(s, t), nameOf(t), tick1(t));
+          const row = h('div', { className: 'row' }, grip(t, (e) => drag(e, row, spots, (x) => apply((c, now) => act.place(c, now, t.id, x.before, x.sec)))), ck,
+            todo ? h('span', { className: 'pl num' + (t.at ? '' : ' none'), hidden: !t.at && !timed }, t.at || '') : when.planned,
+            h('button', { className: 'open', type: 'button', title: 'Wijzigen', onclick: () => edit(t) }, h('b', {}, nameOf(t)),
+              h('small', {}, [t.speaker, t.note, t.auto && !todo && 'daarna automatisch door'].filter(Boolean).join(' · '))),
+            t.pin && h('span', { className: 'pinned', title: 'Vaste begintijd' }, icon('pin')),
+            todo ? btn('klok', () => edit(t, true), { ic: 'plus', cls: 'chip', title: `Klok zetten op ${nameOf(t)}` })
+              : h('button', { type: 'button', className: 'chip on num', title: 'Timer wijzigen', onclick: () => edit(t) }, icon('clock'), lenText(t)));
+          drawn.push({ id: t.id, row, when: todo ? null : when, ck });
+          if (hint) els.push(hint);
+          els.push(row);
+          spots.push({ el: row, id: t.id, sec: sid, before: list[i + 1]?.id ?? null });
+        });
+        els.push(adder(sid));
+      }
+      out.push(h('section', { className: 'sec' }, els));
+    }
+    prep.replaceChildren(...out);
+  }
+
+  /** "Punt toevoegen": typen en Enter. Blijft bestaan, zodat je door kunt typen. */
+  function adder(sid) {
+    if (!adders.has(sid)) {
+      const input = h('input', { placeholder: 'Punt toevoegen, dan Enter', maxLength: 120, 'aria-label': 'Punt toevoegen' });
+      adders.set(sid, h('form', {
+        className: 'adder', onsubmit: (e) => {
+          e.preventDefault();
+          const title = input.value.trim();
+          if (!title || full()) return;
+          input.value = '';
+          apply((c, now) => act.save(c, now, newTodo({ title, sec: sid })));
+          input.focus();
+        },
+      }, icon('plus'), input));
+    }
+    return adders.get(sid);
+  }
+
+  function liveRows(p) {
+    const list0 = clocks(s), spots = [], out = [], shown = groups(s).filter((g) => g.rows.some((t) => !isTodo(t)));
+    const point = (t) => {
+      const ck = tickBox(isDone(s, t), nameOf(t), tick1(t));
+      drawn.push({ id: t.id, ck });
+      return h('div', { className: 'do' }, ck, h('span', {}, nameOf(t), t.speaker && h('span', { className: 'mut small' }, ' ' + t.speaker)));
+    };
+    for (const { sec, rows: rs } of shown) {
+      if (sec && shown.length > 1) out.push(h('div', { className: 'lb sub' }, h('i', { className: 'bol', style: `background:${sec.color}` }), sec.name));
+      let block = null;
+      for (const t of rs) {
+        if (isTodo(t)) { block ? block.append(point(t)) : out.push(point(t)); continue; }
+        const n = list0.indexOf(t), when = timeCells(), hint = roomHint(p[t.id]);
+        const row = h('div', { className: 'row' }, grip(t, (e) => drag(e, wrap, spots, (x) => apply((c) => act.move(c, t.id, x.n < n ? x.n + 1 : x.n)))), when.planned,
+          h('button', { className: 'open', type: 'button', title: 'Timer wijzigen', onclick: () => edit(t) }, h('b', {}, nameOf(t)),
+            h('small', {}, [t.speaker, t.auto && 'daarna automatisch door'].filter(Boolean).join(' · '))),
+          h('span', { className: 'end' }, h('span', { className: 'len num' }, lenText(t)), when.expected),
+          btn('', on('play', t.id), { ic: 'play', cls: 'ic', title: `${nameOf(t)} nu starten` }));
+        const wrap = h('div', { className: 'blk' }, hint, row);
+        drawn.push({ id: t.id, row, when });
+        spots.push({ el: wrap, id: t.id, n });
+        block = wrap;
+        out.push(wrap);
+      }
+    }
+    list.replaceChildren(...out);
+    if (!list0.length) list.append(h('p', { className: 'mut' }, s.timers.length ? 'Nog geen timers. Voeg er hierboven een toe, of zet bij Voorbereiden een klok op een punt.' : 'Nog geen timers. Voeg er hierboven een toe.'));
+  }
+
+  /**
+   * Slepen. [spots]: plekken waar iets achter kan komen; een streep laat zien
+   * waar het terechtkomt. [drop] krijgt de plek waar het achter moet, of een
+   * plek met n: -1 voor helemaal vooraan.
+   */
+  function drag(e, el, spots, drop) {
     e.preventDefault();
     dragging = true;
-    row.classList.add('drag');
-    const grip = e.currentTarget, startY = e.clientY, all = [...list.querySelectorAll('.row')], from = all.indexOf(row);
-    const mid = all.map((x) => { const b = x.getBoundingClientRect(); return b.top + b.height / 2; });
-    const scroll0 = scrollY;
-    let to = from;
+    el.classList.add('drag');
+    const grip = e.currentTarget, box = (x) => { const b = x.getBoundingClientRect(); return { top: b.top + scrollY, bottom: b.bottom + scrollY, left: b.left, width: b.width }; };
+    const me = spots.findIndex((x) => x.el === el), all = spots.map((x) => ({ ...x, ...box(x.el) }));
+    const line = h('div', { className: 'drop-line' }), startY = e.clientY + scrollY, mine = all[me], middle = (mine.top + mine.bottom) / 2;
+    document.body.append(line);
     grip.setPointerCapture(e.pointerId);
-    const move = (ev) => {
-      const dy = ev.clientY - startY + (scrollY - scroll0), y = mid[from] + dy, height = row.offsetHeight + 7;
-      to = mid.filter((m, i) => i !== from && m < y).length;
-      all.forEach((x, i) => { x.style.transform = x === row ? `translateY(${dy}px)` : i > from && i <= to ? `translateY(${-height}px)` : i < from && i >= to ? `translateY(${height}px)` : ''; });
+    let y = e.clientY, target = null;
+    const move = () => {
+      const dy = y + scrollY - startY, at = middle + dy;
+      el.style.transform = `translateY(${dy}px)`;
+      let k = -1;
+      all.forEach((x, i) => { if (i !== me && (x.top + x.bottom) / 2 < at) k = i; });
+      // Bij Voorbereiden kan het ook vóór de eerste regel zonder kop.
+      const x = k < 0 ? { ...all[0], bottom: all[0].top - 7, before: all[0].id ?? all[0].before ?? null, n: -1 } : all[k];
+      const same = k === me - 1 && (me === 0 || all[k].sec === mine.sec);
+      target = same ? null : x.before === mine.id ? { ...x, before: mine.before } : x;
+      Object.assign(line.style, { top: x.bottom + 2 + 'px', left: x.left + 'px', width: x.width + 'px', opacity: same ? 0 : 1 });
     };
+    const track = (ev) => { y = ev.clientY; move(); };
+    // Vanzelf schuiven bij de boven- en onderrand.
+    const edge = setInterval(() => { const v = y < 90 ? -12 : y > innerHeight - 70 ? 12 : 0; if (v) { scrollBy(0, v); move(); } }, 16);
     const end = (ev) => {
-      grip.removeEventListener('pointermove', move);
+      clearInterval(edge);
+      grip.removeEventListener('pointermove', track);
+      line.remove();
       dragging = false;
-      if (ev.type === 'pointerup' && to !== from) apply((c) => act.move(c, id, to)); else render();
+      if (ev.type === 'pointerup' && target) drop(target); else render();
     };
-    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointermove', track);
     grip.addEventListener('pointerup', end, { once: true });
     grip.addEventListener('pointercancel', end, { once: true });
   }
 
-  function loadList(timers, begin, append) {
-    const old = structuredClone(s);
-    apply((c, now) => act.load(c, now, timers, begin, append));
-    toast(`${timers.length} ${timers.length === 1 ? 'timer' : 'timers'} ingelezen`, 'Ongedaan', () => apply((c) => {
-      for (const k of ['timers', 'begin', 'cur', 'run', 'begun', 'hist', 'view', 'stage', 'crew']) c[k] = old[k];
+  function loadList(data, append) {
+    const old = structuredClone(s), n = data.rows.length;
+    apply((c, now) => act.load(c, now, data, append));
+    toast(`${n} ${n === 1 ? 'regel' : 'regels'} ingelezen`, 'Ongedaan', () => apply((c) => {
+      for (const k of ['timers', 'secs', 'begin', 'cur', 'run', 'begun', 'hist', 'view', 'stage', 'crew']) c[k] = old[k] ?? (k === 'secs' ? [] : old[k]);
     }));
   }
 
@@ -314,47 +477,94 @@ function control(id) {
       wasRunning = run; wasPaused = has;
       goBtn.replaceChildren(icon(run ? 'pause' : 'play'), h('span', {}, run ? 'Pauze' : has ? 'Verder' : 'Start'));
     }
-    const i = e.timers.findIndex((t) => t.id === e.cur);
-    e.timers.forEach((t, n) => {
-      const d = drawn[t.id];
-      if (!d) return;
-      d.row.classList.toggle('cur', n === i); d.row.classList.toggle('run', n === i && run); d.row.classList.toggle('done', n !== i && !!e.hist[t.id]?.e);
-      d.when.draw(p, t.id);
-    });
+    for (const d of drawn) {
+      const t = e.timers.find((x) => x.id === d.id);
+      if (!t) continue;
+      const cur = d.id === e.cur, done = isDone(e, t);
+      d.ck?.set(done);
+      if (d.row) { d.row.classList.toggle('cur', cur); d.row.classList.toggle('run', cur && run); d.row.classList.toggle('done', done && !cur); }
+      d.when?.draw(p, d.id);
+    }
     const m = p.late == null ? 0 : Math.trunc(p.late / 60_000);
     late.className = m > 0 ? 'late' : m < 0 ? 'early' : '';
     const lt = p.late == null ? '' : m > 0 ? `loopt ${mins(m)} uit` : m < 0 ? `${mins(-m)} voor` : 'op schema';
     if (late.textContent !== lt) late.textContent = lt;
   }
 
-  function edit(t) {
-    const x = t ?? newTimer({ title: '' }), err = h('p', { className: 'err small', role: 'alert' });
-    const title = h('input', { value: x.title, maxLength: 80 }), speaker = h('input', { value: x.speaker, maxLength: 80 }), note = h('textarea', { value: x.note, rows: 2, maxLength: 500 });
-    const mode = h('select', {}, [['down', 'Aftellen'], ['until', 'Aftellen tot een tijdstip'], ['up', 'Optellen'], ['clock', 'Huidige tijd']].map(([v, l]) => h('option', { value: v, selected: v === x.mode }, l)));
-    const dur = h('input', { value: durText(x.dur), inputMode: 'text' }), until = h('input', { type: 'time', value: x.until }), at = h('input', { type: 'time', value: x.at ?? '' });
+  /** Regel toevoegen of wijzigen. [clock]: van een punt een timer maken. */
+  function edit(t, clock) {
+    const x = t ?? newTimer({ sec: s.secs?.at(-1)?.id ?? '' }), err = h('p', { className: 'err small', role: 'alert' });
+    const title = h('input', { value: x.title, maxLength: 120 }), speaker = h('input', { value: x.speaker, maxLength: 80 }), note = h('textarea', { value: x.note, rows: 2, maxLength: 500 });
+    const mode = pick(clock ? 'down' : x.mode, [['down', 'Aftellen'], ['until', 'Aftellen tot een tijdstip'], ['up', 'Optellen'], ['clock', 'Huidige tijd'], ['todo', 'Geen klok, alleen afvinken']]);
+    const sec = pick(x.sec ?? '', [['', 'Geen onderdeel'], ...(s.secs ?? []).map((y) => [y.id, y.name])]);
+    const dur = h('input', { value: durText(x.dur), inputMode: 'text' }), until = h('input', { type: 'time', value: x.until }), at = h('input', { type: 'time', value: x.pin || isTodo(x) ? x.at ?? '' : '' });
+    const tod = pick(x.tod ?? '', [['', 'Zoals de show'], ['hm', '14:30'], ['hms', '14:30:05']]);
     const [auto, autoL] = check('Daarna automatisch door naar de volgende', x.auto);
-    const durF = field('Tijd (minuten, of min:sec)', dur), untilF = field('Tot', until);
-    const sync = () => { durF.hidden = !['down', 'up'].includes(mode.value); untilF.hidden = mode.value !== 'until'; autoL.hidden = mode.value === 'clock'; };
+    const durF = field('Tijd (minuten, of min:sec)', dur), untilF = field('Tot', until), whoF = field('Spreker', speaker), atF = field('', at), todF = field('Knop "Huidige tijd" toont', tod);
+    let was = x.mode;
+    const sync = () => {
+      const m = mode.value, todo = m === 'todo';
+      durF.hidden = !['down', 'up'].includes(m); untilF.hidden = m !== 'until'; autoL.hidden = todo || m === 'clock'; todF.hidden = todo;
+      whoF.firstChild.textContent = todo ? 'Wie of wat (bijvoorbeeld Licht)' : 'Spreker';
+      atF.firstChild.textContent = todo ? 'Tijd (mag leeg)' : 'Vaste begintijd (leeg: schuift mee)';
+      // De tijd van een punt is geen punaise, en andersom.
+      if ((was === 'todo') !== todo) at.value = todo ? clockAt(x.id) : '';
+      was = m;
+    };
+    const clockAt = (tid) => { const p = plan(s, r.now()).planned[tid]; return p ? clockText(p.s) : ''; };
     mode.onchange = sync; sync();
     const save = () => {
-      const ms = parseDur(dur.value);
-      if (!durF.hidden && (ms == null || (!ms && mode.value === 'down'))) { err.textContent = 'Vul een tijd in, bijvoorbeeld 20 of 12:30.'; return dur.focus(); }
+      const ms = parseDur(dur.value), m = mode.value, todo = m === 'todo';
+      if (!title.value.trim() && todo) { err.textContent = 'Vul een naam in.'; return title.focus(); }
+      if (!durF.hidden && (ms == null || (!ms && m === 'down'))) { err.textContent = 'Vul een tijd in, bijvoorbeeld 20 of 12:30.'; return dur.focus(); }
       if (!untilF.hidden && !until.value) { err.textContent = 'Vul een tijdstip in.'; return until.focus(); }
-      const n = { ...x, title: title.value.trim(), speaker: speaker.value.trim(), note: note.value.trim(), mode: mode.value, dur: ms ?? x.dur, until: until.value || x.until, at: at.value, auto: auto.checked && mode.value !== 'clock' };
+      if (!t && full()) return;
+      const n = { ...x, title: title.value.trim(), speaker: speaker.value.trim(), note: note.value.trim(), sec: sec.value, mode: m, dur: ms ?? x.dur, until: until.value || x.until, tod: tod.value, at: at.value, pin: !todo && !!at.value, auto: auto.checked && !todo && m !== 'clock' };
+      if (n.pin) delete n.gap;
       apply((c, now) => act.save(c, now, n));
       d.close();
     };
-    const form = h('form', { onsubmit: (e) => { e.preventDefault(); save(); } }, field('Titel', title), field('Spreker', speaker),
-      h('div', { className: 'two' }, field('Soort', mode), durF, untilF), field('Gepland begin (mag leeg)', at), autoL, field('Notitie (ook te zien voor de vloer)', note), err, h('button', { type: 'submit', hidden: true }));
-    const d = dialog(t ? 'Timer wijzigen' : 'Timer toevoegen', form, (close) => [
+    const form = h('form', { onsubmit: (e) => { e.preventDefault(); save(); } }, field('Naam', title),
+      h('div', { className: 'two' }, whoF, s.secs?.length ? field('Onderdeel', sec) : null, field('Soort', mode), durF, untilF, atF, todF), autoL, field('Notitie (ook te zien voor de crew)', note), err, h('button', { type: 'submit', hidden: true }));
+    const d = dialog(!t ? 'Timer toevoegen' : isTodo(t) && !clock ? 'Punt wijzigen' : isTodo(t) ? 'Klok op dit punt' : 'Timer wijzigen', form, (close) => [
       t && btn('Verwijderen', () => {
         close();
         const at = s.timers.findIndex((y) => y.id === t.id);
         apply((c, now) => act.remove(c, now, t.id));
-        toast('Timer verwijderd', 'Ongedaan', () => apply((c) => { if (!c.timers.some((y) => y.id === t.id)) c.timers.splice(at, 0, t); }));
+        toast(isTodo(t) ? 'Punt verwijderd' : 'Timer verwijderd', 'Ongedaan', () => apply((c) => { if (!c.timers.some((y) => y.id === t.id)) c.timers.splice(at, 0, t); }));
       }, { cls: 'danger' }), h('span', { className: 'spacer' }), btn('Annuleren', close), btn('Opslaan', save, { cls: 'main' })]);
     d.dataset.form = '1';
     if (!t) title.focus();
+    if (clock) { dur.focus(); dur.select(); }
+  }
+
+  function editSec(x) {
+    const cur = x ?? newSec('', s.secs?.length ?? 0), name = h('input', { value: cur.name, maxLength: 60, placeholder: 'bijvoorbeeld Opbouw' }), err = h('p', { className: 'err small', role: 'alert' });
+    let color = cur.color;
+    const dots = h('div', { className: 'dots', role: 'group', 'aria-label': 'Kleur' }, COLORS.map((c, i) => h('button', { type: 'button', className: c === color ? 'on' : '', style: `background:${c}`, 'aria-label': `Kleur ${i + 1}`, onclick: (e) => { color = c; dots.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget)); } })));
+    const save = () => {
+      if (!name.value.trim()) { err.textContent = 'Vul een naam in.'; return name.focus(); }
+      apply((c, now) => act.saveSec(c, now, { ...cur, name: name.value.trim(), color }));
+      d.close();
+    };
+    const shift = (n) => () => apply((c, now) => act.moveSec(c, now, cur.id, n));
+    const d = dialog(x ? 'Onderdeel wijzigen' : 'Onderdeel toevoegen', h('form', { onsubmit: (e) => { e.preventDefault(); save(); } }, field('Naam', name), dots,
+      x && s.secs.length > 1 && h('div', { className: 'bar2' }, btn('Omhoog', shift(-1)), btn('Omlaag', shift(1))), err), (close) => [
+      x && btn('Verwijderen', () => { close(); dropSec(x); }, { cls: 'danger' }), h('span', { className: 'spacer' }), btn('Annuleren', close), btn('Opslaan', save, { cls: 'main' })]);
+    d.dataset.form = '1';
+    if (!x) name.focus();
+  }
+
+  function dropSec(x) {
+    const n = s.timers.filter((t) => t.sec === x.id).length;
+    const run = (rows) => {
+      const old = structuredClone({ timers: s.timers, secs: s.secs });
+      apply((c, now) => act.removeSec(c, now, x.id, rows));
+      toast('Onderdeel verwijderd', 'Ongedaan', () => apply((c) => Object.assign(c, old)));
+    };
+    if (!n) return run(false);
+    dialog(`"${x.name}" verwijderen?`, h('p', { className: 'mut' }, `Er ${n === 1 ? 'staat 1 regel' : `staan ${n} regels`} in dit onderdeel.`), (close) => [
+      btn('Annuleren', close), btn('Ook de regels', () => { close(); run(true); }, { cls: 'danger' }), btn('Regels bewaren', () => { close(); run(false); }, { cls: 'main' })]);
   }
 
   function editMsg(m) {
@@ -369,8 +579,8 @@ function control(id) {
   function settings() {
     const err = h('p', { className: 'err small', role: 'alert' }), n = h('input', { value: s.name, maxLength: 80 }), b = h('input', { type: 'time', value: s.begin }),
       warn = h('input', { value: durText(s.warn) }), crit = h('input', { value: durText(s.crit) }), 
-      pick = (value, options) => h('select', {}, options.map(([v, l]) => h('option', { value: v, selected: v === value }, l))),
-      big = pick(s.big ?? 'hms', [['hms', '14:30:05 (met seconden)'], ['hm', '14:30 (zonder seconden)']]),
+
+      big = pick((s.v ?? 1) >= 2 ? s.big : 'hm', [['hm', '14:30 (zonder seconden)'], ['hms', '14:30:05 (met seconden)']]),
       corner = pick(s.clock === true ? 'hm' : s.clock || '', [['', 'Niet tonen'], ['hm', '14:30'], ['hms', '14:30:05']]);
     const save = () => {
       const w = parseDur(warn.value), k = parseDur(crit.value);
@@ -379,14 +589,14 @@ function control(id) {
       d.close();
     };
     const d = dialog('Instellingen van de show', h('form', { onsubmit: (e) => { e.preventDefault(); save(); } }, field('Naam', n), field('Geplande begintijd (dan zie je ook of je uitloopt)', b),
-      field('Knop "Huidige tijd" toont', big), field('Kleine klok in de hoek', corner),
+      field('Knop "Huidige tijd" toont (per timer aan te passen)', big), field('Kleine klok in de hoek', corner),
       h('div', { className: 'two' }, field('Oranje vanaf (min:sec)', warn), field('Rood vanaf (min:sec)', crit)), err, h('button', { type: 'submit', hidden: true })),
     (close) => [btn('Annuleren', close), btn('Opslaan', save, { cls: 'main' })]);
     d.dataset.form = '1';
   }
 
   control.keys = (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || !s.rev || document.querySelector('dialog') || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || !s.rev || tab !== 'live' || document.querySelector('dialog') || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
     const f = { ' ': on('toggle'), ArrowRight: on('step', 1), ArrowLeft: on('step', -1), '+': on('add', 60_000), '=': on('add', 60_000), '-': on('add', -60_000), k: () => clockBtn.click(), z: () => blackBtn.click() }[e.key];
     if (!f || (e.key === ' ' && e.target.tagName === 'BUTTON')) return;
     e.preventDefault(); f();
@@ -415,7 +625,7 @@ async function second(id) {
 /** Draaiboek inlezen in drie stappen: bestand, kolommen, controle. */
 function importer(show, done) {
   const REMEMBER = 'showfriend.import';
-  let file = '', sheets = [], sheet = 0, head = -1, map = [], pair = null, gaps = true, fix = {}, off = new Set();
+  let file = '', sheets = [], sheet = 0, head = -1, map = [], pair = null, gaps = true, fix = {}, off = new Set(), points = new Set();
   const body = h('div'), foot = h('div', { className: 'foot' });
   const d = dialog('Draaiboek importeren', body, () => []);
   d.classList.add('wide');
@@ -433,7 +643,7 @@ function importer(show, done) {
     if (!keepHead) head = findHeader(rows());
     const old = key() && recall()[key()];
     map = Array.isArray(old) && old.length === rows()[0].length ? [...old] : guessColumns(rows(), head);
-    pair = guessPair(rows(), head, map); fix = {}; off = new Set();
+    pair = guessPair(rows(), head, map); fix = {}; off = new Set(); points = new Set();
   }
 
   function pick(message) {
@@ -464,10 +674,10 @@ function importer(show, done) {
     const set = (c, v) => {
       // Elk soort één keer, behalve notities.
       if (v !== 'skip' && v !== 'note') map = map.map((m) => (m === v ? 'skip' : m));
-      map[c] = v; fix = {}; off = new Set(); pair = guessPair(all, head, map); columns();
+      map[c] = v; fix = {}; off = new Set(); points = new Set(); pair = guessPair(all, head, map); columns();
     };
     const next = () => {
-      if (!map.includes('title')) { err.textContent = 'Kies in welke kolom de titel staat.'; return; }
+      if (!map.includes('title')) { err.textContent = 'Kies in welke kolom de naam of titel staat.'; return; }
       if (key()) { const m = recall(); m[key()] = map; localStorage.setItem(REMEMBER, JSON.stringify(Object.fromEntries(Object.entries(m).slice(-20)))); }
       check();
     };
@@ -485,47 +695,59 @@ function importer(show, done) {
   }
 
   function check() {
-    const list = build(rows(), head, map, { pair: pair ?? 'ms', gaps, fix, off });
-    const items = list.filter((x) => x.kind === 'item' || x.kind === 'gap'), missing = items.filter((x) => x.dur == null), odd = items.filter((x) => x.warn && x.dur != null);
-    const first = items[0]?.start, last = items.at(-1);
+    const make = (p) => build(rows(), head, map, { pair: pair ?? 'ms', gaps, fix, off, points: p });
+    const list = make(points), used = list.filter((x) => ['item', 'gap', 'todo'].includes(x.kind)), items = used.filter((x) => x.kind !== 'todo'), todos = used.length - items.length;
+    const missing = items.filter((x) => x.dur == null), odd = items.filter((x) => x.warn && x.dur != null), first = items[0]?.start, last = items.at(-1);
+    // Onderdelen waar een tijd bij staat: die kun je ook als punten inlezen.
+    const timed = sections(make(new Set()).filter((x) => x.kind === 'item'));
     const minutes = h('input', { inputMode: 'text', value: '10', style: 'width:90px', 'aria-label': 'Minuten' });
     const len = (x) => {
-      if (x.kind !== 'item') return x.dur == null ? '' : durText(x.dur * 1000);
+      if (x.kind !== 'item') return x.kind === 'gap' ? durText(x.dur * 1000) : '';
       if (x.dur != null && fix[x.row] == null) return h('button', { type: 'button', className: 'plain num', title: 'Duur wijzigen', onclick: () => { fix[x.row] = x.dur; check(); } }, durText(x.dur * 1000));
       const i = h('input', { className: 'num', value: x.dur == null ? '' : durText(x.dur * 1000), placeholder: 'min', 'aria-label': `Duur van ${x.title || 'onderdeel'}`, onchange: () => { const v = parseDur(i.value); if (v) { fix[x.row] = v / 1000; } else if (!i.value.trim()) delete fix[x.row]; check(); } });
       return i;
     };
+    const why = { todo: 'Punt om af te vinken', head: 'Wordt een onderdeel', off: 'Weggelaten' };
     const line = (x) => {
-      const planned = x.start == null ? '' : hm(x.start) + (x.dur ? '–' + hm(x.start + x.dur) : '');
-      const side = x.kind === 'gap' ? null : x.kind === 'item'
-        ? btn('', () => { off.add(x.row); check(); }, { ic: 'trash', cls: 'ic', title: `${x.title || 'Rij'} weglaten` })
-        : btn('', () => { off.delete(x.row); if (x.kind === 'text') fix[x.row] ??= 300; check(); }, { ic: 'plus', cls: 'ic', title: `${x.title || 'Rij'} toevoegen` });
-      const why = x.warn || (x.kind === 'text' ? 'Geen tijd, wordt overgeslagen' : x.kind === 'off' ? 'Weggelaten' : x.how);
-      return h('tr', { className: `k-${x.kind}${x.warn && x.kind === 'item' ? ' odd' : ''}` }, h('td', { className: 'num' }, planned), h('td', {}, x.title || '(geen titel)', x.speaker && h('small', {}, x.speaker)), h('td', {}, len(x)), h('td', { className: 'why' }, why), h('td', {}, side));
+      const planned = x.start == null ? '' : hm(x.start) + (x.kind !== 'todo' && x.dur ? '–' + hm(x.start + x.dur) : '');
+      const side = x.kind === 'gap' ? null : x.kind === 'off'
+        ? btn('', () => { off.delete(x.row); check(); }, { ic: 'plus', cls: 'ic', title: `${x.title || 'Rij'} toevoegen` })
+        : btn('', () => { off.add(x.row); check(); }, { ic: 'trash', cls: 'ic', title: `${x.title || 'Rij'} weglaten` });
+      return h('tr', { className: `k-${x.kind}${x.warn && x.kind === 'item' ? ' odd' : ''}` }, h('td', { className: 'num' }, planned), h('td', {}, x.title || '(geen titel)', x.speaker && h('small', {}, x.speaker), map.includes('sec') && x.sec && h('small', {}, x.sec)), h('td', {}, len(x)), h('td', { className: 'why' }, x.warn && x.kind === 'item' ? x.warn : why[x.kind] ?? x.how), h('td', {}, side));
     };
     const finish = (append) => {
-      const timers = items.map((x) => newTimer({ title: x.title, speaker: x.speaker, note: x.note, dur: x.dur * 1000, at: x.start == null ? '' : hm(x.start) }));
+      const secs = sections(used).filter(Boolean).map((n, i) => newSec(n, i + (append ? show.secs?.length ?? 0 : 0))), idOf = Object.fromEntries(secs.map((x) => [x.name, x.id]));
+      const out = used.map((x) => {
+        const base = { title: x.title, speaker: x.speaker, note: x.note, sec: idOf[x.sec] ?? '' };
+        if (x.kind === 'todo') return newTodo({ ...base, at: x.start == null ? '' : hm(x.start) });
+        // Overlapt het in het bestand, dan blijft de tijd uit het bestand staan.
+        return newTimer({ ...base, dur: x.dur * 1000, ...(x.clash ? { pin: true, at: hm(x.start) } : x.free ? { gap: x.free * 1000 } : {}) });
+      });
       d.close();
-      done(timers, append ? null : first == null ? '' : hm(first), append);
+      done({ rows: out, secs, begin: first == null ? (append ? null : '') : hm(first) }, append);
     };
-    const can = items.length && !missing.length && items.length <= 200, gapLabel = tick2('Gaten opvullen met een timer "Wissel"', gaps, (v) => { gaps = v; check(); });
+    const room = MAX - (show.timers?.length ?? 0), can = used.length && !missing.length;
     const from = first == null ? '' : ` · ${hm(first)} tot ${last.dur == null ? '?' : hm(last.start + last.dur)}`;
     screen('3. Klopt dit?', [
-      h('p', { className: 'mut small' }, `${items.length} ${items.length === 1 ? 'timer' : 'timers'}${from}`, odd.length ? ` · ${odd.length} om naar te kijken` : ''),
-      h('div', { style: 'margin-top:10px' }, map.includes('start') && gapLabel,
+      h('p', { className: 'mut small' }, [items.length && `${items.length} ${items.length === 1 ? 'timer' : 'timers'}`, todos && `${todos} ${todos === 1 ? 'punt' : 'punten'}`].filter(Boolean).join(' · ') || 'Geen regels', from, odd.length ? ` · ${odd.length} om naar te kijken` : ''),
+      h('div', { style: 'margin-top:10px' },
+        timed.length > 0 && h('div', { className: 'clk' }, h('p', { className: 'mut small' }, timed.length > 1 ? 'Welke onderdelen krijgen een klok? De rest wordt punten om af te vinken.' : 'Zonder klok worden het punten om af te vinken.'),
+          timed.map((n) => tick2(n || (timed.length > 1 ? 'Zonder onderdeel' : 'Regels met een tijd krijgen een klok'), !points.has(n), (v) => { v ? points.delete(n) : points.add(n); check(); }))),
+        map.includes('start') && items.length > 1 && tick2('Gaten opvullen met een timer "Wissel"', gaps, (v) => { gaps = v; check(); }),
         pair && field('Een duur als 1:30 betekent', choose([['hm', '1 uur en 30 minuten'], ['ms', '1 minuut en 30 seconden']], pair, (v) => { pair = v; check(); }, 'Betekenis van de duur')),
         missing.length > 0 && h('div', { className: 'fill' }, h('span', { className: 'late' }, `${missing.length} zonder duur. Overal`), minutes, h('span', {}, 'minuten'),
           btn('Invullen', () => { const v = parseDur(minutes.value); if (v) { for (const x of missing) fix[x.row] = v / 1000; check(); } }))),
-      h('div', { className: 'tbl list' }, h('table', {}, h('thead', {}, h('tr', { className: 'head' }, ['Gepland', 'Titel', 'Duur', '', ''].map((x) => h('td', {}, x)))), h('tbody', {}, list.map(line)))),
-      items.length > 200 && h('p', { className: 'err' }, 'Er passen 200 timers in een show. Laat rijen weg of splits het bestand.'),
+      h('div', { className: 'tbl list' }, h('table', {}, h('thead', {}, h('tr', { className: 'head' }, ['Gepland', 'Naam', 'Duur', '', ''].map((x) => h('td', {}, x)))), h('tbody', {}, list.map(line)))),
+      used.length > MAX && h('p', { className: 'err' }, `Er passen ${MAX} regels in een show. Laat rijen weg of splits het bestand.`),
       show.run.start != null && h('p', { className: 'late small' }, 'Er loopt nu een timer. Bij "Draaiboek vervangen" stopt die.'),
-    ], [btn('Terug', columns), show.timers.length > 0 && btn('Achteraan toevoegen', () => finish(true), { disabled: !can }), btn('Draaiboek vervangen', () => finish(false), { cls: 'main', disabled: !can })]);
+    ], [btn('Terug', columns), show.timers.length > 0 && btn('Achteraan toevoegen', () => finish(true), { disabled: !can || used.length > room }), btn('Draaiboek vervangen', () => finish(false), { cls: 'main', disabled: !can || used.length > MAX })]);
   }
   pick();
 }
 function tick2(label, checked, fn) { const [i, l] = check(label, checked); i.onchange = () => fn(i.checked); return l; }
 
-function share(id, rec) {
+async function share(id, rec) {
+  const secret = await crewSecret(rec.keys);
   const block = (title, text, link) => {
     const q = h('div', { className: 'qr', hidden: true });
     return h('div', { className: 'share' }, h('b', {}, title), h('p', { className: 'mut small' }, text), h('div', { className: 'r' },
@@ -535,7 +757,7 @@ function share(id, rec) {
   };
   const d = dialog('Link delen', h('div', {},
     block('Klok', 'Voor het scherm van de spreker. Kan alleen kijken.', base() + '#k=' + id),
-    block('Vloer', 'Voor de crew: klok, draaiboek en jouw berichten. Kan alleen kijken.', base() + '#v=' + id),
+    block('Crew', 'Klok, draaiboek, jouw berichten en taken. Kan punten afvinken, maar de show niet bedienen.', base() + '#c=' + id + '.' + secret),
     block('Bedienen', 'Voor je eigen telefoon of laptop. Wie deze link heeft, kan alles bedienen. Deel hem dus niet.', base() + '#b=' + packKeys(rec.keys)),
     h('div', { className: 'share' }, h('b', {}, 'Links intrekken'), h('p', { className: 'mut small' }, 'De oude links stoppen, ook op je eigen andere apparaten. Daarna deel je nieuwe.'),
       h('div', { className: 'r' }, btn('Nieuwe links maken', () => { d.close(); ask('Links intrekken?', 'Alle schermen die nu meekijken stoppen.', 'Intrekken', renew); }, { cls: 'danger' })))));
@@ -551,16 +773,16 @@ function share(id, rec) {
 }
 
 // ---------- Kijkschermen ----------
-function watch(id, role) {
-  if (!/^[\w-]{22}$/.test(id)) return problem('Deze link klopt niet. Vraag om een nieuwe.');
+function watch(id, role, secret) {
+  if (!/^[\w-]{22}$/.test(id) || (secret != null && !/^[\w-]{22}$/.test(secret))) return problem('Deze link klopt niet. Vraag om een nieuwe.');
   const key = 'showfriend.kijk.' + id;
   let s = null, packet = null;
   try { packet = JSON.parse(localStorage.getItem(key)); } catch {}
   const wait = h('div', { className: 'wait' }, h('b', { className: 'brand' }, 'ShowFriend'), h('p', {}, 'Verbinden met de show…'), h('p', { className: 'mut small' }, 'Dit scherm start vanzelf zodra de bediening open staat.'));
-  const view = role === 'stage' ? stage(wait) : crew(wait);
+  const view = role === 'stage' ? stage(wait) : crew(wait, id, !!secret);
   awake(true);
   room = new Room({
-    id, role, live, packet,
+    id, role, live, packet, secret,
     onState(state, p) {
       s = state;
       try { localStorage.setItem(key, JSON.stringify(p)); } catch {}
@@ -596,14 +818,53 @@ function stage(wait) {
   };
 }
 
-function crew(wait) {
-  const f = faceView(), title = h('b'), net = h('span', { className: 'small mut' }), news = h('div'), list = h('div'), older = h('div', { className: 'log' }), tod = h('span', { className: 'num' });
-  let last, first = true, cells = {};
-  app.replaceChildren(h('div', { className: 'crew' }, h('div', { style: 'display:flex;gap:12px;align-items:center' }, title, net, h('span', { className: 'spacer' }), tod),
-    news, h('div', { className: 'pv' }, f.el), h('div', { className: 'lb' }, 'DRAAIBOEK'), list, older), wait);
+/** Crewscherm: nu en straks links, taken rechts. [can]: mag punten afvinken. */
+function crew(wait, id, can) {
+  const f = faceView(), title = h('b', { className: 'nm' }), net = h('span', { className: 'small mut' }), news = h('div'), next = h('div', { className: 'next' }), todo = h('div'), list = h('div'), older = h('div', { className: 'log' }), tod = h('span', { className: 'num' });
+  const todoBox = h('section', {}, h('div', { className: 'lb' }, 'TE DOEN'), todo), KEY = 'showfriend.filter.' + id;
+  let last, first = true, cells = {}, show = null, filter = localStorage.getItem(KEY) ?? '';
+  const pending = new Map();
+  app.replaceChildren(h('div', { className: 'crew' }, h('div', { className: 'ctop' }, title, net, h('span', { className: 'spacer' }), tod),
+    news, h('div', { className: 'two2' }, h('section', { className: 'nu' }, h('div', { className: 'pv' }, f.el), next, older),
+      h('div', {}, todoBox, h('section', {}, h('div', { className: 'lb' }, 'DRAAIBOEK'), list)))), wait);
   wait.style.position = 'fixed';
+
+  /** Vinkje versturen. Pas echt klaar als de bediening het heeft verwerkt. */
+  function ask1(t, done) {
+    clearInterval(pending.get(t.id)?.timer);
+    let tries = 0;
+    const go = () => {
+      if (tries++ < 3) return void room?.tick(t.id, done);
+      clearInterval(pending.get(t.id)?.timer);
+      pending.delete(t.id);
+      toast('Niet aangekomen. Misschien staat ShowFriend bij de bediening niet open.');
+      if (show) todos(show);
+    };
+    pending.set(t.id, { done, timer: setInterval(go, 2500) });
+    go();
+    todos(show);
+  }
+
+  function todos(s) {
+    const all = s.timers.filter(isTodo), who = [...new Set(all.map((t) => t.speaker).filter(Boolean))].slice(0, 12);
+    todoBox.hidden = !all.length;
+    const use = who.includes(filter) ? filter : '';
+    const chip = (v, l) => h('button', { type: 'button', className: 'chip' + (v === use ? ' on' : ''), 'aria-pressed': String(v === use), onclick: () => { filter = v; localStorage.setItem(KEY, v); todos(s); } }, l);
+    const gs = groups(s).map((g) => ({ ...g, rows: g.rows.filter((t) => isTodo(t) && (!use || t.speaker === use)) })).filter((g) => g.rows.length);
+    todo.replaceChildren(...(who.length > 1 ? [h('div', { className: 'flt' }, chip('', 'Alles'), who.map((w) => chip(w, w)))] : []),
+      ...gs.flatMap((g) => [g.sec && h('div', { className: 'lb sub' }, h('i', { className: 'bol', style: `background:${g.sec.color}` }), g.sec.name),
+        ...g.rows.map((t) => {
+          const wait = pending.get(t.id), done = wait ? wait.done : isDone(s, t), ck = tickBox(done, t.title, (v) => ask1(t, v));
+          ck.disabled = !can;
+          ck.classList.toggle('busy', !!wait);
+          return h('div', { className: 'row' + (done ? ' done' : '') }, ck, h('div', { className: 'txt' }, h('b', {}, t.title), h('small', {}, [t.at, t.speaker].filter(Boolean).join(' · ')), t.note && h('div', { className: 'note small' }, t.note)));
+        })]).filter(Boolean));
+  }
+
   return {
     state(s) {
+      show = s;
+      for (const [k, w] of pending) { const t = s.timers.find((x) => x.id === k); if (!t || isDone(s, t) === w.done) { clearInterval(w.timer); pending.delete(k); } }
       title.textContent = s.name;
       const m = s.crew.at(-1);
       if (m?.id !== last) {
@@ -614,22 +875,28 @@ function crew(wait) {
       first = false;
       const rest = s.crew.slice(0, -1).reverse();
       older.replaceChildren(...(rest.length ? [h('p', { className: 'lb' }, 'EERDERE BERICHTEN')] : []), ...rest.map((x) => h('div', {}, h('span', { className: 'mut num' }, clockText(x.at) + '  '), x.text)));
+      todos(s);
       cells = {};
-      list.replaceChildren(...s.timers.map((t, i) => {
+      list.replaceChildren(...clocks(s).map((t, i) => {
         const when = timeCells();
-        const row = h('div', { className: 'row' }, when.planned, h('div', { style: 'flex:1;min-width:0' }, h('b', {}, t.title || `Timer ${i + 1}`), t.speaker && h('div', { className: 'mut small' }, t.speaker), t.note && h('div', { className: 'note small' }, t.note)),
-          when.expected, h('span', { className: 'len num' }, t.mode === 'until' ? 'tot ' + t.until : t.mode === 'clock' ? '' : t.dur ? durText(t.dur) : ''));
+        const row = h('div', { className: 'row' }, when.planned, h('div', { className: 'txt' }, h('b', {}, t.title || `Timer ${i + 1}`), t.speaker && h('div', { className: 'mut small' }, t.speaker), t.note && h('div', { className: 'note small' }, t.note)),
+          h('span', { className: 'end' }, h('span', { className: 'len num' }, t.mode === 'clock' ? '' : lenText(t)), when.expected));
         cells[t.id] = { row, when };
         return row;
       }));
     },
     tick(s, now) {
       f.draw({ ...s, stage: null, view: s.view === 'black' ? 'timer' : s.view }, now);
-      const e = settle(s, now), p = plan(s, now), c = clockText(now, true);
+      const e = settle(s, now), p = plan(s, now), c = clockText(now, true), cs = clocks(e), n = cs[cs.findIndex((t) => t.id === e.cur) + 1];
       if (tod.textContent !== c) tod.textContent = c;
-      for (const [id, x] of Object.entries(cells)) {
-        x.row.classList.toggle('cur', id === e.cur); x.row.classList.toggle('run', id === e.cur && running(e)); x.row.classList.toggle('done', id !== e.cur && !!e.hist[id]?.e);
-        x.when.draw(p, id);
+      const nt = !cs.length ? '' : n ? `Straks: ${n.title || 'volgende timer'}${p.start[n.id] ? ', ' + clockText(p.start[n.id]) : ''}` : 'Dit is de laatste';
+      next.hidden = !nt;
+      if (next.textContent !== nt) next.textContent = nt;
+      for (const t of cs) {
+        const x = cells[t.id];
+        if (!x) continue;
+        x.row.classList.toggle('cur', t.id === e.cur); x.row.classList.toggle('run', t.id === e.cur && running(e)); x.row.classList.toggle('done', t.id !== e.cur && isDone(e, t));
+        x.when.draw(p, t.id);
       }
     },
     net: (r) => { net.replaceChildren(h('i', { className: 'dot ' + (r.online ? 'on' : 'off') }), r.online ? 'verbonden' : 'geen verbinding'); },
@@ -650,7 +917,8 @@ async function route() {
     return location.replace(base() + '#s=' + id);
   }
   if (k === 'k') return watch(v, 'stage');
-  if (k === 'v') return watch(v, 'crew');
+  if (k === 'v') return watch(v, 'crew'); // links van vóór de crewlink: alleen kijken
+  if (k === 'c') { const [id, secret] = v.split('.'); return watch(id, 'crew', secret ?? ''); }
   if (k === 's') return control(v);
   if (k === 'b') {
     try {

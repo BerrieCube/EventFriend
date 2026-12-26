@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newKeys, open, packKeys, Room, sign, unpackKeys } from '../net.js';
+import { crewSecret, newKeys, open, packKeys, Room, sign, signTick, unpackKeys } from '../net.js';
 
 // Nagemaakt live-kanaal: stuurt door naar alle anderen, nooit terug.
 class Hub {
@@ -124,4 +124,41 @@ test('twee bedieningen tegelijk: overal dezelfde uitkomst', async (t) => {
   await Promise.all([a.publish(st(2, { by: 'a' })), b.publish(st(2, { by: 'b' }))]);
   await wait(60);
   assert.equal(a.state.by, b.state.by);
+});
+
+test('crew mag afvinken, een kijker en een verzonnen vinkje niet', async (t) => {
+  const hub = new Hub(), k = await newKeys(), got = [];
+  const ctl = new Room({ id: k.id, role: 'ctl', keys: k, master: true, live: live(hub), onState() {}, onTick: (row, done) => got.push([row, done]) });
+  const secret = await crewSecret(k);
+  assert.equal(secret.length, 22);
+  assert.equal(await crewSecret(await unpackKeys(packKeys(k))), secret, 'elke bediening rekent hetzelfde uit');
+  const crew = new Room({ id: k.id, role: 'crew', secret, live: live(hub), onState() {} });
+  t.after(() => { ctl.close(); crew.close(); });
+  await wait(30);
+  await crew.tick('r1', true); await wait(40);
+  assert.deepEqual(got, [['r1', true]], 'één keer, ook al komt het langs twee wegen');
+  const again = hub.log.findLast((m) => m.t === 'tick');
+  crew.send(again); await wait(40);
+  assert.equal(got.length, 1, 'nog eens afspelen doet niets');
+  const other = await crewSecret(await newKeys());
+  crew.send(await signTick(other, { id: k.id, n: 'x', at: Date.now(), row: 'r2', done: true }));
+  crew.send(await signTick(k.id, { id: k.id, n: 'y', at: Date.now(), row: 'r2', done: true }));
+  crew.send(await signTick(secret, { id: k.id, n: 'z', at: Date.now() - 600_000, row: 'r2', done: true }));
+  crew.send(await signTick(secret, { id: 'andere show', n: 'q', at: Date.now(), row: 'r2', done: true }));
+  crew.send({ t: 'tick', d: '{}', s: '!' });
+  await wait(60);
+  assert.equal(got.length, 1);
+});
+
+test('twee bedieningen open: het hoofdapparaat vinkt af, de andere is reserve', async (t) => {
+  const hub = new Hub(), k = await newKeys(), got = [];
+  const mk = (name, master) => new Room({ id: k.id, role: 'ctl', keys: k, master, live: live(hub), onState() {}, onTick: () => got.push(name) });
+  const a = mk('hoofd', true), b = mk('telefoon', false);
+  const crew = new Room({ id: k.id, role: 'crew', secret: await crewSecret(k), live: live(hub), onState() {} });
+  t.after(() => { a.close(); b.close(); crew.close(); });
+  await wait(30);
+  await crew.tick('r', true); await wait(60);
+  assert.deepEqual(got, ['hoofd']);
+  await wait(550);
+  assert.deepEqual(got, ['hoofd', 'telefoon'], 'daarna staat het al goed en verandert er niets');
 });

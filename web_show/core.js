@@ -8,7 +8,15 @@ const DAY = 86_400_000;
 export const newId = () =>
   [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(36).padStart(2, '0')).join('');
 
-/** mode: 'down' aftellen, 'up' optellen, 'until' tot een tijdstip, 'clock' huidige tijd. */
+/**
+ * Eén regel van het draaiboek.
+ * mode: 'down' aftellen, 'up' optellen, 'until' tot een tijdstip, 'clock'
+ * huidige tijd, of 'todo': een punt zonder klok, om af te vinken.
+ * sec: onderdeel (zie secs); done: afgevinkt.
+ * Geplande tijden worden uitgerekend vanaf de begintijd van de show. Alleen
+ * uitzonderingen staan in de regel zelf: pin met at = vaste begintijd (punaise),
+ * gap = bewust lege tijd ervoor. Bij een punt is at gewoon de tijd die erbij staat.
+ */
 export const newTimer = (x = {}) => ({
   id: newId(), title: '', speaker: '', note: '', mode: 'down', dur: 10 * MIN, until: '12:00', auto: false, ...x,
 });
@@ -16,12 +24,12 @@ export const newTimer = (x = {}) => ({
 export const newShow = (name = 'Nieuwe show') => {
   const t = newTimer({ title: 'Timer 1' });
   return {
-    v: 1, rev: 1, name, begin: '', timers: [t], cur: t.id, run: idle(t, 0), begun: null, hist: {},
+    v: 2, rev: 1, name, begin: '', secs: [], timers: [t], cur: t.id, run: idle(t, 0), begun: null, hist: {},
     view: 'timer', stage: null, crew: [],
     msgs: ['Graag afronden', 'Nog 1 vraag', 'Harder praten'].map((text) => ({ id: newId(), text, flash: false })),
     warn: 2 * MIN, crit: 30_000,
     clock: 'hm', // kleine klok in de hoek: '', 'hm' of 'hms'
-    big: 'hms', // "Huidige tijd" groot in beeld: 'hm' of 'hms'
+    big: 'hm', // "Huidige tijd" groot in beeld: 'hm' of 'hms'; per timer aan te passen (tod)
   };
 };
 
@@ -46,6 +54,11 @@ function idle(t) {
 
 export const current = (s) => s.timers.find((t) => t.id === s.cur) ?? null;
 const indexOf = (s) => s.timers.findIndex((t) => t.id === s.cur);
+/** Volgende (1) of vorige (-1) regel met een klok. */
+function near(s, d, from = indexOf(s)) {
+  for (let i = from + d; i >= 0 && i < s.timers.length; i += d) if (s.timers[i].mode !== 'todo') return s.timers[i];
+  return null;
+}
 export const running = (s) => s.run.start != null;
 
 export const elapsed = (s, now) => s.run.acc + (running(s) ? Math.max(0, now - s.run.start) : 0);
@@ -62,9 +75,18 @@ export function remaining(s, now) {
   return s.run.len + s.run.adj - elapsed(s, now);
 }
 
+/** Van de huidige timer naar [t]: vooruit is de oude klaar, terug niet. */
+function leaveTimer(s, t, at) {
+  const c = current(s), old = s.hist[s.cur];
+  if (c && c.id !== t.id && old) {
+    old.e ??= at;
+    c.done = s.timers.indexOf(t) > s.timers.indexOf(c);
+  }
+  t.done = false;
+}
+
 function begin(s, t, at) {
-  const old = s.hist[s.cur];
-  if (old && old.e == null && s.cur !== t.id) old.e = at;
+  leaveTimer(s, t, at);
   s.cur = t.id;
   s.run = { ...idle(t), start: at, target: targetOf(t, at) };
   s.hist[t.id] = { s: at };
@@ -74,7 +96,7 @@ function begin(s, t, at) {
 /** Timers met "daarna automatisch door" die intussen klaar zijn. Past [s] aan. */
 function settleInto(s, now) {
   for (let n = 0; n <= s.timers.length; n++) {
-    const t = current(s), left = remaining(s, now), next = s.timers[indexOf(s) + 1];
+    const t = current(s), left = remaining(s, now), next = near(s, 1);
     if (!t || !t.auto || !next || left == null || left > 0 || !running(s)) return;
     begin(s, next, now + left);
   }
@@ -91,16 +113,64 @@ export function settle(s, now) {
 
 /** Alle bediening loopt hierlangs: een nieuwe versie van de show. */
 export function change(s, now, fn) {
-  const c = structuredClone(s);
+  const c = upgrade(structuredClone(s));
   settleInto(c, now);
   fn(c);
-  if (!current(c)) {
-    c.cur = c.timers[0]?.id ?? null;
-    c.run = idle(c.timers[0]);
+  sortRows(c);
+  if (!current(c) || isTodo(current(c))) {
+    const first = near(c, 1, -1);
+    c.cur = first?.id ?? null;
+    c.run = idle(first);
   }
   c.rev = s.rev + 1;
   return c;
 }
+
+// ---------- Onderdelen en punten ----------
+export const COLORS = ['#EF9F27', '#5B9BE6', '#4CAF7A', '#E57399', '#B07CE8', '#3DBFB8', '#E5654B', '#D6C34A'];
+export const newTodo = (x = {}) => newTimer({ mode: 'todo', done: false, ...x });
+export const newSec = (name, n = 0) => ({ id: newId(), name, color: COLORS[n % COLORS.length] });
+
+export const isTodo = (t) => t.mode === 'todo';
+export const clocks = (s) => s.timers.filter((t) => !isTodo(t));
+/** Afgevinkt? Oudere shows onthielden alleen dat een timer was afgelopen. */
+export const isDone = (s, t) => t.done ?? !!s.hist[t.id]?.e;
+
+/** Regels per onderdeel, in volgorde. Zonder onderdeel staat vooraan. */
+export function groups(s) {
+  const secs = s.secs ?? [], known = new Set(secs.map((x) => x.id));
+  const loose = s.timers.filter((t) => !known.has(t.sec));
+  return [...(loose.length || !secs.length ? [{ sec: null, rows: loose }] : []),
+    ...secs.map((sec) => ({ sec, rows: s.timers.filter((t) => t.sec === sec.id) }))];
+}
+
+/** De lijst staat altijd in de volgorde van de onderdelen. */
+function sortRows(s) {
+  if (s.secs?.length) s.timers = groups(s).flatMap((g) => g.rows);
+}
+
+/** Show van vóór versie 2: losse begintijden omzetten. Past [s] aan. */
+function upgrade(s) {
+  if ((s.v ?? 1) >= 2) return s;
+  s.v = 2;
+  s.secs ??= [];
+  s.big = 'hm'; // stond standaard op seconden, nooit bewust gekozen
+  if (!s.begin && s.timers[0]?.at) s.begin = s.timers[0].at;
+  let t = s.begin ? atTime(s.begin, s.begun ?? Date.now()) : null;
+  for (const x of s.timers) {
+    const at = x.at ? atTime(x.at, t ?? Date.now()) : null;
+    delete x.at;
+    if (at != null && (t == null || at < t)) {
+      // Overlapte al, of zonder begintijd: precies zo laten staan.
+      x.pin = true;
+      x.at = clockText(at);
+    } else if (at != null && at - t >= MIN) x.gap = at - t;
+    if (at != null) t = at;
+    if (t != null) t = x.mode === 'until' ? Math.max(t, atTime(x.until, t) ?? t) : t + lengthOf(x);
+  }
+  return s;
+}
+const modern = (s) => ((s.v ?? 1) >= 2 ? s : upgrade(structuredClone(s)));
 
 // ---------- Bediening (gebruik binnen change) ----------
 export const act = {
@@ -124,8 +194,7 @@ export const act = {
   select(s, now, id) {
     const t = s.timers.find((x) => x.id === id);
     if (!t) return;
-    const old = s.hist[s.cur];
-    if (old && old.e == null) old.e = now;
+    leaveTimer(s, t, now);
     delete s.hist[id];
     s.cur = id;
     s.run = idle(t);
@@ -133,7 +202,7 @@ export const act = {
   reset(s, now) { if (s.cur) act.select(s, now, s.cur); },
   /** Volgende/vorige; loopt de klok, dan loopt de nieuwe timer ook meteen. */
   step(s, now, d) {
-    const t = s.timers[indexOf(s) + d];
+    const t = near(s, d);
     if (!t) return;
     running(s) ? act.play(s, now, t.id) : act.select(s, now, t.id);
   },
@@ -141,11 +210,12 @@ export const act = {
     const left = remaining(s, now);
     s.run.adj += ms < 0 && left > 0 ? Math.max(ms, -left) : ms;
   },
-  /** Een gewijzigde timer. Loopt hij al, dan telt de nieuwe lengte meteen. */
+  /** Nieuwe of gewijzigde regel. Loopt de timer al, dan telt de nieuwe lengte meteen. */
   save(s, now, t) {
     const i = s.timers.findIndex((x) => x.id === t.id);
-    if (i < 0) { s.timers.push(t); if (!s.cur) { s.cur = t.id; s.run = idle(t); } return; }
+    if (i < 0) { s.timers.push(t); return; }
     const old = s.timers[i];
+    if (s.cur === t.id && isTodo(t)) unselect(s, now, i);
     s.timers[i] = t;
     if (s.cur !== t.id) return;
     if (old.mode !== t.mode) {
@@ -155,35 +225,92 @@ export const act = {
       if (old.until !== t.until) s.run.target = running(s) ? targetOf(t, now) : null;
     }
   },
+  /** Snel een timer erbij: direct na de huidige en de punten die daarbij horen. */
+  insert(s, now, t) {
+    const c = current(s);
+    let i = c ? s.timers.indexOf(c) + 1 : 0;
+    t.sec = c?.sec ?? s.secs.at(-1)?.id ?? '';
+    if (c) while (s.timers[i] && isTodo(s.timers[i]) && s.timers[i].sec === c.sec) i++;
+    else i = s.timers.length;
+    s.timers.splice(i, 0, t);
+  },
   remove(s, now, id) {
     const i = s.timers.findIndex((x) => x.id === id);
     if (i < 0) return;
-    if (s.cur === id) {
-      const n = s.timers[i + 1] ?? s.timers[i - 1];
-      if (n) act.select(s, now, n.id); else { s.cur = null; s.run = idle(null); }
-    }
+    if (s.cur === id) unselect(s, now, i);
     s.timers.splice(i, 1);
     delete s.hist[id];
   },
-  move(s, id, to) {
-    const i = s.timers.findIndex((x) => x.id === id);
-    if (i < 0) return;
-    const [t] = s.timers.splice(i, 1);
-    s.timers.splice(Math.max(0, Math.min(to, s.timers.length)), 0, t);
+  /** Afvinken. Zet een waarde in plaats van om te schakelen: twee keer mag. */
+  tick(s, now, id, done) {
+    const t = s.timers.find((x) => x.id === id);
+    if (t) t.done = !!done;
   },
-  restart(s) {
-    s.cur = s.timers[0]?.id ?? null;
-    s.run = idle(s.timers[0]);
+  /** Eén regel verplaatsen: vóór regel [before], of achteraan in [sec]. */
+  place(s, now, id, before, sec) { keepFirst(s, () => {
+    const i = s.timers.findIndex((x) => x.id === id);
+    if (i < 0 || before === id) return;
+    const [t] = s.timers.splice(i, 1);
+    t.sec = sec ?? '';
+    delete t.gap;
+    const j = before ? s.timers.findIndex((x) => x.id === before) : -1;
+    s.timers.splice(j < 0 ? s.timers.length : j, 0, t);
+  }); },
+  /** Timer naar plek [to] tussen de timers; zijn punten gaan mee. */
+  move(s, id, to) { keepFirst(s, () => {
+    const list = clocks(s), t = list.find((x) => x.id === id);
+    if (!t || t.pin) return;
+    const block = [t];
+    for (let i = s.timers.indexOf(t) + 1; s.timers[i] && isTodo(s.timers[i]) && s.timers[i].sec === t.sec; i++) block.push(s.timers[i]);
+    const rest = list.filter((x) => x !== t), next = rest[Math.max(0, to)], last = rest.at(-1);
+    s.timers = s.timers.filter((x) => !block.includes(x));
+    delete t.gap;
+    let j = next ? s.timers.indexOf(next) : s.timers.length;
+    if (!next && last) for (j = s.timers.indexOf(last) + 1; s.timers[j] && isTodo(s.timers[j]) && s.timers[j].sec === last.sec;) j++;
+    for (const x of block) x.sec = (next ?? last ?? t).sec;
+    s.timers.splice(j, 0, ...block);
+  }); },
+  saveSec(s, now, x) {
+    const i = s.secs.findIndex((y) => y.id === x.id);
+    i < 0 ? s.secs.push(x) : (s.secs[i] = x);
+  },
+  /** Onderdeel weg. De regels blijven, of gaan mee weg. */
+  removeSec(s, now, id, rows) {
+    for (const t of s.timers.filter((x) => x.sec === id)) rows ? act.remove(s, now, t.id) : (t.sec = '');
+    s.secs = s.secs.filter((x) => x.id !== id);
+  },
+  moveSec(s, now, id, d) {
+    const i = s.secs.findIndex((x) => x.id === id), j = i + d;
+    if (i < 0 || j < 0 || j >= s.secs.length) return;
+    keepFirst(s, () => { [s.secs[i], s.secs[j]] = [s.secs[j], s.secs[i]]; });
+  },
+  /** [ticks]: ook de afgevinkte punten weer openzetten. */
+  restart(s, ticks = true) {
+    const first = near(s, 1, -1);
+    s.cur = first?.id ?? null;
+    s.run = idle(first);
+    for (const t of s.timers) if (ticks || !isTodo(t)) t.done = false;
     s.begun = null;
     s.hist = {};
     s.stage = null;
     s.crew = [];
     s.view = 'timer';
   },
-  /** Ingelezen draaiboek: vervangt alles of komt erachter. */
-  load(s, now, timers, begin, append) {
-    if (append) { for (const t of timers) act.save(s, now, t); return; }
-    s.timers = timers;
+  /** Ingelezen draaiboek {rows, secs, begin}: vervangt alles of komt erachter. */
+  load(s, now, { rows, secs = [], begin = null }, append) {
+    if (append) {
+      // Onderdeel met dezelfde naam: daar komt het bij.
+      const same = {};
+      for (const x of secs) {
+        const old = s.secs.find((y) => y.name.toLowerCase() === x.name.toLowerCase());
+        if (old) same[x.id] = old.id; else s.secs.push(x);
+      }
+      for (const t of rows) s.timers.push({ ...t, sec: same[t.sec] ?? t.sec });
+      if (!s.begin && begin && !s.begun) s.begin = begin;
+      return;
+    }
+    s.secs = secs;
+    s.timers = rows;
     if (begin != null) s.begin = begin;
     act.restart(s);
   },
@@ -192,21 +319,41 @@ export const act = {
   },
 };
 
+/** Vóór de start: stond de eerste timer klaar, dan na verslepen weer de eerste. */
+function keepFirst(s, fn) {
+  const first = s.begun == null && near(s, 1, -1)?.id === s.cur;
+  fn();
+  sortRows(s);
+  const t = near(s, 1, -1);
+  if (first && t && t.id !== s.cur) { s.cur = t.id; s.run = idle(t); }
+}
+
+/** De huidige timer verdwijnt: door naar de volgende, anders de vorige. */
+function unselect(s, now, i) {
+  const n = near(s, 1, i) ?? near(s, -1, i);
+  if (n) act.select(s, now, n.id); else { s.cur = null; s.run = idle(null); }
+}
+
 // ---------- Planning ----------
 /**
- * Hoe het gepland is: per timer {s, e}. Een timer uit een ingelezen draaiboek
- * heeft een eigen begintijd (at); de rest sluit aan op de vorige.
+ * Hoe het gepland is: per timer {s, e}, en vóór een punaise ook
+ * room (lege tijd) of over (zoveel past het niet). Een punaise blijft altijd
+ * staan; alles erna telt daar weer vanaf.
  */
 function schedule(s, from) {
   let t = from;
-  return s.timers.map((x) => {
-    const begin = (x.at && atTime(x.at, t)) || t;
-    const end = x.mode === 'until' ? Math.max(begin, atTime(x.until, begin) ?? begin) : begin + lengthOf(x);
-    // Bewust een gat laten in het draaiboek: dan wordt er gewacht.
-    const gap = x.at && begin - t >= MIN;
-    t = Math.max(t, end);
-    return { s: begin, e: end, gap };
-  });
+  const out = {};
+  for (const x of clocks(s)) {
+    const free = t;
+    if (x.pin && x.at) t = atTime(x.at, t ?? s.begun ?? Date.now()) ?? t;
+    else if (t != null) t += x.gap ?? 0;
+    if (t == null) continue;
+    const d = free == null ? 0 : t - free;
+    const end = x.mode === 'until' ? Math.max(t, atTime(x.until, t) ?? t) : t + lengthOf(x);
+    out[x.id] = { s: t, e: end, room: d >= MIN ? d : 0, over: d <= -MIN ? -d : 0 };
+    t = end;
+  }
+  return out;
 }
 
 /**
@@ -215,26 +362,25 @@ function schedule(s, from) {
  * late: hoeveel ms de show uitloopt (+) of voorligt (−), of null.
  */
 export function plan(state, now) {
-  const s = settle(state, now), i = indexOf(s), start = {}, planned = {};
-  if (i < 0) return { start, planned, late: null };
-  const ref = s.begun ?? now, zero = atTime(s.begin, ref) ?? atTime(s.timers[0].at, ref);
+  const s = modern(settle(state, now)), list = clocks(s), i = list.findIndex((t) => t.id === s.cur), start = {};
+  if (i < 0) return { start, planned: {}, late: null };
   // Zonder geplande begintijd is er geen schema om op uit te lopen.
-  const sched = schedule(s, zero ?? ref);
-  if (zero != null) s.timers.forEach((t, n) => { planned[t.id] = sched[n]; });
+  const zero = atTime(s.begin, s.begun ?? now), planned = schedule(s, zero);
   if (s.begun == null) {
-    if (zero != null) s.timers.forEach((t, n) => { start[t.id] = sched[n].s; });
+    for (const t of list) if (planned[t.id]) start[t.id] = planned[t.id].s;
     return { start, planned, late: null };
   }
-  for (const t of s.timers) if (s.hist[t.id]) start[t.id] = s.hist[t.id].s;
+  for (const t of list) if (s.hist[t.id]) start[t.id] = s.hist[t.id].s;
   let at = now;
   if (s.hist[s.cur]) at += Math.max(0, remaining(s, now) ?? 0);
-  s.timers.slice(s.hist[s.cur] ? i + 1 : i).forEach((t) => {
+  for (const t of list.slice(s.hist[s.cur] ? i + 1 : i)) {
     const p = planned[t.id];
-    if (p?.gap) at = Math.max(at, p.s);
+    // Bewust lege tijd in het draaiboek: dan wordt er gewacht.
+    if (p?.room) at = Math.max(at, p.s);
     start[t.id] = at;
     at = t.mode === 'until' ? Math.max(at, atTime(t.until, at) ?? at) : at + lengthOf(t);
-  });
-  return { start, planned, late: zero == null ? null : at - Math.max(...sched.map((p) => p.e)) };
+  }
+  return { start, planned, late: zero == null ? null : at - Math.max(...Object.values(planned).map((p) => p.e)) };
 }
 
 // ---------- Tekst ----------
@@ -269,7 +415,7 @@ export function face(state, now) {
   if (state.view === 'black') return { text: '', tone: 'black', title: '' };
   const s = settle(state, now), t = current(s);
   if (state.view === 'clock' || !t || t.mode === 'clock') {
-    return { text: clockText(now, s.big !== 'hm'), tone: 'clock', title: state.view === 'timer' && t ? t.title : '' };
+    return { text: clockText(now, (t?.tod || ((s.v ?? 1) >= 2 ? s.big : 'hm')) === 'hms'), tone: 'clock', title: state.view === 'timer' && t ? t.title : '' };
   }
   const left = remaining(s, now), base = { title: t.title, speaker: t.speaker, paused: !running(s) };
   const over = left != null && left <= -1000;

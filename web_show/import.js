@@ -198,14 +198,15 @@ export function span(text, pair = 'ms') {
 }
 
 // ---------- Kolommen herkennen ----------
-export const FIELDS = { skip: 'Overslaan', start: 'Begintijd', end: 'Eindtijd', dur: 'Duur', title: 'Titel', speaker: 'Spreker', note: 'Notitie' };
+export const FIELDS = { skip: 'Overslaan', start: 'Begintijd', end: 'Eindtijd', dur: 'Duur', title: 'Titel', speaker: 'Spreker of wie', note: 'Notitie', sec: 'Onderdeel' };
 const WORDS = {
   start: /^(begin|begintijd|start|starttijd|start time|van|vanaf|aanvang|tijd|tijden|tijdstip|time|from|in)$/,
   end: /^(eind|einde|eindtijd|end|end time|tot|tot en met|t\/m|until|to|stop|uit)$/,
   dur: /^(duur|tijdsduur|duration|lengte|length|minuten|min|aantal minuten|duur .*|duration .*)$/,
-  title: /^(titel|title|onderdeel|programma|programmaonderdeel|item|activiteit|wat|sessie|session|onderwerp|omschrijving|description|act|cue|programma onderdeel)$/,
-  speaker: /^(spreker|sprekers|speaker|speakers|wie|presentator|door|artiest|host|naam|presentatie door|gast|gasten)$/,
+  title: /^(titel|title|onderdeel|programma|programmaonderdeel|item|activiteit|wat|sessie|session|onderwerp|omschrijving|description|act|cue|programma onderdeel|taak|punt)$/,
+  speaker: /^(spreker|sprekers|speaker|speakers|wie|presentator|door|artiest|host|naam|presentatie door|gast|gasten|veld 2|veld2|discipline|afdeling|verantwoordelijke)$/,
   note: /^(notitie|notities|opmerking|opmerkingen|techniek|note|notes|remarks|bijzonderheden|audio|geluid|video|licht|toelichting|details|info)$/,
+  sec: /^(categorie|category|groep|group|blok|block|dagdeel|sectie|section|fase|hoofdstuk)$/,
 };
 const clean = (s) => String(s).toLowerCase().replace(/[().:*_]/g, ' ').replace(/\s+/g, ' ').trim();
 const fieldOf = (head) => Object.keys(WORDS).find((k) => WORDS[k].test(clean(head))) ?? null;
@@ -225,6 +226,14 @@ export function guessColumns(rows, header) {
   const width = rows[0]?.length ?? 0, map = Array(width).fill('skip'), used = new Set();
   const take = (c, f) => { if (map[c] === 'skip' && (f === 'note' || !used.has(f))) { map[c] = f; used.add(f); } };
   if (header >= 0) rows[header].forEach((h, c) => { const f = fieldOf(h); if (f) take(c, f); });
+  // "Naam" is de spreker, tenzij er verder geen titel is (zoals in Cubelist).
+  const name = header < 0 ? -1 : rows[header].findIndex((h) => clean(h) === 'naam');
+  if (name >= 0 && !used.has('title')) {
+    map[name] = 'title';
+    used.add('title');
+    const who = rows[header].findIndex((h, c) => c !== name && fieldOf(h) === 'speaker');
+    if (who >= 0) map[who] = 'speaker'; else used.delete('speaker');
+  }
   const body = rows.slice(header + 1, header + 40);
   const share = (c, test) => { const v = body.map((r) => r[c]).filter(Boolean); return v.length ? v.filter(test).length / v.length : 0; };
   for (let c = 0; c < width; c++) {
@@ -254,30 +263,45 @@ const DAY = 86400;
 export const hm = (sec) => { const s = ((sec % DAY) + DAY) % DAY; return `${two(Math.floor(s / 3600))}:${two(Math.floor(s / 60) % 60)}`; };
 
 /**
- * Rijen naar onderdelen. Elk onderdeel: {kind, title, speaker, note, start, dur, how, warn}
- * - kind 'item', 'gap' (toegevoegde wissel) of 'text' (rij zonder tijd)
- * - start in seconden (telt door na middernacht) of null, dur in seconden of null
+ * Rijen naar regels van het draaiboek. Elke regel: {row, kind, title, speaker, note, sec, start, dur, how, warn}
  * - row: volgnummer van de rij; fix: {row: seconden} zelf ingevuld, off: weggelaten rijen
+ * - kind 'item' (met klok), 'todo' (punt om af te vinken), 'gap' (toegevoegde
+ *   wissel), 'head' (tussenkop, begint een onderdeel) of 'off'
+ * - sec: naam van het onderdeel; points: onderdelen die geen klok krijgen
+ * - start in seconden (telt door na middernacht) of null, dur in seconden of null
+ * - free: lege tijd ervoor die niet is opgevuld; clash: overlapt met het vorige
  * - how: waar de duur vandaan komt; warn: wat niet klopt
  */
-export function build(rows, header, map, { pair = 'ms', gaps = true, fix = {}, off = new Set() } = {}) {
+export function build(rows, header, map, { pair = 'ms', gaps = true, fix = {}, off = new Set(), points = new Set() } = {}) {
   const cols = (f) => map.flatMap((m, c) => (m === f ? [c] : []));
-  const [cs, ce, cd, ct, cp] = ['start', 'end', 'dur', 'title', 'speaker'].map((f) => cols(f)[0]), cn = cols('note');
-  const cut = (s, n) => (s ?? '').replace(/[ \t]+/g, ' ').trim().slice(0, n);
-  const list = rows.slice(header + 1).filter((r) => map.some((m, c) => m !== 'skip' && r[c])).map((r, row) => {
+  const [cs, ce, cd, ct, cp, cg] = ['start', 'end', 'dur', 'title', 'speaker', 'sec'].map((f) => cols(f)[0]), cn = cols('note');
+  const cut = (s, n) => (s ?? '').replace(/[ \t]+/g, ' ').trim().slice(0, n), one = (s, n, j = ' ') => cut(s, n).replace(/\s*\n\s*/g, j);
+  const body = rows.slice(header + 1).filter((r) => map.some((m, c) => m !== 'skip' && r[c]));
+  const list = body.map((r, row) => {
     const a = cs == null ? [] : times(r[cs]), b = ce == null ? [] : times(r[ce]);
     return {
-      row, kind: 'item', title: cut(r[ct], 120).replace(/\s*\n\s*/g, ' '), speaker: cut(r[cp], 80).replace(/\s*\n\s*/g, ', '), note: cut(cn.map((c) => r[c]).filter(Boolean).join('\n'), 500),
-      start: a[0] ?? null, end: b[0] ?? a[1] ?? null, given: cd == null ? null : span(r[cd], pair), dur: null, how: '', warn: '',
+      row, kind: 'item', title: one(r[ct], 120), speaker: one(r[cp], 80, ', '), note: cut(cn.map((c) => r[c]).filter(Boolean).join('\n'), 500), sec: one(r[cg], 60),
+      start: a[0] ?? null, end: b[0] ?? a[1] ?? null, given: cd == null ? null : span(r[cd], pair), dur: null, how: '', warn: '', free: 0, clash: false,
     };
   });
-  for (const x of list) if (fix[x.row] != null) Object.assign(x, { given: fix[x.row], end: null, fixed: true });
-  // Tussenkop in de tijdkolom ("Ochtendprogramma"): toch de naam tonen.
-  const body = rows.slice(header + 1).filter((r) => map.some((m, c) => m !== 'skip' && r[c]));
-  for (const x of list) if (!x.title) x.title = cut(body[x.row].find((v) => v && !times(v).length && /[a-z]{2}/i.test(v)), 120);
-  const timed = (x) => x.start != null || x.end != null || x.given != null;
-  if (list.some((x) => timed(x) && !x.fixed)) for (const x of list) if (!timed(x)) x.kind = 'text';
-  for (const x of list) if (off.has(x.row)) x.kind = 'off';
+  const timed = (x) => x.start != null || x.end != null || x.given != null, any = list.some(timed);
+  let head = '';
+  for (const x of list) {
+    const cells = body[x.row].filter(Boolean);
+    // Tussenkop ("Ochtendprogramma"): één gevulde cel tussen rijen met tijden.
+    if (any && !timed(x) && cells.length === 1 && cg == null && fix[x.row] == null) {
+      x.kind = 'head';
+      if (!off.has(x.row)) head = x.sec = one(cells[0], 60);
+      x.title = one(cells[0], 60);
+      if (off.has(x.row)) x.kind = 'off';
+      continue;
+    }
+    if (cg == null) x.sec = head;
+    if (!x.title) x.title = one(cells.find((v) => !times(v).length && /[a-z]{2}/i.test(v)), 120);
+    if (fix[x.row] != null) Object.assign(x, { given: fix[x.row], end: null, fixed: true });
+    if (off.has(x.row)) x.kind = 'off';
+    else if (!timed(x) || (points.has(x.sec) && !x.fixed)) x.kind = 'todo';
+  }
   const items = list.filter((x) => x.kind === 'item');
 
   // Doortellen na middernacht.
@@ -296,21 +320,23 @@ export function build(rows, header, map, { pair = 'ms', gaps = true, fix = {}, o
       if (!d) x.warn = 'Begin en eind zijn gelijk';
       else if (d > DAY / 2) x.warn = 'Eindtijd ligt vóór de begintijd';
       else { x.dur = d; x.how = 'begin en eind'; if (x.given && Math.abs(x.given - d) >= 60) x.warn = `Duur in het bestand is ${Math.round(x.given / 60)} min`; }
-    } else if (x.given) { x.dur = x.given; x.how = x.fixed ? 'zelf ingevuld' : 'duur'; } else if (x.start != null && follow?.start != null && follow.start > x.start) { x.dur = follow.start - x.start; x.how = 'tot het volgende onderdeel'; }
+    } else if (x.given) { x.dur = x.given; x.how = x.fixed ? 'zelf ingevuld' : 'duur'; } else if (x.start != null && follow?.start != null && follow.start > x.start) { x.dur = follow.start - x.start; x.how = 'tot het volgende'; }
     if (x.dur == null && !x.warn) x.warn = 'Geen duur gevonden';
-    if (clock != null && x.start < clock - 59) x.warn ||= `Overlapt ${Math.round((clock - x.start) / 60)} min met het vorige`;
+    if (clock != null && x.start < clock - 59) { x.warn ||= `Overlapt ${Math.round((clock - x.start) / 60)} min met het vorige`; x.clash = true; }
+    if (clock != null && x.start - clock >= 60) x.free = x.start - clock;
     clock = x.start != null && x.dur != null ? x.start + x.dur : null;
   });
 
   const out = [];
-  let end = null;
-  for (const x of list) {
-    if (gaps && x.kind === 'item' && end != null && x.start != null && x.start - end >= 60) {
-      out.push({ kind: 'gap', title: 'Wissel', speaker: '', note: '', start: end, dur: x.start - end, how: 'gat in het draaiboek', warn: '' });
+  for (const { end: _, given: __, fixed: ___, ...x } of list) {
+    if (gaps && x.free) {
+      out.push({ kind: 'gap', title: 'Wissel', speaker: '', note: '', sec: x.sec, start: x.start - x.free, dur: x.free, how: 'gat in het draaiboek', warn: '', free: 0, clash: false });
+      x.free = 0;
     }
-    const { end: _, given: __, ...rest } = x;
-    out.push(rest);
-    if (x.kind === 'item') end = x.start != null && x.dur != null ? x.start + x.dur : null;
+    out.push(x);
   }
   return out;
 }
+
+/** Namen van de onderdelen, in volgorde; '' voor regels zonder. */
+export const sections = (list) => [...new Set(list.filter((x) => x.kind !== 'off' && x.kind !== 'head').map((x) => x.sec))];

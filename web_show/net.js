@@ -69,6 +69,26 @@ export async function open(m, id) {
   }
 }
 
+// ---------- Crewlink: alleen afvinken ----------
+// De crew heeft een eigen geheim, afgeleid van de bediensleutel. Elke
+// bediening kan het dus zelf uitrekenen, maar andersom kan niet. Een vinkje is
+// een verzoek: de bediening controleert het en past de show aan.
+const mac = (secret) => crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+
+export async function crewSecret(keys) {
+  return b64(await crypto.subtle.sign('HMAC', await mac(keys.d), enc.encode('showfriend-crew'))).slice(0, 22);
+}
+export async function signTick(secret, body) {
+  const d = JSON.stringify(body);
+  return { t: 'tick', d, s: b64(await crypto.subtle.sign('HMAC', await mac(secret), enc.encode(d))) };
+}
+/** Inhoud van een vinkje, of null als het geheim niet klopt. */
+export async function openTick(m, secret) {
+  try {
+    return (await crypto.subtle.verify('HMAC', await mac(secret), unb64(m.s), enc.encode(m.d))) ? JSON.parse(m.d) : null;
+  } catch { return null; }
+}
+
 /** Kaal live-kanaal (Phoenix-protocol van Supabase Realtime). */
 export class Live {
   constructor({ url, key, topic, onMessage, onStatus, Socket = globalThis.WebSocket }) {
@@ -138,13 +158,16 @@ export class Live {
 const HELLO = 25_000, GONE = 70_000;
 
 /**
- * Eén show op dit scherm. role: 'ctl' (heeft keys), 'stage' of 'crew'.
+ * Eén show op dit scherm. role: 'ctl' (heeft keys), 'stage' of 'crew'
+ * (met secret mag de crew punten afvinken).
  * master: de klok van dit apparaat is de klok van de show; andere apparaten
  * rekenen hun eigen klok daarop om.
  */
 export class Room {
-  constructor({ id, role, keys, master = false, offset = 0, packet = null, live, onState, onChange = () => {}, onOffset = () => {} }) {
-    Object.assign(this, { id, role, keys, master, offset, onState, onChange, onOffset });
+  constructor({ id, role, keys, secret, master = false, offset = 0, packet = null, live, onState, onChange = () => {}, onOffset = () => {}, onTick }) {
+    // secret: van de crewlink; onTick(regel, klaar): vinkje van de crew bij de bediening.
+    Object.assign(this, { id, role, keys, secret, master, offset, onState, onChange, onOffset, onTick });
+    this.ticked = new Set();
     this.me = b64(crypto.getRandomValues(new Uint8Array(6)));
     this.peers = new Map(); this.samples = []; this.state = null; this.packet = null; this.queue = Promise.resolve();
     if (globalThis.BroadcastChannel) {
@@ -185,6 +208,23 @@ export class Room {
     return this.queue;
   }
 
+  /** Crew: vraag de bediening om regel [row] op [done] te zetten. */
+  async tick(row, done) {
+    this.send(await signTick(this.secret, { id: this.id, n: b64(crypto.getRandomValues(new Uint8Array(9))), at: this.now(), row, done }));
+  }
+
+  async onTickMessage(m) {
+    this.secret ??= await crewSecret(this.keys);
+    const b = await openTick(m, this.secret);
+    // Oud, van een andere show of al gehad (komt langs twee wegen binnen).
+    if (!b || b.id !== this.id || Math.abs(b.at - this.now()) > 120_000 || this.ticked.has(b.n)) return;
+    this.ticked.add(b.n);
+    if (this.ticked.size > 1000) this.ticked = new Set([...this.ticked].slice(-500));
+    const go = () => this.timer && this.onTick(b.row, !!b.done);
+    // Staan er meer bedieningen open, dan doet het hoofdapparaat het.
+    if (this.master) go(); else setTimeout(go, 500);
+  }
+
   receive(m, via) {
     // Eén voor één, zodat een oudere stand een nieuwere nooit inhaalt.
     return (this.inbox = (this.inbox ?? Promise.resolve()).then(() => this.handle(m, via)).catch((e) => console.warn(e)));
@@ -213,6 +253,8 @@ export class Room {
           this.relay = setTimeout(() => this.send(this.packet), 600 + Math.random() * 1200);
         }
       }
+    } else if (m.t === 'tick') {
+      if (this.role === 'ctl' && this.onTick) await this.onTickMessage(m);
     } else if (m.t === 'bye') {
       if (this.peers.delete(m.c)) this.onChange();
     } else if (m.t === 'pong') {

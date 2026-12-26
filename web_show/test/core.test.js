@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { act, atTime, change, clockText, cornerText, durText, elapsed, face, MIN, newShow, newTimer, parseDur, plan, remaining, running, settle } from '../core.js';
+import { act, atTime, change, clocks, clockText, cornerText, durText, elapsed, face, groups, isDone, MIN, newShow, newTimer, newTodo, parseDur, plan, remaining, running, settle } from '../core.js';
 
 const T = new Date(2026, 11, 26, 10, 0, 0).getTime();
 const show = (...timers) => {
@@ -80,8 +80,8 @@ test('optellen en huidige tijd', () => {
   const s = go(show({ mode: 'up', dur: 0 }), T, 'start');
   assert.equal(face(s, T + 65_000).text, '01:05');
   assert.equal(face(s, T + 2 * 60 * MIN).text, '2:00:00');
-  assert.equal(face(show({ mode: 'clock' }), T).text, '10:00:00');
-  assert.equal(face({ ...s, view: 'clock' }, T).text, '10:00:00');
+  assert.equal(face(show({ mode: 'clock' }), T).text, '10:00');
+  assert.equal(face({ ...s, view: 'clock' }, T).text, '10:00');
   assert.equal(face({ ...s, view: 'black' }, T).tone, 'black');
 });
 
@@ -105,8 +105,12 @@ test('planning en uitloop', () => {
 
 test('klokweergave', () => {
   const s = show({});
-  assert.equal(face({ ...s, view: 'clock', big: 'hm' }, T).text, '10:00');
-  assert.equal(face({ ...s, view: 'clock', big: undefined }, T).text, '10:00:00');
+  const at = (x, tod) => face({ ...s, ...x, view: 'clock', timers: s.timers.map((t) => ({ ...t, tod })) }, T).text;
+  assert.equal(at({}), '10:00', 'standaard zonder seconden');
+  assert.equal(at({ big: 'hms' }), '10:00:00');
+  assert.equal(at({ big: 'hm' }, 'hms'), '10:00:00', 'timer wijkt af');
+  assert.equal(at({ big: 'hms' }, 'hm'), '10:00');
+  assert.equal(at({ v: 1, big: 'hms' }), '10:00', 'oude show krijgt de nieuwe standaard');
   assert.deepEqual(['', false, true, 'hm', 'hms'].map((clock) => cornerText({ clock }, T)), ['', '', '10:00', '10:00', '10:00:00']);
 });
 
@@ -147,25 +151,149 @@ test('tijdsduur lezen', () => {
 });
 
 test('ingelezen draaiboek: gepland naast verwacht', () => {
-  const s0 = change(show({}), T, (c) => act.load(c, T, [
-    newTimer({ id: 'a', dur: 10 * MIN, at: '10:00' }), newTimer({ id: 'b', dur: 30 * MIN, at: '10:10' }), newTimer({ id: 'c', dur: 20 * MIN, at: '10:50' }),
-  ], '10:00'));
+  const s0 = change(show({}), T, (c) => act.load(c, T, { rows: [
+    newTimer({ id: 'a', dur: 10 * MIN }), newTimer({ id: 'b', dur: 30 * MIN }), newTimer({ id: 'c', dur: 20 * MIN, gap: 10 * MIN }),
+  ], begin: '10:00' }));
   assert.equal(s0.cur, 'a');
-  const text = (p) => ['a', 'b', 'c'].map((id) => `${clockText(p.planned[id].s)}-${clockText(p.planned[id].e)}`);
-  assert.deepEqual(text(plan(s0, T)), ['10:00-10:10', '10:10-10:40', '10:50-11:10']);
+  assert.deepEqual(times(s0, T), ['a 10:00-10:10', 'b 10:10-10:40', 'c 10:50-11:10']);
   const s = go(s0, T + 4 * MIN, 'start');
   const p = plan(s, T + 5 * MIN);
-  assert.deepEqual(text(p), ['10:00-10:10', '10:10-10:40', '10:50-11:10'], 'gepland blijft staan');
+  assert.deepEqual(times(s, T + 5 * MIN), ['a 10:00-10:10', 'b 10:10-10:40', 'c 10:50-11:10'], 'gepland blijft staan');
   assert.deepEqual(['a', 'b', 'c'].map((id) => clockText(p.start[id])), ['10:04', '10:14', '10:50']);
   assert.equal(p.late, 0, 'het gat van tien minuten vangt het op');
   assert.equal(plan(s, T + 30 * MIN).late, 10 * MIN);
 });
 
-test('draaiboek na middernacht en erachter plakken', () => {
+/** Geplande tijden als leesbare tekst. */
+function times(s, now) {
+  const p = plan(s, now).planned;
+  return clocks(s).map((t) => (p[t.id] ? `${t.id} ${clockText(p[t.id].s)}-${clockText(p[t.id].e)}` : `${t.id} -`));
+}
+const day = (...rows) => change(show({}), T, (c) => act.load(c, T, { rows: rows.map(([id, m, x]) => (m ? newTimer({ id, dur: m * MIN, ...x }) : newTodo({ id, ...x }))), secs: [], begin: '10:00' }));
+
+test('verslepen: eigen duur, nieuwe tijden', () => {
+  let s = day(['a', 30], ['b', 10], ['c', 20]);
+  s = change(s, T, (c) => act.move(c, 'b', 0));
+  assert.equal(s.cur, 'b', 'vóór de start staat de eerste klaar');
+  assert.deepEqual(times(s, T), ['b 10:00-10:10', 'a 10:10-10:40', 'c 10:40-11:00']);
+  s = change(s, T, (c) => act.move(c, 'b', 2));
+  assert.deepEqual(times(s, T), ['a 10:00-10:30', 'c 10:30-10:50', 'b 10:50-11:00']);
+});
+
+test('andere duur, erbij of eraf: alles erna schuift op', () => {
+  let s = day(['a', 30], ['b', 10], ['c', 20]);
+  s = go(s, T, 'save', { ...s.timers[0], dur: 45 * MIN });
+  assert.deepEqual(times(s, T), ['a 10:00-10:45', 'b 10:45-10:55', 'c 10:55-11:15']);
+  s = go(s, T, 'insert', newTimer({ id: 'x', dur: 5 * MIN }));
+  assert.deepEqual(times(s, T).slice(0, 2), ['a 10:00-10:45', 'x 10:45-10:50']);
+  s = go(s, T, 'remove', 'a');
+  assert.deepEqual(times(s, T), ['x 10:00-10:05', 'b 10:05-10:15', 'c 10:15-10:35']);
+  // +1 min tijdens de show verandert de planning niet.
+  s = go(go(s, T, 'start'), T, 'add', MIN);
+  assert.equal(times(s, T)[1], 'b 10:05-10:15');
+  assert.equal(clockText(plan(s, T).start.b), '10:06');
+});
+
+test('punaise blijft staan en laat zien wat knelt', () => {
+  const lunch = { pin: true, at: '11:00' };
+  let s = day(['a', 30], ['b', 30], ['lunch', 60, lunch], ['w', 60]);
+  assert.deepEqual(times(s, T), ['a 10:00-10:30', 'b 10:30-11:00', 'lunch 11:00-12:00', 'w 12:00-13:00']);
+  const set = (m) => go(s, T, 'save', { ...s.timers[0], dur: m * MIN }), p = (x) => plan(x, T).planned.lunch;
+  assert.deepEqual([p(set(15)).room, p(set(15)).over], [15 * MIN, 0]);
+  assert.deepEqual([p(set(45)).room, p(set(45)).over], [0, 15 * MIN]);
+  assert.equal(times(set(45), T)[3], 'w 12:00-13:00');
+  // Iets van vóór naar ná de lunch.
+  s = change(s, T, (c) => act.move(c, 'a', 3));
+  assert.deepEqual(times(s, T), ['b 10:00-10:30', 'lunch 11:00-12:00', 'w 12:00-13:00', 'a 13:00-13:30']);
+  // Een punaise zelf laat zich niet verslepen.
+  assert.deepEqual(times(change(s, T, (c) => act.move(c, 'lunch', 0)), T), times(s, T));
+  // Tijdens de show: te vroeg klaar is wachten op de lunch, uitlopen telt door.
+  s = go(s, T, 'start');
+  assert.equal(clockText(plan(s, T).start.lunch), '11:00');
+  assert.equal(clockText(plan(s, T + 70 * MIN).start.lunch), '11:10');
+  assert.equal(plan(s, T + 70 * MIN).late, 10 * MIN);
+});
+
+test('punten doen niet mee met de klok', () => {
+  let s = day(['p', 0], ['a', 10, { auto: true }], ['q', 0], ['b', 10], ['r', 0]);
+  assert.equal(s.cur, 'a');
+  assert.deepEqual(times(s, T), ['a 10:00-10:10', 'b 10:10-10:20']);
+  assert.equal(face(go(s, T, 'start'), T + 11 * MIN).title, '', 'automatisch over het punt heen');
+  assert.equal(settle(go(s, T, 'start'), T + 11 * MIN).cur, 'b');
+  assert.equal(go(s, T, 'step', 1).cur, 'b');
+  assert.equal(go(go(s, T, 'step', 1), T, 'step', 1).cur, 'b', 'na de laatste gebeurt niets');
+  s = go(s, T, 'insert', newTimer({ id: 'x' }));
+  assert.deepEqual(s.timers.map((t) => t.id), ['p', 'a', 'q', 'x', 'b', 'r'], 'na de punten van de huidige');
+  s = change(s, T, (c) => act.move(c, 'a', 2));
+  assert.deepEqual(s.timers.map((t) => t.id), ['p', 'x', 'b', 'r', 'a', 'q'], 'punten gaan mee');
+  // Alleen punten: gewoon de klok in beeld.
+  const only = day(['p', 0], ['q', 0]);
+  assert.equal(only.cur, null);
+  assert.equal(face(only, T).tone, 'clock');
+  assert.deepEqual(plan(only, T), { start: {}, planned: {}, late: null });
+  const with1 = go(only, T, 'save', { ...only.timers[1], mode: 'down', dur: 5 * MIN });
+  assert.equal(with1.cur, 'q', 'klok op een punt');
+  assert.equal(go(with1, T, 'save', { ...with1.timers[1], mode: 'todo' }).cur, null);
+});
+
+test('afvinken: met de hand en vanzelf bij de volgende', () => {
+  let s = day(['a', 10], ['p', 0], ['b', 10]);
+  const done = () => s.timers.map((t) => isDone(s, t));
+  s = go(go(s, T, 'tick', 'p', true), T, 'tick', 'p', true);
+  assert.deepEqual(done(), [false, true, false]);
+  s = go(go(s, T, 'start'), T, 'step', 1);
+  assert.deepEqual(done(), [true, true, false]);
+  s = go(s, T, 'step', -1);
+  assert.deepEqual(done(), [false, true, false], 'terug: nog niet klaar');
+  assert.deepEqual(change(s, T, (c) => act.restart(c, false)).timers.map((t) => !!t.done), [false, true, false]);
+  assert.deepEqual(change(s, T, (c) => act.restart(c)).timers.map((t) => !!t.done), [false, false, false]);
+  assert.equal(go(s, T, 'tick', 'weg', true).timers.length, 3);
+});
+
+test('onderdelen: volgorde, verplaatsen en verwijderen', () => {
+  const A = { id: 'A', name: 'Opbouw' }, B = { id: 'B', name: 'Programma' };
+  let s = change(show({}), T, (c) => act.load(c, T, { secs: [A, B], rows: [
+    newTimer({ id: 'b1', sec: 'B' }), newTodo({ id: 'a1', sec: 'A' }), newTodo({ id: 'a2', sec: 'A' }), newTimer({ id: 'b2', sec: 'B' })] }));
+  const ids = () => s.timers.map((t) => t.id).join(' ');
+  assert.equal(ids(), 'a1 a2 b1 b2', 'lijst volgt de onderdelen');
+  s = go(s, T, 'place', 'a1', 'b2', 'B');
+  assert.equal(ids(), 'a2 b1 a1 b2');
+  s = go(s, T, 'place', 'b2', null, 'A');
+  assert.equal(ids(), 'a2 b2 b1 a1');
+  s = go(s, T, 'moveSec', 'B', -1);
+  assert.equal(ids(), 'b1 a1 a2 b2');
+  s = go(s, T, 'removeSec', 'A', false);
+  assert.deepEqual(groups(s).map((g) => [g.sec?.name ?? null, g.rows.length]), [[null, 2], ['Programma', 2]]);
+  s = go(s, T, 'removeSec', 'B', true);
+  assert.equal(ids(), 'a2 b2');
+  assert.equal(s.cur, 'b2');
+  // Erachter plakken: zelfde naam komt bij elkaar.
+  s = go(s, T, 'saveSec', { id: 'C', name: 'Afbouw' });
+  s = go(s, T, 'load', { secs: [{ id: 'Z', name: 'afbouw' }], rows: [newTodo({ id: 'z', sec: 'Z' })] }, true);
+  assert.deepEqual([s.secs.length, s.timers.at(-1).sec], [1, 'C']);
+});
+
+test('show uit een vorige versie blijft kloppen', () => {
+  const old = { ...show({ dur: 10 * MIN, at: '10:00' }, { dur: 30 * MIN, at: '10:10' }, { dur: 20 * MIN, at: '10:50' }, { dur: 10 * MIN, at: '11:05' }), v: 1, begin: '10:00' };
+  delete old.secs;
+  for (const x of old.timers) delete x.done;
+  old.hist = { t0: { s: T, e: T + 9 * MIN } };
+  const want = ['t0 10:00-10:10', 't1 10:10-10:40', 't2 10:50-11:10', 't3 11:05-11:15'];
+  assert.deepEqual(times(old, T), want, 'kijkscherm met een oude stand');
+  assert.equal(isDone(old, old.timers[0]), true);
+  const s = change(old, T, () => {});
+  assert.deepEqual([s.v, s.secs.length, s.timers[2].gap, s.timers[3].pin], [2, 0, 10 * MIN, true]);
+  assert.deepEqual(times(s, T), want);
+  assert.deepEqual(times(change(s, T, () => {}), T), want, 'tweede keer verandert niets');
+  // Zonder tijden: ook na omzetten geen tijden.
+  const plain = change({ ...show({}, {}), v: 1 }, T, () => {});
+  assert.deepEqual(plan(plain, T).planned, {});
+});
+
+test('draaiboek na middernacht', () => {
   const late = new Date(2026, 11, 26, 22, 0).getTime();
-  let s = change(show({}), late, (c) => act.load(c, late, [newTimer({ id: 'a', dur: 90 * MIN, at: '23:00' }), newTimer({ id: 'b', dur: 30 * MIN, at: '00:30' })], '23:00'));
-  assert.equal(plan(s, late).planned.b.s - plan(s, late).planned.a.s, 90 * MIN);
-  s = change(s, late, (c) => act.load(c, late, [newTimer({ id: 'c' })], null, true));
-  assert.deepEqual(s.timers.map((t) => t.id), ['a', 'b', 'c']);
-  assert.equal(s.begin, '23:00');
+  const s = change(show({}), late, (c) => act.load(c, late, { rows: [newTimer({ id: 'a', dur: 90 * MIN }), newTimer({ id: 'b', dur: 30 * MIN, pin: true, at: '00:45' })], begin: '23:00' }));
+  const p = plan(s, late).planned;
+  assert.equal(p.b.s - p.a.s, 105 * MIN);
+  assert.equal(p.b.room, 15 * MIN);
 });

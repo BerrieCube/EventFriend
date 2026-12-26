@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateRawSync } from 'node:zlib';
-import { build, decodeText, findHeader, guessColumns, guessPair, hm, parseCsv, readFile, span, times } from '../import.js';
+import { build, decodeText, findHeader, guessColumns, guessPair, hm, parseCsv, readFile, sections, span, times } from '../import.js';
 
 const H = 3600, M = 60;
 /** Leest tekst en rekent uit met de voorgestelde kolommen. */
@@ -47,7 +47,8 @@ Ochtendprogramma;;;;
 10:15;10:45;Panel;4 sprekers;`);
   assert.equal(head, 1);
   assert.deepEqual(map, ['start', 'end', 'title', 'speaker', 'note']);
-  assert.deepEqual([list[0].kind, list[0].title], ['text', 'Ochtendprogramma']);
+  assert.deepEqual([list[0].kind, list[0].title], ['head', 'Ochtendprogramma']);
+  assert.equal(list.slice(1).every((x) => x.sec === 'Ochtendprogramma'), true, 'kop wordt onderdeel');
   assert.deepEqual(short(list.slice(1)), [['Opening', '09:30', 10], ['Keynote', '09:40', 30], ['Wissel', '10:10', 5], ['Panel', '10:15', 30]]);
   assert.equal(list.some((x) => x.warn), false);
   const zonder = auto('Van;Tot;Onderdeel\n9:00;9:10;A\n9:20;9:30;B', { gaps: false });
@@ -88,17 +89,37 @@ test('wat niet klopt wordt gemeld, niet aangepast', () => {
 });
 
 test('zelf invullen en weglaten', () => {
-  const rows = parseCsv('Tijd;Titel\n10:00;A\n;Kopje\n10:30;B'), map = ['start', 'title'];
+  const rows = parseCsv('Tijd;Titel;Wie\n10:00;A;\n;Lampen richten;Licht\n10:30;B;'), map = ['start', 'title', 'speaker'];
   let l = build(rows, 0, map);
-  assert.deepEqual(l.map((x) => x.kind), ['item', 'text', 'item']);
+  assert.deepEqual(l.map((x) => x.kind), ['item', 'todo', 'item'], 'zonder tijd is het een punt');
   l = build(rows, 0, map, { fix: { 1: 300, 2: 600 }, off: new Set([0]) });
-  assert.deepEqual(l.filter((x) => x.kind === 'item').map((x) => [x.title, x.dur, x.how]), [['Kopje', 300, 'zelf ingevuld'], ['B', 600, 'zelf ingevuld']]);
+  assert.deepEqual(l.filter((x) => x.kind === 'item').map((x) => [x.title, x.dur, x.how]), [['Lampen richten', 300, 'zelf ingevuld'], ['B', 600, 'zelf ingevuld']]);
 });
 
 test('zonder kopjes en zonder tijden', () => {
   assert.deepEqual(auto('09:00;09:30;Opening van de dag\n09:30;10:00;Keynote').map, ['start', 'end', 'title']);
-  const l = auto('Opening\nKeynote').list;
-  assert.deepEqual(l.map((x) => [x.title, x.kind, x.warn]), [['Opening', 'item', 'Geen duur gevonden'], ['Keynote', 'item', 'Geen duur gevonden']]);
+  assert.deepEqual(auto('Opening\nKeynote').list.map((x) => [x.title, x.kind, x.warn]), [['Opening', 'todo', ''], ['Keynote', 'todo', '']], 'een gewone lijst wordt een checklist');
+});
+
+test('lijst uit Cubelist: categorie wordt onderdeel', () => {
+  const csv = `begintijd,eindtijd,naam,veld2,notitie,categorie
+17:00,17:30,Zaal openen,Techniek,Sleutel bij portier,Voorbereiding
+17:30,18:15,Geluidscheck,Jan,,Voorbereiding
+20:00,20:10,Welkomstwoord,Presentator,Microfoon 2,Programma
+,,Rookmachine aan,Licht,,Programma
+20:10,20:45,Eerste act,Band,,Programma`;
+  const { map, list } = auto(csv, { points: new Set(['Voorbereiding']) });
+  assert.deepEqual(map, ['start', 'end', 'title', 'speaker', 'note', 'sec']);
+  assert.deepEqual(list.map((x) => [x.kind, x.title, x.sec]), [['todo', 'Zaal openen', 'Voorbereiding'], ['todo', 'Geluidscheck', 'Voorbereiding'],
+    ['item', 'Welkomstwoord', 'Programma'], ['todo', 'Rookmachine aan', 'Programma'], ['item', 'Eerste act', 'Programma']], 'geen wissel tussen voorbereiding en programma');
+  assert.equal(hm(list[0].start), '17:00');
+  assert.deepEqual(sections(list), ['Voorbereiding', 'Programma']);
+  assert.ok(auto(csv).list.some((x) => x.kind === 'gap'), 'met klok op alles wel');
+});
+
+test('gat niet opvullen en overlap worden onthouden', () => {
+  const { list } = auto('Van;Tot;Titel\n10:00;10:30;A\n10:40;11:00;B\n10:50;11:10;C', { gaps: false });
+  assert.deepEqual(list.map((x) => [x.free, x.clash]), [[0, false], [600, false], [0, true]]);
 });
 
 /** Klein xlsx-bestand maken: zip met gecomprimeerde onderdelen. */
