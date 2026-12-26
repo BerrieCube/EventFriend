@@ -25,8 +25,13 @@ class _CalendarDialogState extends State<_CalendarDialog> {
   late final _name = TextEditingController(text: widget.edit?.name ?? '');
   late final _url = TextEditingController(text: widget.edit?.url ?? '');
   late bool _personal = widget.edit?.personal ?? false;
+  int? _color; // null = niet gewijzigd
   String? _error;
   bool _busy = false;
+
+  int? get _shownColor =>
+      _color ??
+      (widget.edit == null ? null : store.calendarColor(widget.edit!.id));
 
   Future<void> _save() async {
     final name = _name.text.trim();
@@ -50,12 +55,14 @@ class _CalendarDialogState extends State<_CalendarDialog> {
     });
     final e = widget.edit;
     if (e == null) {
-      await store.addCalendar(name, url, personal: _personal);
+      final c = await store.addCalendar(name, url, personal: _personal);
+      if (_color != null) await store.setCalendarColor(c.id, _color!);
     } else {
       e.name = name;
       e.url = url;
       e.personal = _personal;
       await store.updateCalendar(e);
+      if (_color != null) await store.setCalendarColor(e.id, _color!);
       await store.syncCalendar(e);
     }
     if (mounted) Navigator.pop(context);
@@ -114,6 +121,31 @@ class _CalendarDialogState extends State<_CalendarDialog> {
                     'Per opdrachtgever voeg je een eigen agenda toe.',
             style: const TextStyle(color: muted, fontSize: 12),
           ),
+          if (!_personal) ...[
+            const SizedBox(height: 14),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Wrap(spacing: 10, runSpacing: 10, children: [
+                for (final p in Store.clientColors)
+                  InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => setState(() => _color = p),
+                    child: Semantics(
+                      label: 'Kleur',
+                      selected: p == _shownColor,
+                      child: CircleAvatar(
+                        radius: 15,
+                        backgroundColor: Color(p),
+                        child: p == _shownColor
+                            ? const Icon(Icons.check,
+                                size: 18, color: Colors.black)
+                            : null,
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+          ],
           if (_error != null) ...[
             const SizedBox(height: 8),
             Text(_error!,
@@ -185,7 +217,7 @@ class CalendarsScreen extends StatelessWidget {
                         ? Icons.event_available
                         : Icons.error_outline,
                     color: c.error == null
-                        ? Theme.of(context).colorScheme.primary
+                        ? Color(store.calendarColor(c.id))
                         : Theme.of(context).colorScheme.error),
                 title: Text(c.name,
                     style: TextStyle(color: c.enabled ? null : muted)),

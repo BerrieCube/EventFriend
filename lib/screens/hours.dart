@@ -128,9 +128,18 @@ class _WeekHeader extends StatelessWidget {
   }
 }
 
-Future<void> editEntry(BuildContext context, {TimeEntry? entry}) async {
+/// Uren toevoegen of wijzigen. Met [job] staan klus en tijden al ingevuld.
+Future<void> editEntry(BuildContext context, {TimeEntry? entry, Job? job}) async {
   final now = DateTime.now();
   final e = entry ??
+      (job == null
+          ? null
+          : TimeEntry(
+              id: newId(),
+              start: job.start,
+              end: job.end,
+              jobKey: job.key,
+              jobTitle: job.title)) ??
       TimeEntry(
           id: newId(),
           start: DateTime(now.year, now.month, now.day, 8),

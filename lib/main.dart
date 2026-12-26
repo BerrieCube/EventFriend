@@ -1,19 +1,21 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'background.dart';
+import 'screens/common.dart' show tabBack;
 import 'screens/dashboard.dart';
 import 'screens/hours.dart';
 import 'screens/job_detail.dart';
 import 'screens/jobs.dart';
 import 'screens/notes.dart';
-import 'screens/today.dart';
 import 'screens/tools.dart';
 import 'screens/login_gate.dart';
 import 'store.dart';
 import 'device.dart';
 import 'sync.dart';
+import 'travel.dart';
 import 'theme.dart';
 
 Future<void> main() async {
@@ -30,6 +32,7 @@ Future<void> main() async {
     await store.cleanupExpiredDocs();
     await store.cleanupTrash();
     await store.syncAll();
+    await refreshTravel();
   });
 }
 
@@ -64,7 +67,6 @@ class _HomeShellState extends State<HomeShell> {
 
   /// (id, label, icoon) van alle tabs.
   static const _meta = <String, (String, IconData)>{
-    'dashboard': ('Dashboard', Icons.dashboard_outlined),
     'today': ('Vandaag', Icons.home_outlined),
     'jobs': ('Klussen', Icons.calendar_month_outlined),
     'hours': ('Uren', Icons.schedule),
@@ -77,6 +79,8 @@ class _HomeShellState extends State<HomeShell> {
     super.initState();
     device.openRequest.addListener(_open);
     store.addListener(_onStore);
+    jobRequestActive = true;
+    jobRequest.addListener(_showJob);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _open();
       _askPermission();
@@ -87,6 +91,8 @@ class _HomeShellState extends State<HomeShell> {
   void dispose() {
     device.openRequest.removeListener(_open);
     store.removeListener(_onStore);
+    jobRequestActive = false;
+    jobRequest.removeListener(_showJob);
     super.dispose();
   }
 
@@ -95,15 +101,17 @@ class _HomeShellState extends State<HomeShell> {
     if (mounted) setState(() {});
   }
 
-  void _go(String id) {
-    if (store.enabledTabs.contains(id)) {
-      setState(() => _tabId = id);
-    } else if (id == 'jobs') {
-      Navigator.of(context)
-          .push(MaterialPageRoute(builder: (_) => const JobsScreen()));
-    } else if (id == 'notes') {
-      Navigator.of(context)
-          .push(MaterialPageRoute(builder: (_) => const NotesScreen()));
+  /// Groot scherm: naar het tabblad Klussen, daar opent de klus naast de lijst.
+  void _showJob() {
+    if (jobRequest.value == null || !mounted) return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    if (store.enabledTabs.contains('jobs')) {
+      setState(() => _tabId = 'jobs');
+    } else {
+      final k = jobRequest.value!;
+      jobRequest.value = null;
+      Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => JobDetailScreen(jobKey: k)));
     }
   }
 
@@ -135,29 +143,50 @@ class _HomeShellState extends State<HomeShell> {
     } else if (p.startsWith('job:')) {
       openJob(context, p.substring(4));
     } else if (p == 'changes') {
-      // Vervallen klus: staat bovenaan Dashboard en Vandaag.
-      final tabs = store.enabledTabs;
-      setState(() => _tabId = tabs.contains('dashboard')
-          ? 'dashboard'
-          : tabs.contains('today')
-              ? 'today'
-              : _tabId);
+      // Vervallen klus: staat bovenaan Vandaag.
+      if (store.enabledTabs.contains('today')) {
+        setState(() => _tabId = 'today');
+      }
     }
   }
 
   final _pages = <String, Widget>{};
 
   Widget _page(String id) => switch (id) {
-        'dashboard' => const DashboardScreen(),
-        'today' => TodayScreen(onOpenJobs: () => _go('jobs')),
+        'today' => const DashboardScreen(),
         'jobs' => const JobsScreen(),
         'hours' => const HoursScreen(),
         'notes' => const NotesScreen(),
         _ => const ToolsScreen(),
       };
 
+  /// Terug: eerst wat er in het tabblad open staat, dan naar het eerste
+  /// tabblad, en pas dan de app uit.
+  void _back(String id, List<String> tabs) {
+    if (tabBack[id]?.call() == true) return;
+    if (id != tabs.first) setState(() => _tabId = tabs.first);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final tabs = store.enabledTabs;
+    final id = tabs.contains(_tabId) ? _tabId! : tabs.first;
+    return PopScope(
+      canPop: id == tabs.first && id == 'today',
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        // Eerste tabblad zonder iets om te sluiten: de app uit.
+        if (id == tabs.first && tabBack[id]?.call() != true) {
+          SystemNavigator.pop();
+          return;
+        }
+        _back(id, tabs);
+      },
+      child: _shell(context),
+    );
+  }
+
+  Widget _shell(BuildContext context) {
     final tabs = store.enabledTabs;
     final id = tabs.contains(_tabId) ? _tabId! : tabs.first;
     final index = tabs.indexOf(id);
@@ -246,9 +275,6 @@ class _HomeShellState extends State<HomeShell> {
           : NavigationBar(
               selectedIndex: index,
               onDestinationSelected: select,
-              labelBehavior: tabs.length > 5
-                  ? NavigationDestinationLabelBehavior.onlyShowSelected
-                  : null,
               destinations: [
                 for (final t in tabs)
                   NavigationDestination(

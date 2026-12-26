@@ -6,6 +6,7 @@ import 'calendars.dart';
 import 'common.dart';
 import 'job_detail.dart';
 import 'overview.dart';
+import 'search.dart';
 
 class JobsScreen extends StatefulWidget {
   const JobsScreen({super.key});
@@ -16,9 +17,61 @@ class JobsScreen extends StatefulWidget {
 
 class _JobsScreenState extends State<JobsScreen> {
   bool _calendar = false;
+  String? _open; // klus naast de lijst op een groot scherm
 
   @override
-  Widget build(BuildContext context) {
+  void initState() {
+    super.initState();
+    jobRequest.addListener(_request);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _request());
+    tabBack['jobs'] = () {
+      if (!_calendar) return false;
+      setState(() => _calendar = false);
+      return true;
+    };
+  }
+
+  /// Gevraagd vanaf een ander scherm (zie openJob).
+  void _request() {
+    final k = jobRequest.value;
+    if (k == null) return;
+    jobRequest.value = null;
+    setState(() => _open = k);
+  }
+
+  @override
+  void dispose() {
+    jobRequest.removeListener(_request);
+    tabBack.remove('jobs');
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        if (box.maxWidth < 860) return _list(context);
+        return JobSide(
+          selected: _open,
+          open: (k) => setState(() => _open = k),
+          child: Row(children: [
+            SizedBox(
+                width: (box.maxWidth * 0.4).clamp(380.0, 560.0),
+                child: Builder(builder: _list)),
+            const VerticalDivider(width: 1, color: Color(0xFF232428)),
+            Expanded(
+              child: _open == null
+                  ? const Center(
+                      child: EmptyHint(
+                          icon: Icons.touch_app_outlined,
+                          title: 'Kies een klus',
+                          body: 'De klus opent hier, de lijst blijft staan.'))
+                  : JobDetailScreen(
+                      key: ValueKey(_open), jobKey: _open!, embedded: true),
+            ),
+          ]),
+        );
+      });
+
+  Widget _list(BuildContext context) {
     return DefaultTabController(
       length: 3,
       child: Scaffold(
@@ -53,6 +106,7 @@ class _JobsScreenState extends State<JobsScreen> {
               onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const OverviewScreen())),
             ),
+            const SearchAction(),
             const SettingsAction(),
           ],
           bottom: _calendar
@@ -121,10 +175,22 @@ class JobCard extends StatelessWidget {
     final notes = store.notesFor(j.key).length;
     final photos = store.photosFor(j.key).length;
     final invoiced = showInvoiced && store.isInvoiced(j);
+    final color = Color(store.clientColor(j));
+    final selected = JobSide.of(context)?.selected == j.key;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Card(
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: selected
+                ? BorderSide(color: color, width: 1.5)
+                : BorderSide.none),
         child: ListTile(
+          shape: Border(left: BorderSide(color: color, width: 4)),
+          selected: selected,
+          selectedTileColor: color.withValues(alpha: 0.08),
+          selectedColor: Theme.of(context).colorScheme.onSurface,
           title:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             ClientLabel(j),
@@ -311,7 +377,7 @@ class _MonthViewState extends State<MonthView> {
         DateTime(first.year, first.month, first.day + i)
     ];
     // Klussen per dag (meerdaagse klussen op elke dag).
-    final perDay = <DateTime, int>{};
+    final perDay = <DateTime, List<Color>>{};
     for (final j in store.planningJobs) {
       if (j.end.isBefore(days.first) ||
           j.start.isAfter(days.last.add(const Duration(days: 1)))) {
@@ -320,7 +386,7 @@ class _MonthViewState extends State<MonthView> {
       var d = dayStart(j.start);
       final last = j.end.subtract(const Duration(seconds: 1));
       while (!d.isAfter(last)) {
-        perDay[d] = (perDay[d] ?? 0) + 1;
+        (perDay[d] ??= []).add(Color(store.clientColor(j)));
         d = DateTime(d.year, d.month, d.day + 1);
       }
     }
@@ -400,10 +466,10 @@ class _MonthViewState extends State<MonthView> {
   }
 
   Widget _cell(
-      DateTime d, Map<DateTime, int> perDay, DateTime today, Color primary) {
+      DateTime d, Map<DateTime, List<Color>> perDay, DateTime today, Color primary) {
     final inMonth = d.month == _month.month;
     final isSel = d == _day;
-    final n = perDay[d] ?? 0;
+    final dots = perDay[d] ?? const <Color>[];
     return AspectRatio(
       aspectRatio: 1,
       child: InkWell(
@@ -423,16 +489,16 @@ class _MonthViewState extends State<MonthView> {
             Text('${d.day}',
                 style: TextStyle(
                     color: inMonth ? null : muted.withValues(alpha: 0.5),
-                    fontWeight: n > 0 ? FontWeight.w600 : null)),
+                    fontWeight: dots.isNotEmpty ? FontWeight.w600 : null)),
             const SizedBox(height: 3),
             Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              for (var i = 0; i < n.clamp(0, 3); i++)
+              for (final c in dots.take(3))
                 Container(
                   width: 5,
                   height: 5,
                   margin: const EdgeInsets.symmetric(horizontal: 1),
                   decoration: BoxDecoration(
-                      color: inMonth ? primary : muted, shape: BoxShape.circle),
+                      color: inMonth ? c : muted, shape: BoxShape.circle),
                 ),
             ]),
           ]),

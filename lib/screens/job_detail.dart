@@ -7,21 +7,62 @@ import '../config.dart';
 import '../format.dart';
 import '../pdf_export.dart';
 import '../store.dart';
+import '../travel.dart';
 import 'common.dart';
+import 'contacts.dart';
+import 'dashboard.dart' show TravelLine;
 import 'docs.dart';
 import 'expenses.dart';
+import 'hours.dart';
 import 'jobs.dart';
 import 'media.dart';
 import 'notes.dart';
 
+/// Klus die in het tabblad Klussen naast de lijst moet openen.
+final jobRequest = ValueNotifier<String?>(null);
+
+/// Het hoofdscherm van EventFriend luistert naar [jobRequest].
+bool jobRequestActive = false;
+
+/// Vanaf deze schermbreedte staan lijst en klus naast elkaar.
+const jobSideWidth = 1100.0;
+
 void openJob(BuildContext context, String key) {
+  // Op een groot scherm opent de klus naast de lijst.
+  final side = JobSide.of(context);
+  if (side != null) return side.open(key);
+  if (jobRequestActive && MediaQuery.sizeOf(context).width >= jobSideWidth) {
+    jobRequest.value = key;
+    return;
+  }
   Navigator.of(context)
       .push(MaterialPageRoute(builder: (_) => JobDetailScreen(jobKey: key)));
 }
 
+/// Vertelt kaarten in de klussenlijst dat er een detailvak naast staat.
+class JobSide extends InheritedWidget {
+  final String? selected;
+  final ValueChanged<String> open;
+  const JobSide(
+      {super.key,
+      required this.selected,
+      required this.open,
+      required super.child});
+
+  static JobSide? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<JobSide>();
+
+  @override
+  bool updateShouldNotify(JobSide old) => old.selected != selected;
+}
+
 class JobDetailScreen extends StatelessWidget {
   final String jobKey;
-  const JobDetailScreen({super.key, required this.jobKey});
+
+  /// Naast de lijst op een groot scherm: geen terugknop.
+  final bool embedded;
+  const JobDetailScreen(
+      {super.key, required this.jobKey, this.embedded = false});
 
   Future<void> _addPhoto(BuildContext context, ImageSource source) async {
     try {
@@ -51,167 +92,311 @@ class JobDetailScreen extends StatelessWidget {
       final job = store.job(jobKey);
       if (job == null) {
         return Scaffold(
-            appBar: AppBar(),
+            appBar: AppBar(automaticallyImplyLeading: !embedded),
             body: const Center(child: Text('Deze klus bestaat niet meer.')));
       }
       final notes = store.notesFor(job.key);
       final photos = store.photosFor(job.key);
-      final docs = store.docsFor(job.key);
-      final phones = job.contacts;
+      final hours = store.hours.where((h) => h.jobKey == job.key).toList();
+      final personal = store.isPersonal(job);
+      Tab tab(String t, int n) => Tab(text: n == 0 ? t : '$t $n');
 
-      return Scaffold(
-        appBar: AppBar(
-          title: const Text('Klus'),
-          actions: [
-            if (job.isManual)
+      return DefaultTabController(
+        length: personal ? 3 : 4,
+        child: Scaffold(
+          appBar: AppBar(
+            automaticallyImplyLeading: !embedded,
+            title: embedded ? null : const Text('Klus'),
+            actions: [
+              if (!personal)
+                IconButton(
+                    tooltip: 'Klok en draaiboek in ShowFriend',
+                    icon: const Icon(Icons.co_present_outlined),
+                    onPressed: () => launchUrl(
+                        showFriendUrl(title: job.title, web: kIsWeb),
+                        mode: LaunchMode.externalApplication)),
               PopupMenuButton<String>(
+                tooltip: 'Meer',
                 onSelected: (v) async {
+                  if (v == 'pdf') exportJobPdf(context, job);
                   if (v == 'edit') editManualJob(context, job: job);
                   if (v == 'del' &&
                       await confirm(context, 'Klus verwijderen?',
                           'De klus wordt verwijderd. Notities en foto\'s blijven in de app.')) {
                     await store.deleteJob(job.key);
-                    if (context.mounted) Navigator.pop(context);
+                    if (context.mounted && !embedded) Navigator.pop(context);
                   }
                 },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'edit', child: Text('Wijzigen')),
-                  PopupMenuItem(value: 'del', child: Text('Verwijderen')),
+                itemBuilder: (_) => [
+                  const PopupMenuItem(
+                      value: 'pdf',
+                      child: Text('Notities en foto\'s als PDF')),
+                  if (job.isManual) ...const [
+                    PopupMenuItem(value: 'edit', child: Text('Klus wijzigen')),
+                    PopupMenuItem(value: 'del', child: Text('Verwijderen')),
+                  ],
                 ],
               ),
-          ],
-        ),
-        bottomNavigationBar: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: SizedBox(
-              height: 52,
-              child: FilledButton.icon(
-                onPressed: () => exportJobPdf(context, job),
-                icon: const Icon(Icons.ios_share),
-                label: const Text('Exporteer notities en foto\'s (PDF)',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
-              ),
-            ),
+            ],
           ),
-        ),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          children: [
-            ClientLabel(job, size: 14),
-            const SizedBox(height: 2),
-            Text(job.title,
-                style:
-                    const TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 4),
-            Text('${dateLong(job.start)} · ${hm(job.start)}–${hm(job.end)}',
-                style: const TextStyle(color: muted)),
-            ...[
-              const SizedBox(height: 12),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                if (job.location.isNotEmpty)
-                  ActionChip(
-                      avatar: const Icon(Icons.navigation_outlined, size: 18),
-                      label: Text(job.location),
-                      onPressed: () => openRoute(context, job.location)),
-                if (!store.isPersonal(job))
-                  ActionChip(
-                      avatar: const Icon(Icons.co_present_outlined, size: 18),
-                      label: const Text('Show maken'),
-                      tooltip: 'Klok en draaiboek in ShowFriend',
-                      onPressed: () => launchUrl(
-                          showFriendUrl(title: job.title, web: kIsWeb),
-                          mode: LaunchMode.externalApplication)),
-                for (final p in phones)
-                  ActionChip(
-                      avatar: const Icon(Icons.phone_outlined, size: 18),
-                      label: Text(p.label),
-                      onPressed: () => callNumber(p.number)),
-              ]),
-            ],
-            if (job.description.isNotEmpty) ...[
-              const SectionTitle('Info uit Rentman'),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: LinkText(job.description),
-                ),
-              ),
-            ],
-            if (!store.isPersonal(job)) ...[
-              const SectionTitle('Kilometers & onkosten'),
-              ExpensesCard(job: job),
-            ],
-            SectionTitle('Callsheet en documenten',
-                trailing: IconButton(
-                    tooltip: 'Document toevoegen',
-                    icon: const Icon(Icons.upload_file),
-                    onPressed: () => pickAndAddFile(context, job: job))),
-            if (docs.isEmpty)
-              Text(
-                  'Voeg de callsheet (PDF) toe. Hij wordt ${docRetention.inDays} dagen na de klus automatisch verwijderd.',
-                  style: const TextStyle(color: muted)),
-            for (final d in docs) DocTile(doc: d, siblings: docs),
-            SectionTitle('Notities',
-                trailing: IconButton(
-                    tooltip: 'Notitie toevoegen',
-                    icon: const Icon(Icons.add),
-                    onPressed: () => editNote(context, job: job))),
-            if (notes.isEmpty)
-              const Text('Nog geen notities.', style: TextStyle(color: muted)),
-            for (final n in notes)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Card(
-                  child: ListTile(
-                    title: Text(n.heading,
-                        style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text(
-                        [
-                          if (n.title.trim().isNotEmpty) n.text,
-                          '${dateShort(n.created)} ${hm(n.created)}',
-                        ].join('\n'),
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis),
-                    onTap: () => editNote(context, note: n, job: job),
-                  ),
-                ),
-              ),
-            SectionTitle('Foto\'s',
-                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                  IconButton(
-                      tooltip: 'Foto maken',
-                      icon: const Icon(Icons.photo_camera_outlined),
-                      onPressed: () => _addPhoto(context, ImageSource.camera)),
-                  IconButton(
-                      tooltip: 'Uit galerij',
-                      icon: const Icon(Icons.photo_library_outlined),
-                      onPressed: () => _addPhoto(context, ImageSource.gallery)),
-                ])),
-            if (photos.isEmpty)
-              const Text('Nog geen foto\'s.', style: TextStyle(color: muted)),
-            GridView.count(
-              crossAxisCount: 3,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 6,
-              crossAxisSpacing: 6,
-              children: [
-                for (final p in photos)
-                  GestureDetector(
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) =>
-                            PhotoPager(jobKey: job.key, initial: p.id))),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: StoredImage(p.id, cacheWidth: 400, fit: BoxFit.cover),
-                    ),
-                  ),
-              ],
+          body: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ClientLabel(job, size: 14),
+                    const SizedBox(height: 2),
+                    Text(job.title,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 22,
+                            height: 1.2,
+                            fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text(
+                        sameDay(job.start, job.end)
+                            ? '${dateLong(job.start)} · ${hm(job.start)}–${hm(job.end)}'
+                            : '${dateLong(job.start)} ${hm(job.start)} – ${dateLong(job.end)} ${hm(job.end)}',
+                        style: const TextStyle(color: muted)),
+                    if (job.location.isNotEmpty)
+                      Text(job.location, style: const TextStyle(color: muted)),
+                    const SizedBox(height: 12),
+                    ActionRow([
+                      if (job.location.isNotEmpty)
+                        (
+                          Icons.navigation_outlined,
+                          'Route',
+                          () => openRoute(context, job.location)
+                        ),
+                      if (job.contacts.isNotEmpty)
+                        (
+                          Icons.phone_outlined,
+                          'Bellen',
+                          () => callJob(context, job)
+                        ),
+                      (
+                        Icons.edit_note,
+                        'Notitie',
+                        () => editNote(context, job: job)
+                      ),
+                    ], first: true),
+                  ]),
             ),
-          ],
+            TabBar(tabs: [
+              const Tab(text: 'Info'),
+              if (!personal) tab('Uren', hours.length),
+              tab('Notities', notes.length),
+              tab('Foto\'s', photos.length),
+            ]),
+            Expanded(
+              child: TabBarView(children: [
+                _info(context, job, personal),
+                if (!personal) _hours(context, job, hours),
+                _notes(context, job, notes),
+                _photos(context, job, photos),
+              ]),
+            ),
+          ]),
         ),
       );
     });
   }
+
+  static const _pad = EdgeInsets.fromLTRB(16, 4, 16, 32);
+
+  Widget _info(BuildContext context, Job job, bool personal) {
+    final docs = store.docsFor(job.key), contacts = job.contacts;
+    final leave = departureFor(job);
+    return ListView(padding: _pad, children: [
+      if (!personal &&
+          job.location.isNotEmpty &&
+          job.start.isAfter(DateTime.now())) ...[
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (leave != null)
+                    Text('Vertrek om ${hm(leave)}',
+                        style: const TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.w600)),
+                  TravelLine(job: job),
+                ]),
+          ),
+        ),
+      ],
+      if (contacts.isNotEmpty) ...[
+        SectionTitle('Contact',
+            trailing: personal || job.isManual
+                ? null
+                : TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) =>
+                                ContactsScreen(calId: job.calId))),
+                    child: Text('Alle van ${store.clientName(job)}',
+                        overflow: TextOverflow.ellipsis))),
+        for (final p in contacts)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Card(
+              child: ListTile(
+                title: Text(p.name.isEmpty ? p.number : p.name),
+                subtitle: p.name.isEmpty
+                    ? null
+                    : Text([if (p.role.isNotEmpty) p.role, p.number]
+                        .join(' · ')),
+                trailing: Icon(Icons.phone_outlined,
+                    color: Theme.of(context).colorScheme.primary),
+                onTap: () => callNumber(p.number),
+              ),
+            ),
+          ),
+      ],
+      if (job.description.isNotEmpty) ...[
+        SectionTitle(job.isManual ? 'Omschrijving' : 'Info uit de agenda'),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: LinkText(job.description),
+          ),
+        ),
+      ],
+      SectionTitle('Callsheet en documenten',
+          trailing: IconButton(
+              tooltip: 'Document toevoegen',
+              icon: const Icon(Icons.upload_file),
+              onPressed: () => pickAndAddFile(context, job: job))),
+      if (docs.isEmpty)
+        Text(
+            'Voeg de callsheet (PDF) toe. Hij wordt ${docRetention.inDays} dagen na de klus automatisch verwijderd.',
+            style: const TextStyle(color: muted)),
+      for (final d in docs) DocTile(doc: d, siblings: docs),
+      if (!personal) ...[
+        const SectionTitle('Kilometers en onkosten'),
+        ExpensesCard(job: job),
+      ],
+    ]);
+  }
+
+  Widget _hours(BuildContext context, Job job, List<TimeEntry> hours) {
+    final total = hours.fold(Duration.zero, (s, h) => s + h.worked);
+    final running = store.running;
+    return ListView(padding: _pad, children: [
+      const SizedBox(height: 8),
+      Row(children: [
+        Expanded(
+            child: Text('Totaal ${duration(total)}',
+                style: const TextStyle(
+                    fontSize: 17, fontWeight: FontWeight.w600))),
+        if (running == null)
+          TextButton.icon(
+              onPressed: () => store.clockIn(job: job),
+              icon: const Icon(Icons.login, size: 18),
+              label: const Text('Inklokken'))
+        else if (running.jobKey == job.key)
+          TextButton.icon(
+              onPressed: store.clockOut,
+              icon: const Icon(Icons.logout, size: 18),
+              label: const Text('Uitklokken')),
+        TextButton.icon(
+            onPressed: () => editEntry(context, job: job),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Uren')),
+      ]),
+      const SizedBox(height: 8),
+      if (hours.isEmpty)
+        const Text('Nog geen uren bij deze klus.',
+            style: TextStyle(color: muted)),
+      for (final h in hours)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Card(
+            child: ListTile(
+              title: Text(
+                  '${dateShort(h.start)} · ${hm(h.start)}–${h.end == null ? 'nu' : hm(h.end!)}'),
+              subtitle: h.pauseMin == 0 && h.note.isEmpty
+                  ? null
+                  : Text([
+                      if (h.pauseMin > 0) '${h.pauseMin} min pauze',
+                      if (h.note.isNotEmpty) h.note,
+                    ].join(' · ')),
+              trailing: Text(duration(h.worked),
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              onTap: () => editEntry(context, entry: h),
+            ),
+          ),
+        ),
+    ]);
+  }
+
+  Widget _notes(BuildContext context, Job job, List<Note> notes) =>
+      ListView(padding: _pad, children: [
+        const SizedBox(height: 8),
+        if (notes.isEmpty)
+          EmptyHint(
+              icon: Icons.sticky_note_2_outlined,
+              title: 'Nog geen notities',
+              body: 'Notities bij deze klus zie je ook in NoteFriend.',
+              action: FilledButton.icon(
+                  onPressed: () => editNote(context, job: job),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Notitie maken'))),
+        for (final n in notes)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: NoteCard(
+                note: n,
+                selected: false,
+                onTap: () => editNote(context, note: n, job: job)),
+          ),
+      ]);
+
+  Widget _photos(BuildContext context, Job job, List<Photo> photos) =>
+      ListView(padding: _pad, children: [
+        const SizedBox(height: 8),
+        ActionRow([
+          if (!kIsWeb)
+            (
+              Icons.photo_camera_outlined,
+              'Foto maken',
+              () => _addPhoto(context, ImageSource.camera)
+            ),
+          (
+            Icons.photo_library_outlined,
+            kIsWeb ? 'Foto\'s toevoegen' : 'Uit galerij',
+            () => _addPhoto(context, ImageSource.gallery)
+          ),
+        ]),
+        const SizedBox(height: 12),
+        if (photos.isEmpty)
+          const Text('Nog geen foto\'s bij deze klus.',
+              style: TextStyle(color: muted)),
+        LayoutBuilder(
+          builder: (context, box) => GridView.count(
+            crossAxisCount: (box.maxWidth / 130).floor().clamp(3, 8),
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 6,
+            crossAxisSpacing: 6,
+            children: [
+              for (final p in photos)
+                GestureDetector(
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) =>
+                          PhotoPager(jobKey: job.key, initial: p.id))),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child:
+                        StoredImage(p.id, cacheWidth: 400, fit: BoxFit.cover),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ]);
 }

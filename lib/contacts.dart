@@ -5,9 +5,8 @@ library;
 class Contact {
   final String number;
   final String name; // leeg als er geen naam bij staat
-  const Contact(this.number, this.name);
-
-  String get label => name.isEmpty ? number : '$name · $number';
+  final String role; // "Projectleider: Sam" geeft Projectleider
+  const Contact(this.number, this.name, [this.role = '']);
 }
 
 final _candidate = RegExp(
@@ -18,6 +17,9 @@ final _notPhone = RegExp(
 final _label = RegExp(
     r'[\s,;:(\-–|/]*\b(telefoonnummer|telefoon|tel|mobiel|mob|gsm|bel|nummer|nr|t|m)?[.:\s,;(\-–|/]*$',
     caseSensitive: false);
+
+final _plainLabel =
+    RegExp(r'^(contact|contactpersoon|naam|info|opmerking)$', caseSensitive: false);
 
 /// Nummer zonder leestekens, of null als het geen telefoonnummer is.
 String? _phone(String raw) {
@@ -45,14 +47,46 @@ List<Contact> findContacts(String text) {
       var name = before.replaceFirst(_label, '').trim();
       // "Contact: Jan" -> "Jan"
       final colon = name.lastIndexOf(':');
-      if (colon >= 0) name = name.substring(colon + 1).trim();
+      var role = '';
+      if (colon >= 0) {
+        role = name.substring(0, colon).split(RegExp(r'[,;|/]')).last.trim();
+        name = name.substring(colon + 1).trim();
+        if (role.length > 30 || _plainLabel.hasMatch(role)) role = '';
+      }
       name = name.replaceAll(RegExp(r'^[\s,;:|/)\-–]+|[\s,;:|/(\-–]+$'), '');
       if (const ['of', 'en', 'bel', 'via', 'op'].contains(name.toLowerCase())) {
         name = '';
       }
       if (name.length > 40) name = '';
-      out.add(Contact(number, name));
+      out.add(Contact(number, name, name.isEmpty ? '' : role));
     }
   }
   return out;
+}
+
+/// Zelfde nummer, anders geschreven: 0612345678 en +31612345678.
+String phoneKey(String number) {
+  final d = number.replaceAll(RegExp(r'\D'), '');
+  return d.length > 9 ? d.substring(d.length - 9) : d;
+}
+
+class SavedContact {
+  final String name, role, phone, email;
+  const SavedContact(
+      {this.name = '', this.role = '', this.phone = '', this.email = ''});
+
+  Map<String, dynamic> toMap() =>
+      {'name': name, 'role': role, 'phone': phone, 'email': email};
+
+  factory SavedContact.fromMap(Map m) => SavedContact(
+      name: '${m['name'] ?? ''}',
+      role: '${m['role'] ?? ''}',
+      phone: '${m['phone'] ?? ''}',
+      email: '${m['email'] ?? ''}');
+
+  String get title => name.isNotEmpty
+      ? name
+      : phone.isNotEmpty
+          ? phone
+          : email;
 }

@@ -16,6 +16,7 @@ import 'ical.dart';
 import 'job_changes.dart';
 import 'merge.dart';
 import 'route.dart' show Place;
+import 'travel.dart' show Travel;
 
 String newId() =>
     '${DateTime.now().microsecondsSinceEpoch}${Random().nextInt(9999)}';
@@ -411,6 +412,14 @@ class AppTile {
         section: m['section'] ?? 'Algemeen',
         order: _num(m['order']),
       );
+}
+
+/// Contact in de lijst van een opdrachtgever. [job]: de klus waar hij in stond.
+class ClientContact {
+  final SavedContact contact;
+  final Job? job;
+  final bool saved;
+  const ClientContact(this.contact, this.job, this.saved);
 }
 
 /// Eigen gegevens bij een klus (ook bij Rentman-klussen, die zelf
@@ -829,6 +838,60 @@ class Store extends ChangeNotifier {
   Future<void> setPlace(String location, Place p) => _sync.put('places',
       {...?(_sync.get('places') as Map?), _placeKey(location): p.toMap()});
 
+  // ---------- Vertrektijd ----------
+  /// Zelf aangezet: reistijd vanzelf opzoeken voor klussen die eraan komen.
+  bool get autoTravel => pref('autoTravel', false) == true;
+
+  /// Speling in minuten bovenop de reistijd.
+  int get travelMargin => _num(pref('travelMargin', 15)).round();
+
+  String _travelKey(Job j) {
+    final a = placeFor(homeAddress), b = placeFor(j.location);
+    return a == null || b == null
+        ? ''
+        : '${a.lat},${a.lon}>${b.lat},${b.lon}';
+  }
+
+  Travel? travelFor(Job j) {
+    if (j.location.isEmpty) return null;
+    final v = (_sync.get('travel') as Map?)?[_travelKey(j)];
+    return v is Map ? Travel(_num(v['min']).round(), _num(v['km'])) : null;
+  }
+
+  Future<void> setTravel(Job j, Travel t) async {
+    final key = _travelKey(j);
+    if (key.isEmpty) return;
+    await _sync.put('travel', {
+      ...?(_sync.get('travel') as Map?),
+      key: {'min': t.minutes, 'km': t.km}
+    });
+    notifyListeners();
+  }
+
+  // ---------- Kleur per opdrachtgever ----------
+  static const clientColors = [
+    0xFFEF9F27, 0xFF5B9BE6, 0xFF4CAF7A, 0xFFE57399, 0xFFB07CE8, 0xFF3DBFB8,
+    0xFFE5654B, 0xFFD6C34A, //
+  ];
+
+  /// Zelf gekozen kleur, anders op volgorde van toevoegen.
+  int calendarColor(String calId) {
+    final own = pref('color_$calId');
+    if (own is num) return own.toInt();
+    final ids = _cals.keys.map((k) => '$k').toList()..sort();
+    final i = ids.indexOf(calId);
+    return clientColors[(i < 0 ? 0 : i) % clientColors.length];
+  }
+
+  Future<void> setCalendarColor(String calId, int color) =>
+      setPref('color_$calId', color);
+
+  int clientColor(Job j) => j.isManual
+      ? 0xFFB8B6AF
+      : isPersonal(j)
+          ? 0xFF8A8984
+          : calendarColor(j.calId);
+
   /// Webversie: zelf gekozen om zonder account verder te gaan.
   bool get skipLogin => _sync.get('skipLogin') == true;
   Future<void> setSkipLogin(bool v) async {
@@ -1062,6 +1125,41 @@ class Store extends ChangeNotifier {
   Future<void> saveManualJob(Job j) => _put('job', j.key, j.toMap());
 
   Future<void> deleteJob(String key) => _del('job', key);
+
+  // ---------- Contacten per opdrachtgever ----------
+  // Zelf bewaarde contacten staan als gewone instelling, per agenda.
+  static String _contactKey(String calId) => 'contacts_$calId';
+
+  List<SavedContact> savedContacts(String calId) {
+    final v = pref(_contactKey(calId));
+    return v is! List
+        ? []
+        : [
+            for (final m in v)
+              if (m is Map) SavedContact.fromMap(m)
+          ];
+  }
+
+  Future<void> saveContacts(String calId, List<SavedContact> l) =>
+      setPref(_contactKey(calId), [for (final c in l) c.toMap()]);
+
+  /// Zelf bewaard, aangevuld met wat er in de klussen van deze opdrachtgever
+  /// staat (nieuwste klus eerst).
+  List<ClientContact> contactsOf(String calId) {
+    final saved = savedContacts(calId);
+    final out = [for (final c in saved) ClientContact(c, null, true)];
+    final known = {for (final c in saved) phoneKey(c.phone)};
+    for (final j in jobs.reversed.where((j) => j.calId == calId)) {
+      for (final c in j.contacts) {
+        if (!known.add(phoneKey(c.number))) continue;
+        out.add(ClientContact(
+            SavedContact(name: c.name, role: c.role, phone: c.number),
+            j,
+            false));
+      }
+    }
+    return out;
+  }
 
   // ---------- Notities ----------
   /// Alle notities behalve de prullenbak (archief telt wel mee).
@@ -1342,13 +1440,13 @@ class Store extends ChangeNotifier {
   Future<void> deletePhoto(String id) => _del('photo', id);
 
   // ---------- Documenten en links ----------
-  List<Doc> get _allDocs => _all(_docs, Doc.fromMap);
+  List<Doc> get allDocs => _all(_docs, Doc.fromMap);
 
   List<Doc> docsFor(String jobKey) =>
-      _allDocs.where((d) => d.jobKey == jobKey).toList()
+      allDocs.where((d) => d.jobKey == jobKey).toList()
         ..sort((a, b) => a.created.compareTo(b.created));
 
-  List<Doc> get libraryDocs => _allDocs.where((d) => d.jobKey == null).toList()
+  List<Doc> get libraryDocs => allDocs.where((d) => d.jobKey == null).toList()
     ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
   Future<void> addFile(String name, Uint8List bytes, {Job? job}) async {
@@ -1380,7 +1478,7 @@ class Store extends ChangeNotifier {
   /// Callsheets 30 dagen na de klus automatisch verwijderen.
   Future<int> cleanupExpiredDocs() async {
     final now = DateTime.now();
-    final expired = _allDocs
+    final expired = allDocs
         .where((d) => d.deleteAfter != null && d.deleteAfter!.isBefore(now))
         .toList();
     for (final d in expired) {
@@ -1390,14 +1488,19 @@ class Store extends ChangeNotifier {
   }
 
   // ---------- Tabs en dashboard (per apparaat, niet gesynchroniseerd) ----------
-  static const allTabs = ['dashboard', 'today', 'jobs', 'hours', 'notes', 'tools'];
+  static const allTabs = ['today', 'jobs', 'hours', 'notes', 'tools'];
 
   List<String> get enabledTabs {
     final v = _sync.get('tabs');
     final l = v == null
         ? List.of(allTabs)
-        : List<String>.from(v as List).where(allTabs.contains).toList();
-    return l.isEmpty ? ['dashboard'] : l;
+        // Dashboard en Vandaag zijn samengevoegd.
+        : allTabs
+            .where((t) =>
+                v is List &&
+                (v.contains(t) || (t == 'today' && v.contains('dashboard'))))
+            .toList();
+    return l.isEmpty ? ['today'] : l;
   }
 
   Future<void> setTabEnabled(String tab, bool on) async {

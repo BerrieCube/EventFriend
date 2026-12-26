@@ -9,13 +9,19 @@ import '../format.dart';
 import '../note_text.dart';
 import '../store.dart';
 import 'apps.dart';
+import '../travel.dart';
+import 'calendars.dart';
 import 'changes.dart';
 import 'clock.dart';
 import 'common.dart';
+import '../theme.dart' show amber;
 import 'docs.dart';
+import 'expenses.dart' show askHomeAddress;
 import 'job_detail.dart';
 import 'notes.dart';
+import 'places.dart';
 import 'overview.dart';
+import 'search.dart';
 import 'tools.dart';
 
 /// Een blok op het dashboard.
@@ -34,12 +40,12 @@ class DashItem {
 
 /// Standaardindeling bij de eerste keer.
 List<DashItem> defaultDashboard() => [
-      DashItem('clock', wide: true),
       DashItem('today', wide: true),
-      DashItem('clock_in'),
-      DashItem('to_process'),
-      DashItem('tomorrow', wide: true),
       DashItem('quick_note', wide: true),
+      DashItem('tomorrow', wide: true),
+      DashItem('upcoming', wide: true),
+      DashItem('to_process'),
+      DashItem('clock_in'),
     ];
 
 /// Alle bloksoorten voor "Blok toevoegen": (type, naam, icoon, groep).
@@ -47,6 +53,7 @@ const _catalog = <(String, String, IconData, String)>[
   ('today', 'Klus vandaag', Icons.today, 'Klussen'),
   ('next', 'Volgende klus', Icons.event_outlined, 'Klussen'),
   ('tomorrow', 'Klus van morgen', Icons.event_available_outlined, 'Klussen'),
+  ('upcoming', 'Binnenkort', Icons.date_range_outlined, 'Klussen'),
   (
     'clock_in',
     'In/uitklokken',
@@ -139,6 +146,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       'today',
       'next',
       'tomorrow',
+      'upcoming',
       'quick_note',
       'clock',
       'note'
@@ -235,7 +243,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_editing ? 'Dashboard bewerken' : 'Dashboard'),
+        title: Text(_editing ? 'Startscherm indelen' : 'Vandaag'),
         actions: _editing
             ? [
                 TextButton(
@@ -243,8 +251,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     child: const Text('Klaar')),
               ]
             : [
+                const SearchAction(),
                 IconButton(
-                    tooltip: 'Dashboard bewerken',
+                    tooltip: 'Startscherm indelen',
                     icon: const Icon(Icons.edit_outlined),
                     onPressed: () => setState(() => _editing = true)),
                 const SettingsAction(),
@@ -274,16 +283,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           icon: const Icon(Icons.edit_outlined),
                           label: const Text('Bewerken')),
                     ),
-                  if (!_editing) const ChangesCard(),
-                  Wrap(spacing: gap, runSpacing: gap, children: [
-                    for (var i = 0; i < items.length; i++)
-                      SizedBox(
-                        width: widthOf(items[i]),
-                        child: _editing
-                            ? _editable(items, i, widthOf(items[i]))
-                            : _Block(item: items[i]),
+                  if (!_editing) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                      child: Text(
+                          '${dateLong(DateTime.now())} · week ${isoWeek(DateTime.now())}',
+                          style: const TextStyle(color: muted)),
+                    ),
+                    const ChangesCard(),
+                    if (store.calendars.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Card(
+                          child: EmptyHint(
+                            icon: Icons.link,
+                            title: 'Koppel Rentman',
+                            body:
+                                'Voeg de iCal-link van een opdrachtgever toe, dan zie je hier je klus van vandaag.',
+                            action: FilledButton.icon(
+                                onPressed: () => showAddCalendar(context),
+                                icon: const Icon(Icons.add),
+                                label: const Text('Agenda toevoegen')),
+                          ),
+                        ),
                       ),
-                  ]),
+                  ],
+                  if (_editing)
+                    Wrap(spacing: gap, runSpacing: gap, children: [
+                      for (var i = 0; i < items.length; i++)
+                        SizedBox(
+                          width: widthOf(items[i]),
+                          child: _editable(items, i, widthOf(items[i])),
+                        ),
+                    ])
+                  else
+                    _columns(items, (cols / 2).floor()),
                   if (_editing) ...[
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
@@ -319,6 +353,43 @@ class _DashboardScreenState extends State<DashboardScreen> {
         });
       }),
     );
+  }
+
+  /// Blokken in [n] kolommen onder elkaar, zodat er geen gaten vallen. Twee
+  /// smalle blokken na elkaar delen een rij.
+  Widget _columns(List<DashItem> items, int n) {
+    const gap = 8.0;
+    final rows = <Widget>[];
+    for (var i = 0; i < items.length; i++) {
+      final a = items[i];
+      if (a.wide) {
+        rows.add(_Block(item: a));
+        continue;
+      }
+      final pair =
+          i + 1 < items.length && !items[i + 1].wide ? items[++i] : null;
+      rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: _Block(item: a)),
+        const SizedBox(width: gap),
+        Expanded(
+            child: pair == null ? const SizedBox() : _Block(item: pair)),
+      ]));
+    }
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      for (var c = 0; c < n; c++) ...[
+        if (c > 0) const SizedBox(width: gap),
+        Expanded(
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = c; i < rows.length; i += n)
+                  Padding(
+                      padding: const EdgeInsets.only(bottom: gap),
+                      child: rows[i]),
+              ]),
+        ),
+      ],
+    ]);
   }
 
   Widget _editable(List<DashItem> items, int i, double width) {
@@ -437,14 +508,9 @@ class _Block extends StatelessWidget {
       case 'clock':
         return const _ClockBlock();
       case 'today':
-        final jobs = store.todayJobs;
-        return _JobBlock(
-            label: 'Vandaag',
-            job: jobs.firstOrNull,
-            empty: store.jobsOn(now).isEmpty
-                ? 'Geen klus vandaag'
-                : 'Klus van vandaag zit erop',
-            more: jobs.length - 1);
+        return const _TodayBlock();
+      case 'upcoming':
+        return const _UpcomingBlock();
       case 'next':
         // Eerste klus op een volgende dag (vandaag staat in 'Klus vandaag').
         final tomorrowStart = DateTime(now.year, now.month, now.day + 1);
@@ -683,6 +749,7 @@ class _JobBlock extends StatelessWidget {
                     Text(
                         [
                           '${hm(j.start)}–${hm(j.end)}',
+                          if (departureFor(j) case final d?) 'vertrek ${hm(d)}',
                           if (j.location.isNotEmpty) j.location,
                         ].join(' · '),
                         maxLines: 2,
@@ -729,6 +796,245 @@ class _JobBlock extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Alles voor vandaag: vertrek, start en einde, route, bellen en notitie.
+class _TodayBlock extends StatelessWidget {
+  const _TodayBlock();
+
+  @override
+  Widget build(BuildContext context) => StoreBuilder(builder: (context) {
+        final now = DateTime.now();
+        final jobs = store.todayJobs;
+        if (jobs.isEmpty) {
+          return Card(
+            child: ListTile(
+              leading: const Icon(Icons.free_breakfast_outlined, color: muted),
+              title: Text(store.jobsOn(now).isEmpty
+                  ? 'Geen klus vandaag'
+                  : 'Klus van vandaag zit erop'),
+            ),
+          );
+        }
+        return Column(children: [
+          for (final (i, j) in jobs.indexed) ...[
+            if (i > 0) const SizedBox(height: 8),
+            TodayJobCard(job: j),
+          ],
+        ]);
+      });
+}
+
+class TodayJobCard extends StatelessWidget {
+  final Job job;
+  const TodayJobCard({super.key, required this.job});
+
+  @override
+  Widget build(BuildContext context) {
+    final j = job;
+    final docs = store.docsFor(j.key);
+    final leave = departureFor(j), now = DateTime.now();
+    Widget time(String label, DateTime t, {bool strong = false}) => Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: const TextStyle(color: muted, fontSize: 12)),
+            Text(hm(t),
+                style: TextStyle(
+                    fontSize: 25,
+                    fontWeight: FontWeight.w700,
+                    color: strong ? amber : null)),
+          ]),
+        );
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => openJob(context, j.key),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ClientLabel(j, size: 13),
+            const SizedBox(height: 2),
+            Text(j.title,
+                style:
+                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            if (j.location.isNotEmpty)
+              Text(j.location, style: const TextStyle(color: muted)),
+            const SizedBox(height: 12),
+            Row(children: [
+              // Eerst wat er het eerst komt: vertrekken, dan beginnen.
+              if (leave != null && now.isBefore(j.start))
+                time('Vertrek', leave, strong: true),
+              time('Start', j.start, strong: leave == null),
+              time('Einde', j.end),
+            ]),
+            if (!store.isPersonal(j) && now.isBefore(j.start))
+              TravelLine(job: j),
+            const SizedBox(height: 12),
+            ActionRow([
+              if (j.location.isNotEmpty)
+                (
+                  Icons.navigation_outlined,
+                  'Route',
+                  () => openRoute(context, j.location)
+                ),
+              if (j.contacts.isNotEmpty)
+                (Icons.phone_outlined, 'Bellen', () => callJob(context, j)),
+              if (docs.isNotEmpty)
+                (
+                  Icons.description_outlined,
+                  'Callsheet',
+                  () => openDoc(context, docs.first, siblings: docs)
+                ),
+              (
+                Icons.edit_note,
+                'Notitie',
+                () => editNote(context, job: j)
+              ),
+            ], first: true),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Reistijd onder de tijden, of de knop om die aan te zetten.
+class TravelLine extends StatefulWidget {
+  final Job job;
+  const TravelLine({super.key, required this.job});
+
+  @override
+  State<TravelLine> createState() => _TravelLineState();
+}
+
+class _TravelLineState extends State<TravelLine> {
+  bool _busy = false;
+
+  Future<void> _find() async {
+    if (store.homeAddress.isEmpty) {
+      final home = await askHomeAddress(context);
+      if (home == null || home.isEmpty || !mounted) return;
+    }
+    setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      var t = await lookupTravel(widget.job);
+      if (t == null && mounted) {
+        // Niet zeker genoeg: zelf laten kiezen.
+        final home = await knownPlace(store.homeAddress);
+        if (home == null && mounted) {
+          await pickPlace(context, store.homeAddress,
+              title: 'Je thuisadres kiezen');
+        }
+        if (await knownPlace(widget.job.location) == null && mounted) {
+          await pickPlace(context, widget.job.location);
+        }
+        t = await lookupTravel(widget.job);
+      }
+      if (t != null && !store.autoTravel) {
+        await store.setPref('autoTravel', true);
+      }
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('De reistijd opzoeken lukt nu niet.')));
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final j = widget.job, t = store.travelFor(j);
+    if (j.location.isEmpty) return const SizedBox.shrink();
+    if (t != null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(children: [
+          const Icon(Icons.directions_car_outlined, size: 16, color: muted),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+                '${t.text} rijden zonder files + ${store.travelMargin} min speling',
+                style: const TextStyle(color: muted, fontSize: 13)),
+          ),
+        ]),
+      );
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        style: const ButtonStyle(
+            padding: WidgetStatePropertyAll(EdgeInsets.only(right: 8)),
+            visualDensity: VisualDensity.compact),
+        onPressed: _busy ? null : _find,
+        icon: _busy
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(Icons.directions_car_outlined, size: 18),
+        label: const Text('Vertrektijd berekenen'),
+      ),
+    );
+  }
+}
+
+/// De eerstvolgende drie klussen na morgen.
+class _UpcomingBlock extends StatelessWidget {
+  const _UpcomingBlock();
+
+  @override
+  Widget build(BuildContext context) => StoreBuilder(builder: (context) {
+        final now = DateTime.now();
+        final from = DateTime(now.year, now.month, now.day + 2);
+        final jobs = store.planningJobs
+            .where((j) => !j.start.isBefore(from))
+            .take(3)
+            .toList();
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 6, 6),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Binnenkort',
+                  style: TextStyle(color: muted, fontSize: 12)),
+              if (jobs.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 6),
+                  child: Text('Geen klussen gepland',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              for (final j in jobs)
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => openJob(context, j.key),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                    child: Row(children: [
+                      SizedBox(
+                        width: 86,
+                        child: Text('${dateShort(j.start)}\n${hm(j.start)}',
+                            style: const TextStyle(color: muted, height: 1.3)),
+                      ),
+                      Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ClientLabel(j, size: 12),
+                              Text(j.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600)),
+                            ]),
+                      ),
+                      const Icon(Icons.chevron_right, color: muted),
+                    ]),
+                  ),
+                ),
+            ]),
+          ),
+        );
+      });
 }
 
 class _ClockInBlock extends StatefulWidget {
