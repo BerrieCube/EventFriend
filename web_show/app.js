@@ -424,7 +424,12 @@ function watch(id, role) {
   });
   const r = room;
   view.net?.(r);
-  ticker = setInterval(() => { if (s && room === r) view.tick(s, r.now()); }, 100);
+  let n = 0;
+  ticker = setInterval(() => {
+    if (room !== r) return;
+    if (s) view.tick(s, r.now());
+    if (role === 'stage' && ++n % 10 === 0) view.net(r);
+  }, 100);
 }
 
 function stage(wait) {
@@ -437,7 +442,7 @@ function stage(wait) {
   app.replaceChildren(out);
   return {
     state() {}, tick: (s, now) => f.draw(s, now),
-    net: (r) => { net.textContent = r.online || [...r.peers.values()].some((p) => p.via === 'local') ? 'Verbonden' : 'Geen verbinding, de klok loopt door'; },
+    net: (r) => { const t = r.linked ? 'Verbonden' : 'Geen verbinding, de klok loopt door'; if (net.textContent !== t) net.textContent = t; },
   };
 }
 
