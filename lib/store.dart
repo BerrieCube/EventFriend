@@ -1,9 +1,11 @@
 /// Lokale opslag (werkt offline, op Android en in de browser).
 library;
 
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:http/http.dart' as http;
@@ -227,21 +229,18 @@ class Photo {
   final String jobKey;
   String caption;
   final DateTime created;
-  final Uint8List bytes;
 
   Photo(
       {required this.id,
       required this.jobKey,
       required this.caption,
-      required this.created,
-      required this.bytes});
+      required this.created});
 
   Map<String, dynamic> toMap() => {
         'id': id,
         'jobKey': jobKey,
         'caption': caption,
         'created': created.toIso8601String(),
-        'bytes': bytes,
       };
 
   factory Photo.fromMap(Map<String, dynamic> m) => Photo(
@@ -249,7 +248,6 @@ class Photo {
         jobKey: '${m['jobKey']}',
         caption: _str(m['caption']) ?? '',
         created: _date(m['created']) ?? _unknown,
-        bytes: m['bytes'] as Uint8List,
       );
 }
 
@@ -314,7 +312,6 @@ class Doc {
   String? jobKey; // null = bibliotheek (Tools)
   DateTime created;
   DateTime? deleteAfter; // callsheets: 30 dagen na de klus
-  Uint8List? bytes;
 
   Doc(
       {required this.id,
@@ -325,8 +322,7 @@ class Doc {
       this.size = 0,
       this.jobKey,
       required this.created,
-      this.deleteAfter,
-      this.bytes});
+      this.deleteAfter});
 
   bool get isLink => type == 'link';
   bool get isPdf =>
@@ -342,7 +338,6 @@ class Doc {
         'jobKey': jobKey,
         'created': created.toIso8601String(),
         'deleteAfter': deleteAfter?.toIso8601String(),
-        'bytes': bytes,
       };
 
   factory Doc.fromMap(Map<String, dynamic> m) => Doc(
@@ -356,7 +351,6 @@ class Doc {
         created: _date(m['created']) ?? _unknown,
         deleteAfter:
             _date(m['deleteAfter']),
-        bytes: m['bytes'] as Uint8List?,
       );
 }
 
@@ -492,16 +486,85 @@ class Store extends ChangeNotifier {
     await Hive.close();
     _photoIndex = null;
     _mediaOpening = null;
+    _recent.clear();
+    _recentSize = 0;
   }
 
   Future<void>? _mediaOpening;
 
+  /// Foto's en bestanden zelf, los van hun gegevens. Deze blijven op schijf en
+  /// worden pas gelezen als ze in beeld komen.
+  late LazyBox _blobs;
+
   /// Opent foto's en documenten als dat nog niet gebeurd is.
   Future<void> ensureMedia() => _mediaOpening ??= () async {
+        _blobs = await Hive.openLazyBox(
+            isNoteFriend && kIsWeb ? 'nf_blobs' : 'blobs');
         _photos = await _openBox('photos');
-        _photos.watch().listen((_) => _invalidatePhotos());
         _docs = await _openBox('docs');
+        await _splitMedia('photo', _photos);
+        await _splitMedia('doc', _docs);
+        _photos.watch().listen((_) => _invalidatePhotos());
       }();
+
+  /// Oudere versies bewaarden de foto in hetzelfde gegeven. Eerst kopiëren en
+  /// nakijken, dan pas de oude plek leegmaken. Wordt dit onderbroken, dan gaat
+  /// het de volgende keer verder.
+  Future<void> _splitMedia(String kind, Box box) async {
+    var moved = false;
+    for (final k in box.keys.toList()) {
+      final v = box.get(k);
+      if (v is! Map || !v.containsKey('bytes')) continue;
+      final bytes = v['bytes'];
+      if (bytes is Uint8List) {
+        await _blobs.put('$kind|$k', bytes);
+        final check = await _blobs.get('$kind|$k');
+        if (check is! Uint8List || check.length != bytes.length) continue;
+      }
+      await box.put(k, _m(v)..remove('bytes'));
+      moved = true;
+    }
+    if (moved) await box.compact();
+  }
+
+  bool hasMedia(String kind, String id) => _blobs.containsKey('$kind|$id');
+
+  /// Laatst bekeken foto's, zodat bladeren en scrollen vlot blijft.
+  final _recent = LinkedHashMap<String, Uint8List>();
+  int _recentSize = 0;
+  static const _recentMax = 40 * 1024 * 1024;
+
+  Uint8List? cachedMedia(String kind, String id) {
+    final key = '$kind|$id', b = _recent.remove(key);
+    if (b != null) _recent[key] = b; // weer vooraan
+    return b;
+  }
+
+  void _forgetMedia(String key) =>
+      _recentSize -= _recent.remove(key)?.length ?? 0;
+
+  Future<Uint8List?> mediaBytes(String kind, String id) async {
+    final hit = cachedMedia(kind, id);
+    if (hit != null) return hit;
+    await ensureMedia();
+    final key = '$kind|$id', b = await _blobs.get(key);
+    if (b is! Uint8List) return null;
+    _forgetMedia(key);
+    _recent[key] = b;
+    _recentSize += b.length;
+    while (_recentSize > _recentMax && _recent.length > 1) {
+      _forgetMedia(_recent.keys.first);
+    }
+    return b;
+  }
+
+  Future<void> _putMedia(
+      String kind, String id, Map<String, dynamic> m, Uint8List bytes) async {
+    _forgetMedia('$kind|$id');
+    // Eerst het bestand: een gegeven zonder bestand is erger dan andersom.
+    await _blobs.put('$kind|$id', bytes);
+    await _put(kind, id, m);
+  }
 
   Future<Box> _openBox(String name) {
     // Op het web delen EventFriend en NoteFriend hetzelfde domein (en dus
@@ -522,6 +585,9 @@ class Store extends ChangeNotifier {
     _prefs = await _openBox('prefs');
     if (media) await ensureMedia();
     await _repairHours();
+    // Oudere versies bewaarden de pincode leesbaar.
+    final old = _sync.get('privatePin');
+    if (old is String && !hasPin) await setPin(old);
   }
 
   /// Een oudere app-versie zette onbekende soorten (zoals 'jobmeta') bij de
@@ -656,7 +722,7 @@ class Store extends ChangeNotifier {
       if (kIsWeb) {
         final f = remoteIcalFetch;
         if (f == null) {
-          throw Exception('Log in (tandwiel → Account) om agenda\'s in de browser op te halen.');
+          throw Exception('Log in (tandwiel, dan Account) om agenda\'s in de browser op te halen.');
         }
         body = await f(c.url).timeout(const Duration(seconds: 30));
       } else {
@@ -1086,9 +1152,8 @@ class Store extends ChangeNotifier {
           id: '${n.id}_img$i',
           jobKey: 'note:${n.id}',
           caption: '',
-          created: n.created,
-          bytes: images[i]);
-      await _put('photo', p.id, p.toMap());
+          created: n.created);
+      await _putMedia('photo', p.id, p.toMap(), images[i]);
     }
   }
 
@@ -1113,11 +1178,60 @@ class Store extends ChangeNotifier {
       }) as num)
           .toInt();
 
-  /// Pincode voor Privé: alleen op dit apparaat bewaard, niet gesynchroniseerd.
-  String? get privatePin => _sync.get('privatePin') as String?;
-  Future<void> setPrivatePin(String? pin) async {
-    pin == null ? await _sync.delete('privatePin') : await _sync.put('privatePin', pin);
+  /// Pincode voor Privé: alleen op dit apparaat, en alleen als afdruk. De
+  /// cijfers zelf zijn nergens terug te lezen.
+  bool get hasPin => _sync.get('pinHash') is String;
+
+  static const _pinRounds = 20000;
+  static String _hashPin(String pin, String salt) {
+    var h = sha256.convert(utf8.encode('$salt|$pin')).bytes;
+    final key = utf8.encode(salt);
+    for (var i = 0; i < _pinRounds; i++) {
+      h = sha256.convert([...h, ...key]).bytes;
+    }
+    return base64Encode(h);
+  }
+
+  Future<void> setPin(String? pin) async {
+    await _sync.deleteAll(['privatePin', 'pinFails', 'pinUntil']);
+    if (pin == null) {
+      await _sync.deleteAll(['pinHash', 'pinSalt']);
+    } else {
+      final rnd = Random.secure();
+      final salt =
+          base64Encode([for (var i = 0; i < 16; i++) rnd.nextInt(256)]);
+      await _sync.putAll({'pinSalt': salt, 'pinHash': _hashPin(pin, salt)});
+    }
     notifyListeners();
+  }
+
+  /// Zo lang moet je nog wachten na te veel foute pogingen.
+  Duration get pinWait {
+    final until = _date(_sync.get('pinUntil'));
+    final left = until?.difference(DateTime.now()) ?? Duration.zero;
+    // Klok teruggezet: nooit langer dan een uur vast.
+    return left.isNegative
+        ? Duration.zero
+        : left > const Duration(hours: 1)
+            ? const Duration(hours: 1)
+            : left;
+  }
+
+  /// Na vijf fouten een halve minuut wachten, daarna telkens dubbel zo lang.
+  Future<bool> checkPin(String pin) async {
+    if (pinWait > Duration.zero) return false;
+    if (_hashPin(pin, '${_sync.get('pinSalt')}') == _sync.get('pinHash')) {
+      await _sync.deleteAll(['pinFails', 'pinUntil']);
+      return true;
+    }
+    final fails = ((_sync.get('pinFails') as int?) ?? 0) + 1;
+    await _sync.put('pinFails', fails);
+    if (fails >= 5) {
+      final sec = min(3600, 30 * (1 << min(fails - 5, 7)));
+      await _sync.put('pinUntil',
+          DateTime.now().add(Duration(seconds: sec)).toIso8601String());
+    }
+    return false;
   }
 
   /// Laatst gekozen omgeving in Notities (lokaal): 'work', 'private' of 'all'.
@@ -1219,9 +1333,8 @@ class Store extends ChangeNotifier {
         id: newId(),
         jobKey: jobKey,
         caption: '',
-        created: DateTime.now(),
-        bytes: bytes);
-    await _put('photo', p.id, p.toMap());
+        created: DateTime.now());
+    await _putMedia('photo', p.id, p.toMap(), bytes);
   }
 
   Future<void> savePhoto(Photo p) => _put('photo', p.id, p.toMap());
@@ -1238,11 +1351,6 @@ class Store extends ChangeNotifier {
   List<Doc> get libraryDocs => _allDocs.where((d) => d.jobKey == null).toList()
     ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
-  Uint8List? docBytes(String id) {
-    final v = _docs.get(id);
-    return v == null ? null : _m(v)['bytes'] as Uint8List?;
-  }
-
   Future<void> addFile(String name, Uint8List bytes, {Job? job}) async {
     final d = Doc(
       id: newId(),
@@ -1253,9 +1361,8 @@ class Store extends ChangeNotifier {
       jobKey: job?.key,
       created: DateTime.now(),
       deleteAfter: job == null ? null : job.end.add(docRetention),
-      bytes: bytes,
     );
-    await _put('doc', d.id, d.toMap());
+    await _putMedia('doc', d.id, d.toMap(), bytes);
   }
 
   Future<void> addLink(String name, String url) async {
@@ -1442,9 +1549,15 @@ class Store extends ChangeNotifier {
     final marked = _markDirty(kind, id);
     final saved = _box(kind).delete(id);
     if (kind == 'photo') _invalidatePhotos();
-    await Future.wait([marked, saved]);
+    await Future.wait([marked, saved, _dropBlob(kind, id)]);
     notifyListeners();
     onLocalChange?.call();
+  }
+
+  Future<void> _dropBlob(String kind, String id) async {
+    if (!_isMedia(kind)) return;
+    _forgetMedia('$kind|$id');
+    await _blobs.delete('$kind|$id');
   }
 
   /// Uploaden gelukt. Is er tijdens het uploaden opnieuw gewijzigd, dan blijft
@@ -1521,17 +1634,11 @@ class Store extends ChangeNotifier {
     final v = _box(kind).get(id);
     if (v == null) return null;
     final m = _m(v);
-    if (kind == 'photo' || kind == 'doc') m.remove('bytes');
     if (kind == 'calendar') {
       m.remove('lastSync');
       m.remove('error');
     }
     return m;
-  }
-
-  Uint8List? photoBytes(String id) {
-    final v = _photos.get(id);
-    return v == null ? null : _m(v)['bytes'] as Uint8List?;
   }
 
   bool hasLocal(String kind, String id) => _box(kind).containsKey(id);
@@ -1545,6 +1652,7 @@ class Store extends ChangeNotifier {
     final box = _box(kind);
     if (data == null) {
       await box.delete(id);
+      await _dropBlob(kind, id);
       if (kind == 'calendar') {
         final keys =
             _jobs.keys.where((k) => _m(_jobs.get(k))['calId'] == id).toList();
@@ -1570,14 +1678,18 @@ class Store extends ChangeNotifier {
       m['created'] = m['updated'] = _date(at)!.toIso8601String();
     }
     if (kind == 'photo') {
-      final b = bytes ?? photoBytes(id);
-      if (b == null) return;
-      m['bytes'] = b;
+      if (bytes != null) {
+        _forgetMedia('photo|$id');
+        await _blobs.put('photo|$id', bytes);
+      }
+      if (!hasMedia('photo', id)) return;
     }
     if (kind == 'doc' && m['type'] != 'link') {
-      final b = bytes ?? docBytes(id);
-      if (b == null) return;
-      m['bytes'] = b;
+      if (bytes != null) {
+        _forgetMedia('doc|$id');
+        await _blobs.put('doc|$id', bytes);
+      }
+      if (!hasMedia('doc', id)) return;
     }
     await box.put(id, m);
   }
@@ -1618,6 +1730,65 @@ class Store extends ChangeNotifier {
       _sync.put('lastSyncTime', t.toIso8601String());
 
   void refresh() => notifyListeners();
+
+  /// Alles van dit apparaat wissen (bij uitloggen op een geleende computer).
+  /// Raakt het account en andere apparaten niet: er wordt niets als gewijzigd
+  /// gemarkeerd.
+  Future<void> wipe() async {
+    await ensureMedia();
+    _recent.clear();
+    _recentSize = 0;
+    for (final b in [
+      _cals, _jobs, _notes, _photos, _hours, _calc, _docs, _apps, _meta, _prefs
+    ]) {
+      await b.clear();
+    }
+    await _blobs.clear();
+    await _sync.clear();
+    _invalidatePhotos();
+    unreadable.clear();
+    notifyListeners();
+  }
+
+  // ---------- Reservekopie ----------
+  /// Alles behalve pincode, inlog en instellingen van dit apparaat.
+  Map<String, Map<String, dynamic>> backupRecords() => {
+        for (final k in kinds)
+          k: {
+            for (final id in _box(k).keys)
+              if (_box(k).get(id) is Map) '$id': localRecord(k, '$id')
+          }
+      };
+
+  Iterable<String> get mediaKeys => _blobs.keys.cast<String>();
+
+  DateTime? get lastBackup => _date(_sync.get('lastBackup'));
+  Future<void> setLastBackup(DateTime t) async {
+    await _sync.put('lastBackup', t.toIso8601String());
+    notifyListeners();
+  }
+
+  /// Zet één gegeven terug. Geeft false als er niets te doen was.
+  Future<bool> restoreRecord(String kind, String id, Map<String, dynamic> data,
+      {required bool overwrite, Uint8List? bytes}) async {
+    if (!kinds.contains(kind)) return false;
+    final cur = localRecord(kind, id);
+    if (cur != null && (!overwrite || sameJson(cur, data))) return false;
+    if (_isMedia(kind)) {
+      if (bytes != null) {
+        await _putMedia(kind, id, data, bytes);
+        return true;
+      }
+      if (data['type'] != 'link' && !hasMedia(kind, id)) return false;
+    }
+    if (kind == 'job' && !id.startsWith('manual|')) {
+      // Klus uit een agenda: staat alleen op het apparaat, niet in je account.
+      await _jobs.put(id, data);
+      return true;
+    }
+    await _put(kind, id, data);
+    return true;
+  }
 }
 
 final store = Store();

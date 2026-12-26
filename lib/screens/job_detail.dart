@@ -11,6 +11,7 @@ import 'common.dart';
 import 'docs.dart';
 import 'expenses.dart';
 import 'jobs.dart';
+import 'media.dart';
 import 'notes.dart';
 
 void openJob(BuildContext context, String key) {
@@ -24,10 +25,18 @@ class JobDetailScreen extends StatelessWidget {
 
   Future<void> _addPhoto(BuildContext context, ImageSource source) async {
     try {
-      final x = await ImagePicker()
-          .pickImage(source: source, maxWidth: 1800, imageQuality: 80);
-      if (x == null) return;
-      await store.addPhoto(jobKey, await x.readAsBytes());
+      final picker = ImagePicker();
+      final files = source == ImageSource.gallery
+          ? await picker.pickMultiImage(maxWidth: 1800, imageQuality: 80)
+          : [
+              if (await picker.pickImage(
+                      source: source, maxWidth: 1800, imageQuality: 80)
+                  case final x?)
+                x
+            ];
+      for (final x in files) {
+        await store.addPhoto(jobKey, await x.readAsBytes());
+      }
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -191,11 +200,11 @@ class JobDetailScreen extends StatelessWidget {
                 for (final p in photos)
                   GestureDetector(
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => _PhotoView(photo: p))),
+                        builder: (_) =>
+                            PhotoPager(jobKey: job.key, initial: p.id))),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(8),
-                      child: Image.memory(p.bytes,
-                          cacheWidth: 400, fit: BoxFit.cover),
+                      child: StoredImage(p.id, cacheWidth: 400, fit: BoxFit.cover),
                     ),
                   ),
               ],
@@ -204,63 +213,5 @@ class JobDetailScreen extends StatelessWidget {
         ),
       );
     });
-  }
-}
-
-class _PhotoView extends StatefulWidget {
-  final Photo photo;
-  const _PhotoView({required this.photo});
-
-  @override
-  State<_PhotoView> createState() => _PhotoViewState();
-}
-
-class _PhotoViewState extends State<_PhotoView> {
-  late final _caption = TextEditingController(text: widget.photo.caption);
-  bool _deleted = false;
-
-  @override
-  void dispose() {
-    // Alleen opslaan als het bijschrift echt gewijzigd is en de foto niet verwijderd is.
-    final c = _caption.text.trim();
-    if (!_deleted && c != widget.photo.caption) {
-      widget.photo.caption = c;
-      store.savePhoto(widget.photo);
-    }
-    _caption.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(actions: [
-        IconButton(
-          tooltip: 'Verwijderen',
-          icon: const Icon(Icons.delete_outline),
-          onPressed: () async {
-            if (await confirm(context, 'Foto verwijderen?',
-                'De foto wordt uit de app verwijderd.')) {
-              _deleted = true;
-              await store.deletePhoto(widget.photo.id);
-              if (context.mounted) Navigator.pop(context);
-            }
-          },
-        ),
-      ]),
-      body: Column(children: [
-        Expanded(
-            child: InteractiveViewer(
-                child: Center(child: Image.memory(widget.photo.bytes)))),
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: TextField(
-            controller: _caption,
-            decoration: const InputDecoration(
-                labelText: 'Bijschrift (komt mee in de PDF)'),
-          ),
-        ),
-      ]),
-    );
   }
 }

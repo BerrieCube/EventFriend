@@ -178,6 +178,7 @@ Future<void> editEntry(BuildContext context, {TimeEntry? entry}) async {
 
   await showDialog(
     context: context,
+    barrierDismissible: false, // anders ben je je invoer kwijt
     builder: (c) => StatefulBuilder(builder: (c, setS) {
       return AlertDialog(
         title: Text(entry == null ? 'Uren toevoegen' : 'Uren wijzigen'),

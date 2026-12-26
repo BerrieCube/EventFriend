@@ -181,7 +181,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final notes = store.notes
             .where((n) =>
                 (n.space != 'private' ||
-                    store.privatePin == null ||
+                    !store.hasPin ||
                     privateUnlocked) &&
                 (q.isEmpty ||
                     n.title.toLowerCase().contains(q) ||
@@ -809,7 +809,7 @@ class _NoteBlock extends StatelessWidget {
     if (n == null || n.trashed != null) {
       return const _Missing('Notitie bestaat niet meer');
     }
-    if (n.space == 'private' && store.privatePin != null && !privateUnlocked) {
+    if (n.space == 'private' && store.hasPin && !privateUnlocked) {
       return Card(
         child: InkWell(
           borderRadius: BorderRadius.circular(12),

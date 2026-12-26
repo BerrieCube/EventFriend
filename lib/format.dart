@@ -115,3 +115,6 @@ String monthYear(DateTime d) => '${_monthsLong[d.month - 1]} ${d.year}';
 
 /// Korte dagnamen, maandag eerst.
 const weekdayShort = ['ma', 'di', 'wo', 'do', 'vr', 'za', 'zo'];
+
+/// "1 klus", "2 klussen".
+String count(int n, String one, String many) => '$n ${n == 1 ? one : many}';

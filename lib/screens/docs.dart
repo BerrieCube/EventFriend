@@ -32,7 +32,7 @@ Future<void> pickAndAddFile(BuildContext context, {Job? job}) async {
   }
   if (skipped > 0 && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('$skipped bestand(en) overgeslagen (max. 50 MB).')));
+        content: Text('${count(skipped, 'bestand', 'bestanden')} overgeslagen (max. 50 MB).')));
   }
 }
 
@@ -42,6 +42,7 @@ Future<void> addLinkDialog(BuildContext context, {Doc? edit}) async {
   String? error;
   await showDialog(
     context: context,
+    barrierDismissible: false, // anders ben je je invoer kwijt
     builder: (c) => StatefulBuilder(
       builder: (c, setS) => AlertDialog(
         title: Text(edit == null ? 'Link toevoegen' : 'Link wijzigen'),
@@ -120,10 +121,15 @@ Future<void> openDoc(BuildContext context, Doc d,
     await launchUrl(Uri.parse(d.url!), mode: LaunchMode.externalApplication);
     return;
   }
-  final bytes = d.bytes;
-  if (bytes == null) return;
+  final bytes = await store.mediaBytes('doc', d.id);
+  if (!context.mounted) return;
+  if (bytes == null) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Dit bestand staat nog niet op dit apparaat.')));
+    return;
+  }
   if (viewKindOf(d) != ViewKind.none) {
-    openViewer(context, d, siblings: siblings);
+    openViewer(context, d, bytes, siblings: siblings);
     return;
   }
   final err = await openBytes(d.name, d.mime, bytes);
@@ -138,7 +144,7 @@ Future<void> shareDoc(Doc d) async {
     await SharePlus.instance.share(ShareParams(text: '${d.name}\n${d.url}'));
     return;
   }
-  final bytes = d.bytes;
+  final bytes = await store.mediaBytes('doc', d.id);
   if (bytes == null) return;
   await SharePlus.instance.share(ShareParams(
     files: [XFile.fromData(bytes, mimeType: d.mime, name: d.name)],
@@ -177,9 +183,11 @@ class DocTile extends StatelessWidget {
           trailing: PopupMenuButton<String>(
             onSelected: (v) async {
               if (v == 'share') shareDoc(d);
-              if (v == 'external' && d.bytes != null) {
-                openBytes(d.name, d.mime, d.bytes!);
+              if (v == 'external') {
+                final b = await store.mediaBytes('doc', d.id);
+                if (b != null) await openBytes(d.name, d.mime, b);
               }
+              if (!context.mounted) return;
               if (v == 'rename') {
                 d.isLink
                     ? addLinkDialog(context, edit: d)

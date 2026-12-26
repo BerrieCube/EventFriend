@@ -45,6 +45,14 @@ Future<Uint8List> buildJobPdf(
     Job job, List<Note> notes, List<Photo> photos) async {
   final doc = pw.Document(title: job.title, author: 'EventFriend');
   final grey = PdfColor.fromInt(0xFF666666);
+  final bytes = <String, Uint8List>{};
+  for (final p in [
+    for (final n in notes) ...store.noteImages(n.id),
+    ...photos,
+  ]) {
+    final b = await store.mediaBytes('photo', p.id);
+    if (b != null) bytes[p.id] = b;
+  }
 
   final theme = await pdfTheme();
   doc.addPage(pw.MultiPage(
@@ -86,9 +94,10 @@ Future<Uint8List> buildJobPdf(
           // Foto's die in de notitie zelf staan (los, zodat ze over
           // pagina's kunnen doorlopen).
           for (final img in store.noteImages(n.id))
+            if (bytes[img.id] case final b?)
             pw.Padding(
               padding: const pw.EdgeInsets.only(bottom: 8),
-              child: pw.Image(pw.MemoryImage(img.bytes),
+              child: pw.Image(pw.MemoryImage(b),
                   height: 260, fit: pw.BoxFit.contain),
             ),
         ],
@@ -99,8 +108,8 @@ Future<Uint8List> buildJobPdf(
             style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
         pw.SizedBox(height: 6),
         for (final p in photos) ...[
-          pw.Image(pw.MemoryImage(p.bytes),
-              height: 300, fit: pw.BoxFit.contain),
+          if (bytes[p.id] case final b?)
+            pw.Image(pw.MemoryImage(b), height: 300, fit: pw.BoxFit.contain),
           if (p.caption.isNotEmpty) ...[
             pw.SizedBox(height: 4),
             linkedText(p.caption,

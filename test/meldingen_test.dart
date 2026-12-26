@@ -144,8 +144,8 @@ void main() {
         var c = store.jobChanges;
         expect(c.map((x) => x.heading),
             ['Gewijzigd: Gala', 'Gewijzigd: Congres']);
-        expect(c[0].text, contains('→'));
-        expect(c[1].text, 'Locatie: Utrecht → Amsterdam');
+        expect(c[0].text, contains(' wordt '));
+        expect(c[1].text, 'Locatie: Utrecht wordt Amsterdam');
 
         await store.markNotified(c);
         // Nog een keer gewijzigd: één melding, van oud naar nieuwst.

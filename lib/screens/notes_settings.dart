@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../format.dart';
 import '../keep_import.dart';
 import '../store.dart';
 import 'common.dart';
@@ -61,19 +62,19 @@ class NotesSettingsScreen extends StatelessWidget {
                 secondary: const Icon(Icons.lock_outline),
                 title: Text('Pincode voor ${store.spaceName('private')}'),
                 subtitle: const Text(
-                    'Alleen op dit apparaat. Houdt meekijkers tegen; '
-                    'de notities zelf worden niet versleuteld.'),
-                value: store.privatePin != null,
+                    'Alleen op dit apparaat. Na vijf foute pogingen moet je wachten. '
+                    'De notities zelf worden niet versleuteld.'),
+                value: store.hasPin,
                 onChanged: (v) async {
                   if (v) {
                     final pin = await _askNewPin(context);
                     if (pin != null) {
-                      await store.setPrivatePin(pin);
+                      await store.setPin(pin);
                       privateUnlocked = true;
                     }
                   } else {
                     if (await unlockPrivate(context)) {
-                      await store.setPrivatePin(null);
+                      await store.setPin(null);
                     }
                   }
                 },
@@ -209,7 +210,7 @@ Future<void> importKeepFlow(BuildContext context) async {
           '1. Ga op een computer naar takeout.google.com en log in met het '
           'Google-account van die Keep.\n'
           '2. Klik op "Selectie van alles opheffen" en vink alleen "Keep" aan.\n'
-          '3. Kies "Volgende stap" → "Export maken" en download de .zip.\n'
+          '3. Kies "Volgende stap" en "Export maken" en download de .zip.\n'
           '4. Kies hierna dat .zip-bestand (of losse .json-bestanden uit de map Keep).\n\n'
           'Notities in de Keep-prullenbak worden overgeslagen. Importeer je '
           'dezelfde export nog een keer, dan worden notities bijgewerkt en niet verdubbeld.',
@@ -260,7 +261,7 @@ Future<void> importKeepFlow(BuildContext context) async {
       content: Text([
         'In welke omgeving wil je ze zetten?',
         if (result.skippedTrashed > 0)
-          '${result.skippedTrashed} notitie(s) uit de Keep-prullenbak worden overgeslagen.',
+          '${count(result.skippedTrashed, 'notitie', 'notities')} uit de Keep-prullenbak overgeslagen.',
       ].join('\n\n')),
       actions: [
         TextButton(

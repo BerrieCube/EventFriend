@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../app_mode.dart';
@@ -5,6 +6,7 @@ import '../background.dart';
 import '../format.dart';
 import '../store.dart';
 import '../sync.dart';
+import 'backup.dart';
 import 'calendars.dart';
 import '../device.dart';
 import 'common.dart';
@@ -108,6 +110,19 @@ class SettingsScreen extends StatelessWidget {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(
                       builder: (_) => const NotesSettingsScreen())),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.save_alt),
+                  title: const Text('Reservekopie'),
+                  subtitle: Text(store.lastBackup == null
+                      ? 'Nog niet gemaakt op dit apparaat'
+                      : 'Laatste: ${dateShort(store.lastBackup!)} ${hm(store.lastBackup!)}'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const BackupScreen())),
                 ),
               ),
               if (device.supported) ...[
@@ -323,6 +338,48 @@ class _LoginFormState extends State<LoginForm> {
       );
 }
 
+/// Uitloggen, met de keuze om ook de gegevens van dit apparaat te halen.
+Future<void> _signOut(BuildContext context) async {
+  final pending = store.dirty.length;
+  final wipe = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Uitloggen'),
+      content: Text([
+        if (pending > 0)
+          'Let op: ${count(pending, 'wijziging is', 'wijzigingen zijn')} nog niet verzonden. '
+              'Synchroniseer eerst, anders ben je die kwijt als je wist.',
+        'Is dit niet je eigen apparaat? Kies dan "Uitloggen en wissen". '
+            'Je gegevens blijven in je account en op je andere apparaten.',
+        if (!isNoteFriend && !kIsWeb)
+          'Afgelopen Rentman-klussen die niet meer in de agenda staan, staan alleen op dit apparaat. Die ben je na wissen kwijt.',
+      ].join('\n\n')),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(c), child: const Text('Annuleren')),
+        TextButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Uitloggen en wissen')),
+        FilledButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Uitloggen')),
+      ],
+    ),
+  );
+  if (wipe == null || !context.mounted) return;
+  if (wipe &&
+      !await confirm(
+          context,
+          'Gegevens van dit apparaat wissen?',
+          pending > 0
+              ? 'Er zijn nog niet-verzonden wijzigingen. Die gaan definitief verloren.'
+              : 'Dit kan niet ongedaan worden gemaakt op dit apparaat.',
+          ok: 'Wissen')) {
+    return;
+  }
+  await sync.signOut(wipe: wipe);
+}
+
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key});
 
@@ -354,7 +411,7 @@ class AccountScreen extends StatelessWidget {
                             ? 'Nog niet gesynchroniseerd'
                             : 'Laatst gesynchroniseerd: ${dateShort(last)} ${hm(last)}'),
                         if (pending > 0)
-                          Text('$pending wijziging(en) wachten op verzenden',
+                          Text('Nog te verzenden: ${count(pending, 'wijziging', 'wijzigingen')}',
                               style: const TextStyle(color: muted)),
                         if (sync.lastError != null)
                           Padding(
@@ -383,7 +440,8 @@ class AccountScreen extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               OutlinedButton(
-                  onPressed: sync.signOut, child: const Text('Uitloggen')),
+                  onPressed: () => _signOut(context),
+                  child: const Text('Uitloggen')),
               const SizedBox(height: 16),
               const Text(
                 'Agenda\'s, eigen klussen, notities, foto\'s en uren worden gedeeld '
