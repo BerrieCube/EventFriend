@@ -93,6 +93,69 @@ final List<Calculator> calculators = [
     },
   ),
   Calculator(
+    id: 'ledports',
+    category: 'Video',
+    title: 'LED: poorten en datalijnen',
+    subtitle: 'Hoeveel poorten van de processor je nodig hebt',
+    icon: Icons.hub_outlined,
+    fields: const [
+      NumField('cols', 'Panelen breed', def: 6, decimals: 0),
+      NumField('rows', 'Panelen hoog', def: 3, decimals: 0),
+      NumField('pxw', 'Pixels breed per paneel', unit: 'px', def: 192, decimals: 0),
+      NumField('pxh', 'Pixels hoog per paneel', unit: 'px', def: 192, decimals: 0),
+      NumField('hz', 'Beeldfrequentie', unit: 'Hz', def: 60, decimals: 0),
+      ChoiceField('bits', 'Kleurdiepte',
+          options: [('8', '8 bit'), ('10', '10 bit'), ('12', '12 bit')], def: '8'),
+      NumField('cap', 'Pixels per poort bij 60 Hz en 8 bit', unit: 'px', def: 650000, decimals: 0),
+      ChoiceField('run', 'Datalijn loopt',
+          options: [('col', 'Per kolom'), ('row', 'Per rij'), ('free', 'Vrij')], def: 'col'),
+    ],
+    compute: (i) {
+      final o = CalcOutput();
+      final cols = i.n('cols').round(), rows = i.n('rows').round();
+      final panel = i.n('pxw').round() * i.n('pxh').round();
+      final hz = i.n('hz'), bits = int.parse(i.c('bits')), cap = i.n('cap');
+      if (cols < 1 || rows < 1 || panel < 1 || hz <= 0 || cap <= 0) {
+        return o.fail('Aantallen, pixels en frequentie moeten groter dan 0 zijn.');
+      }
+      final n = cols * rows, total = n * panel;
+      final port = (cap * 60 / hz * 8 / bits).floor();
+      final per = port ~/ panel;
+      if (per < 1) return o.fail('Eén paneel past al niet op een poort. Controleer de pixels of de capaciteit.');
+      final run = i.c('run');
+      final line = run == 'col' ? rows : cols, lines = run == 'col' ? cols : rows;
+      final name = run == 'col' ? 'kolommen' : 'rijen';
+      final whole = per ~/ line;
+      final free = (n / per).ceil();
+      // Past een hele kolom of rij niet op een poort, dan moet je hem toch splitsen.
+      final split = run == 'free' || whole < 1;
+      final ports = split ? free : (lines / whole).ceil();
+      final most = split ? min(per, n) : min(whole, lines) * line;
+      o.res('Poorten nodig', '$ports', primary: true);
+      o.res('Panelen per poort', split ? 'max. $per' : '$most (${min(whole, lines)} $name)', primary: true);
+      o.res('Met back-uplijnen', '${ports * 2}', unit: 'poorten');
+      o.res('Totaal', f(total / 1e6, 2), unit: 'miljoen px');
+      o.res('Capaciteit per poort', f(port / 1000, 0), unit: 'duizend px');
+      o.res('Drukste poort', f(most * panel / port * 100, 0), unit: '%');
+      o.step('Pixels per paneel = ${i.n('pxw').round()} × ${i.n('pxh').round()} = $panel');
+      o.step('Capaciteit = ${f(cap, 0)} × 60 / ${f(hz, 0)} Hz × 8 / $bits bit = $port px');
+      o.step('Panelen per poort = $port / $panel = $per (naar beneden afgerond)');
+      if (split) {
+        o.step('Poorten = $n panelen / $per = $free (naar boven afgerond)');
+      } else {
+        o.step('Hele $name per poort = $per / $line = $whole');
+        o.step('Poorten = $lines $name / $whole = $ports (naar boven afgerond)');
+      }
+      o.step('650.000 px is gebruikelijk voor een gigabitpoort. Kijk in de specificaties van je processor.');
+      if (run != 'free' && whole < 1) {
+        o.warn('Een hele ${run == 'col' ? 'kolom' : 'rij'} past niet op één poort. Gerekend met losse verdeling.');
+      }
+      if (bits > 8) o.warn('Sommige processors halveren de capaciteit bij 10 of 12 bit. Controleer dit in de handleiding.');
+      if (!split && ports > free) o.warn('Met een vrije verdeling kan het met $free ${free == 1 ? 'poort' : 'poorten'}.');
+      return o;
+    },
+  ),
+  Calculator(
     id: 'scale',
     category: 'Video',
     title: 'Beeld schalen',
@@ -388,6 +451,71 @@ final List<Calculator> calculators = [
       o.step(three
           ? 'Bij 3-fase met gelijk verdeelde belasting.'
           : 'cos φ = 1 voor ohmse last; LED-voedingen met PFC ≈ 0,95.');
+      return o;
+    },
+  ),
+  Calculator(
+    id: 'groups',
+    category: 'Stroom',
+    title: 'Stroomgroepen verdelen',
+    subtitle: 'Apparaten over groepen en fasen',
+    icon: Icons.account_tree_outlined,
+    fields: const [
+      NumField('n', 'Aantal apparaten', def: 18, decimals: 0),
+      NumField('w', 'Vermogen per apparaat', unit: 'W', def: 180, decimals: 0),
+      NumField('pf', 'Arbeidsfactor (cos φ)', def: 0.95),
+      NumField('a', 'Zekering per groep', unit: 'A', def: 16, decimals: 0),
+      NumField('pct', 'Groep vullen tot', unit: '%', def: 80, decimals: 0),
+      ChoiceField('ph', 'Voeding', options: [('3', '3 fasen'), ('1', '1 fase')], def: '3'),
+    ],
+    compute: (i) {
+      final o = CalcOutput();
+      final n = i.n('n').round(), w = i.n('w'), pf = i.n('pf'), a = i.n('a'), pct = i.n('pct');
+      if (n < 1 || w <= 0 || a <= 0) return o.fail('Aantal, vermogen en zekering moeten groter dan 0 zijn.');
+      if (n > 5000) return o.fail('Reken met hooguit 5.000 apparaten.');
+      if (pf <= 0 || pf > 1) return o.fail('cos φ ligt tussen 0 en 1.');
+      if (pct <= 0 || pct > 100) return o.fail('Vullen tot ligt tussen 1 en 100 %.');
+      final each = w / (230 * pf), room = a * pct / 100;
+      final per = (room / each + 1e-9).floor();
+      if (per < 1) {
+        return o.fail('Eén apparaat trekt ${f(each, 1)} A. Dat is meer dan ${f(room, 1)} A per groep.');
+      }
+      final groups = (n / per).ceil();
+      // Zo gelijk mogelijk over de groepen, en de groepen om en om over de fasen.
+      final load = [for (var g = 0; g < groups; g++) n ~/ groups + (g < n % groups ? 1 : 0)];
+      final phases = i.c('ph') == '3' ? 3 : 1;
+      final perPhase = List.filled(phases, 0);
+      final where = <int>[];
+      for (final x in load) {
+        var p = 0;
+        for (var q = 1; q < phases; q++) {
+          if (perPhase[q] < perPhase[p]) p = q;
+        }
+        perPhase[p] += x;
+        where.add(p);
+      }
+      final top = perPhase.reduce(max) * each;
+      o.res('Groepen nodig', '$groups', primary: true);
+      o.res('Per groep', load.first == load.last ? '${load.first}' : '${load.last} of ${load.first}', unit: 'apparaten', primary: true);
+      o.res('Stroom per groep', 'max. ${f(load.first * each, 1)}', unit: 'A');
+      o.res('Totaal vermogen', f(n * w / 1000, 2), unit: 'kW');
+      for (var p = 0; p < phases; p++) {
+        o.res(phases == 1 ? 'Stroom totaal' : 'Fase L${p + 1}', '${f(perPhase[p] * each, 1)} A', unit: '(${perPhase[p]} apparaten)');
+      }
+      o.step('Stroom per apparaat = ${f(w, 0)} / (230 × ${f(pf)}) = ${f(each, 2)} A');
+      o.step('Ruimte per groep = ${f(a, 0)} A × ${f(pct, 0)} % = ${f(room, 1)} A');
+      o.step('Apparaten per groep = ${f(room, 1)} / ${f(each, 2)} = $per (naar beneden afgerond)');
+      o.step('Groepen = $n / $per = $groups (naar boven afgerond)');
+      for (var g = 0; g < groups && g < 24; g++) {
+        o.step('  Groep ${g + 1}${phases == 3 ? ' (L${where[g] + 1})' : ''}: ${load[g]} apparaten, ${f(load[g] * each, 1)} A');
+      }
+      if (groups > 24) o.step('  … en nog ${groups - 24} groepen');
+      o.step('Reken met het maximale vermogen. Inschakelstroom kan hoger zijn: schakel groepen na elkaar in.');
+      final low = perPhase.reduce(min) * each;
+      if (phases == 3 && top - low > top * 0.2) {
+        o.warn('De fasen verschillen ${f(top - low, 1)} A. Verdeel andere apparatuur over de lichtste fase.');
+      }
+      if (top > 32) o.warn('Meer dan 32 A per fase: controleer welke aansluiting er is.');
       return o;
     },
   ),

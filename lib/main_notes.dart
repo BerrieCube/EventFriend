@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'app_mode.dart';
 import 'background.dart';
@@ -16,12 +17,15 @@ import 'device.dart';
 import 'screens/common.dart' show tabBack;
 import 'screens/login_gate.dart';
 import 'screens/notes.dart';
+import 'screens/web_extras.dart';
 import 'store.dart';
 import 'sync.dart';
 import 'theme.dart';
+import 'updates.dart';
 
 Future<void> main() async {
   appMode = AppMode.noteFriend;
+  readWebStart();
   WidgetsFlutterBinding.ensureInitialized();
   applySystemBars();
   await takeOverData();
@@ -46,7 +50,13 @@ class NoteFriendApp extends StatelessWidget {
         theme: appTheme(),
         scrollBehavior: const AppScrollBehavior(),
       builder: withSystemBars,
-        home: const LoginGate(child: NoteFriendHome()),
+        onGenerateInitialRoutes: (_) => [
+          MaterialPageRoute(
+              settings: const RouteSettings(name: '/'),
+              builder: (_) => const LoginGate(child: NoteFriendHome()))
+        ],
+        onGenerateRoute: (_) => MaterialPageRoute(
+            builder: (_) => const LoginGate(child: NoteFriendHome())),
       );
 }
 
@@ -62,7 +72,15 @@ class _NoteFriendHomeState extends State<NoteFriendHome> {
   void initState() {
     super.initState();
     device.openRequest.addListener(_open);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _open());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final p = webStart;
+      webStart = const [];
+      if (p.length == 2 && p.first == 'notitie') {
+        final n = store.notes.where((n) => n.id == p[1]).firstOrNull;
+        if (n != null && mounted) editNote(context, note: n);
+      }
+      _open();
+    });
   }
 
   @override
@@ -76,6 +94,10 @@ class _NoteFriendHomeState extends State<NoteFriendHome> {
     final p = device.openRequest.value;
     if (p == null || !mounted) return;
     device.openRequest.value = null;
+    if (p == 'update') {
+      final u = availableUpdate;
+      if (u != null) launchUrl(u.page, mode: LaunchMode.externalApplication);
+    }
     if (!p.startsWith('note:')) return;
     final n = store.notes.where((n) => n.id == p.substring(5)).firstOrNull;
     if (n == null) return;

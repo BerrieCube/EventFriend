@@ -1094,6 +1094,29 @@ class Store extends ChangeNotifier {
     }
   }
 
+  // ---------- Nieuwe versie van de app ----------
+  DateTime? get updateChecked => _date(_sync.get('updateChecked'));
+  String? get updateVersion => _sync.get('updateVersion') as String?;
+  String? get updateDismissed => _sync.get('updateDismissed') as String?;
+  String? get updateNotified => _sync.get('updateNotified') as String?;
+
+  Future<void> setUpdate(String? version) async {
+    final changed = updateVersion != version;
+    await _sync.putAll({
+      'updateChecked': DateTime.now().toIso8601String(),
+      'updateVersion': version,
+    });
+    if (changed) notifyListeners();
+  }
+
+  Future<void> dismissUpdate(String version) async {
+    await _sync.put('updateDismissed', version);
+    notifyListeners();
+  }
+
+  Future<void> setUpdateNotified(String version) =>
+      _sync.put('updateNotified', version);
+
   int get lockVersion => (_sync.get('lockVersion') as int?) ?? 1;
   Future<void> setLockVersion(int v) => _sync.put('lockVersion', v);
 

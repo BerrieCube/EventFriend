@@ -14,6 +14,7 @@ import 'device.dart';
 import 'platform/data_owner.dart';
 import 'store.dart';
 import 'sync.dart';
+import 'updates.dart';
 
 const _taskName = 'auto-sync';
 
@@ -118,6 +119,8 @@ Future<void> _backgroundSync() async {
       debugPrint('Achtergrondsync overgeslagen: $e');
     }
     if (store.closed) return;
+    await checkForUpdate();
+    if (store.closed) return;
     // Ook zonder nieuwe gegevens: na een herstart zijn de meldingen weg.
     await device.init(background: true);
     debugPrint('Achtergrondsync klaar');
@@ -164,7 +167,13 @@ Future<void> takeOverData() async {
 /// achtergrondtaak inplannen.
 void startAutoSync() {
   _started = true;
-  AppLifecycleListener(onResume: sync.auto, onHide: sync.cancelAuto);
+  AppLifecycleListener(
+      onResume: () {
+        sync.auto();
+        if (device.supported) checkForUpdate();
+      },
+      onHide: sync.cancelAuto);
+  if (device.supported) unawaited(checkForUpdate());
   unawaited(updateBackgroundTask());
 }
 

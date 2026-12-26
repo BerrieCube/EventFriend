@@ -8,6 +8,7 @@ import '../platform/open_doc.dart';
 import '../store.dart';
 import 'common.dart';
 import 'viewer.dart';
+import 'web_extras.dart';
 
 String fileSize(int b) {
   if (b < 1024) return '$b B';
@@ -32,7 +33,8 @@ Future<void> pickAndAddFile(BuildContext context, {Job? job}) async {
   }
   if (skipped > 0 && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('${count(skipped, 'bestand', 'bestanden')} overgeslagen (max. 50 MB).')));
+        content: Text(
+            '${count(skipped, 'bestand', 'bestanden')} overgeslagen (max. 50 MB).')));
   }
 }
 
@@ -252,34 +254,41 @@ class LibraryScreen extends StatelessWidget {
         icon: const Icon(Icons.add),
         label: const Text('Toevoegen'),
       ),
-      body: StoreBuilder(builder: (context) {
-        final docs = store.libraryDocs;
-        final files = docs.where((d) => !d.isLink).toList();
-        final links = docs.where((d) => d.isLink).toList();
-        if (docs.isEmpty) {
-          return const Center(
-            child: EmptyHint(
-              icon: Icons.folder_open,
-              title: 'Je naslagwerk op één plek',
-              body:
-                  'Bewaar handleidingen, specsheets, patchlijsten en handige links. '
-                  'Ze staan ook offline op je telefoon.',
-            ),
-          );
-        }
-        return RefreshIndicator(
-            onRefresh: refreshAll,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
-              children: [
-                if (files.isNotEmpty) const SectionTitle('Documenten'),
-                for (final d in files) DocTile(doc: d, siblings: files),
-                if (links.isNotEmpty) const SectionTitle('Links'),
-                for (final d in links) DocTile(doc: d),
-              ],
-            ));
-      }),
+      body: FileTarget(
+          label: 'Loslaten om te bewaren',
+          onFiles: (files) async {
+            for (final (name, bytes) in withinLimit(context, files, 50)) {
+              await store.addFile(name, bytes);
+            }
+          },
+          child: StoreBuilder(builder: (context) {
+            final docs = store.libraryDocs;
+            final files = docs.where((d) => !d.isLink).toList();
+            final links = docs.where((d) => d.isLink).toList();
+            if (docs.isEmpty) {
+              return const Center(
+                child: EmptyHint(
+                  icon: Icons.folder_open,
+                  title: 'Je naslagwerk op één plek',
+                  body:
+                      'Bewaar handleidingen, specsheets, patchlijsten en handige links. '
+                      'Ze staan ook offline op je telefoon.',
+                ),
+              );
+            }
+            return RefreshIndicator(
+                onRefresh: refreshAll,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+                  children: [
+                    if (files.isNotEmpty) const SectionTitle('Documenten'),
+                    for (final d in files) DocTile(doc: d, siblings: files),
+                    if (links.isNotEmpty) const SectionTitle('Links'),
+                    for (final d in links) DocTile(doc: d),
+                  ],
+                ));
+          })),
     );
   }
 }

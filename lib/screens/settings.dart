@@ -242,6 +242,18 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ],
               ],
+              if (kIsWeb) ...[
+                const SizedBox(height: 8),
+                const Card(
+                  child: ListTile(
+                    leading: Icon(Icons.keyboard_outlined),
+                    title: Text('Sneltoetsen'),
+                    subtitle: Text('N: nieuwe notitie\n/: zoeken\n'
+                        'Ctrl+Enter: notitie opslaan en sluiten\nEsc: sluiten\n'
+                        'Foto\'s en bestanden kun je slepen of plakken in een klus of notitie.'),
+                  ),
+                ),
+              ],
               const SizedBox(height: 24),
               Center(
                 child: Text('$appName · versie $appVersion',

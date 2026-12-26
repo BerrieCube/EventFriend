@@ -7,6 +7,7 @@ import 'common.dart';
 import 'job_detail.dart';
 import 'overview.dart';
 import 'search.dart';
+import 'web_extras.dart';
 
 class JobsScreen extends StatefulWidget {
   const JobsScreen({super.key});
@@ -31,12 +32,17 @@ class _JobsScreenState extends State<JobsScreen> {
     };
   }
 
+  void _show(String k) {
+    setState(() => _open = k);
+    setWebPath(jobPath(k));
+  }
+
   /// Gevraagd vanaf een ander scherm (zie openJob).
   void _request() {
     final k = jobRequest.value;
     if (k == null) return;
     jobRequest.value = null;
-    setState(() => _open = k);
+    _show(k);
   }
 
   @override
@@ -51,7 +57,7 @@ class _JobsScreenState extends State<JobsScreen> {
         if (box.maxWidth < 860) return _list(context);
         return JobSide(
           selected: _open,
-          open: (k) => setState(() => _open = k),
+          open: _show,
           child: Row(children: [
             SizedBox(
                 width: (box.maxWidth * 0.4).clamp(380.0, 560.0),

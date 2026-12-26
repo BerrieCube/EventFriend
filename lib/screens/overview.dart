@@ -9,6 +9,7 @@ import '../pdf_theme.dart';
 import '../store.dart';
 import 'common.dart';
 import 'job_detail.dart';
+import 'year.dart';
 
 /// Overzicht van klussen per opdrachtgever: alles wat nog gefactureerd moet
 /// worden, of de klussen in gekozen weken. Basis voor je eigen facturen.
@@ -50,7 +51,13 @@ class _OverviewScreenState extends State<OverviewScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar:
-          AppBar(title: Text(widget.client ?? 'Overzicht per opdrachtgever')),
+          AppBar(title: Text(widget.client ?? 'Overzicht per opdrachtgever'), actions: [
+        IconButton(
+            tooltip: 'Jaaroverzicht',
+            icon: const Icon(Icons.bar_chart),
+            onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const YearScreen()))),
+      ]),
       body: StoreBuilder(builder: (context) {
         final now = DateTime.now();
         final jobs = (_pending

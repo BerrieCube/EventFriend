@@ -17,6 +17,7 @@ import 'hours.dart';
 import 'jobs.dart';
 import 'media.dart';
 import 'notes.dart';
+import 'web_extras.dart';
 
 /// Klus die in het tabblad Klussen naast de lijst moet openen.
 final jobRequest = ValueNotifier<String?>(null);
@@ -35,9 +36,13 @@ void openJob(BuildContext context, String key) {
     jobRequest.value = key;
     return;
   }
-  Navigator.of(context)
-      .push(MaterialPageRoute(builder: (_) => JobDetailScreen(jobKey: key)));
+  withWebPath(
+      jobPath(key),
+      Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => JobDetailScreen(jobKey: key))));
 }
+
+String jobPath(String key) => '/klus/${Uri.encodeComponent(key)}';
 
 /// Vertelt kaarten in de klussenlijst dat er een detailvak naast staat.
 class JobSide extends InheritedWidget {
@@ -129,8 +134,7 @@ class JobDetailScreen extends StatelessWidget {
                 },
                 itemBuilder: (_) => [
                   const PopupMenuItem(
-                      value: 'pdf',
-                      child: Text('Notities en foto\'s als PDF')),
+                      value: 'pdf', child: Text('Notities en foto\'s als PDF')),
                   if (job.isManual) ...const [
                     PopupMenuItem(value: 'edit', child: Text('Klus wijzigen')),
                     PopupMenuItem(value: 'del', child: Text('Verwijderen')),
@@ -139,66 +143,84 @@ class JobDetailScreen extends StatelessWidget {
               ),
             ],
           ),
-          body: Column(children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ClientLabel(job, size: 14),
-                    const SizedBox(height: 2),
-                    Text(job.title,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 22,
-                            height: 1.2,
-                            fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 4),
-                    Text(
-                        sameDay(job.start, job.end)
-                            ? '${dateLong(job.start)} · ${hm(job.start)}–${hm(job.end)}'
-                            : '${dateLong(job.start)} ${hm(job.start)} – ${dateLong(job.end)} ${hm(job.end)}',
-                        style: const TextStyle(color: muted)),
-                    if (job.location.isNotEmpty)
-                      Text(job.location, style: const TextStyle(color: muted)),
-                    const SizedBox(height: 12),
-                    ActionRow([
+          body: FileTarget(
+            label: 'Loslaten om bij deze klus te zetten',
+            onFiles: (files) async {
+              final messenger = ScaffoldMessenger.of(context);
+              final ok = withinLimit(context, files, 50);
+              for (final (name, bytes) in ok) {
+                isImageFile(name)
+                    ? await store.addPhoto(job.key, bytes)
+                    : await store.addFile(name, bytes, job: job);
+              }
+              if (ok.isNotEmpty) {
+                messenger.showSnackBar(SnackBar(
+                    content: Text(
+                        '${count(ok.length, 'bestand', 'bestanden')} toegevoegd')));
+              }
+            },
+            child: Column(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ClientLabel(job, size: 14),
+                      const SizedBox(height: 2),
+                      Text(job.title,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 22,
+                              height: 1.2,
+                              fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 4),
+                      Text(
+                          sameDay(job.start, job.end)
+                              ? '${dateLong(job.start)} · ${hm(job.start)}–${hm(job.end)}'
+                              : '${dateLong(job.start)} ${hm(job.start)} – ${dateLong(job.end)} ${hm(job.end)}',
+                          style: const TextStyle(color: muted)),
                       if (job.location.isNotEmpty)
+                        Text(job.location,
+                            style: const TextStyle(color: muted)),
+                      const SizedBox(height: 12),
+                      ActionRow([
+                        if (job.location.isNotEmpty)
+                          (
+                            Icons.navigation_outlined,
+                            'Route',
+                            () => openRoute(context, job.location)
+                          ),
+                        if (job.contacts.isNotEmpty)
+                          (
+                            Icons.phone_outlined,
+                            'Bellen',
+                            () => callJob(context, job)
+                          ),
                         (
-                          Icons.navigation_outlined,
-                          'Route',
-                          () => openRoute(context, job.location)
+                          Icons.edit_note,
+                          'Notitie',
+                          () => editNote(context, job: job)
                         ),
-                      if (job.contacts.isNotEmpty)
-                        (
-                          Icons.phone_outlined,
-                          'Bellen',
-                          () => callJob(context, job)
-                        ),
-                      (
-                        Icons.edit_note,
-                        'Notitie',
-                        () => editNote(context, job: job)
-                      ),
-                    ], first: true),
-                  ]),
-            ),
-            TabBar(tabs: [
-              const Tab(text: 'Info'),
-              if (!personal) tab('Uren', hours.length),
-              tab('Notities', notes.length),
-              tab('Foto\'s', photos.length),
-            ]),
-            Expanded(
-              child: TabBarView(children: [
-                _info(context, job, personal),
-                if (!personal) _hours(context, job, hours),
-                _notes(context, job, notes),
-                _photos(context, job, photos),
+                      ], first: true),
+                    ]),
+              ),
+              TabBar(tabs: [
+                const Tab(text: 'Info'),
+                if (!personal) tab('Uren', hours.length),
+                tab('Notities', notes.length),
+                tab('Foto\'s', photos.length),
               ]),
-            ),
-          ]),
+              Expanded(
+                child: TabBarView(children: [
+                  _info(context, job, personal),
+                  if (!personal) _hours(context, job, hours),
+                  _notes(context, job, notes),
+                  _photos(context, job, photos),
+                ]),
+              ),
+            ]),
+          ),
         ),
       );
     });
@@ -217,15 +239,14 @@ class JobDetailScreen extends StatelessWidget {
         Card(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (leave != null)
-                    Text('Vertrek om ${hm(leave)}',
-                        style: const TextStyle(
-                            fontSize: 17, fontWeight: FontWeight.w600)),
-                  TravelLine(job: job),
-                ]),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (leave != null)
+                Text('Vertrek om ${hm(leave)}',
+                    style: const TextStyle(
+                        fontSize: 17, fontWeight: FontWeight.w600)),
+              TravelLine(job: job),
+            ]),
           ),
         ),
       ],
@@ -236,8 +257,7 @@ class JobDetailScreen extends StatelessWidget {
                 : TextButton(
                     onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute(
-                            builder: (_) =>
-                                ContactsScreen(calId: job.calId))),
+                            builder: (_) => ContactsScreen(calId: job.calId))),
                     child: Text('Alle van ${store.clientName(job)}',
                         overflow: TextOverflow.ellipsis))),
         for (final p in contacts)
@@ -248,8 +268,8 @@ class JobDetailScreen extends StatelessWidget {
                 title: Text(p.name.isEmpty ? p.number : p.name),
                 subtitle: p.name.isEmpty
                     ? null
-                    : Text([if (p.role.isNotEmpty) p.role, p.number]
-                        .join(' · ')),
+                    : Text(
+                        [if (p.role.isNotEmpty) p.role, p.number].join(' · ')),
                 trailing: Icon(Icons.phone_outlined,
                     color: Theme.of(context).colorScheme.primary),
                 onTap: () => callNumber(p.number),
@@ -374,7 +394,10 @@ class JobDetailScreen extends StatelessWidget {
         ]),
         const SizedBox(height: 12),
         if (photos.isEmpty)
-          const Text('Nog geen foto\'s bij deze klus.',
+          const Text(
+              kIsWeb
+                  ? 'Nog geen foto\'s. Je kunt ze ook hierheen slepen of plakken.'
+                  : 'Nog geen foto\'s bij deze klus.',
               style: TextStyle(color: muted)),
         LayoutBuilder(
           builder: (context, box) => GridView.count(

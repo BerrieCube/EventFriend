@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'background.dart';
 import 'screens/common.dart' show tabBack;
@@ -12,6 +13,9 @@ import 'screens/jobs.dart';
 import 'screens/notes.dart';
 import 'screens/tools.dart';
 import 'screens/login_gate.dart';
+import 'screens/search.dart';
+import 'screens/web_extras.dart';
+import 'updates.dart';
 import 'store.dart';
 import 'device.dart';
 import 'sync.dart';
@@ -19,6 +23,7 @@ import 'travel.dart';
 import 'theme.dart';
 
 Future<void> main() async {
+  readWebStart();
   WidgetsFlutterBinding.ensureInitialized();
   applySystemBars();
   await takeOverData();
@@ -50,7 +55,14 @@ class EventFriendApp extends StatelessWidget {
       theme: appTheme(),
       scrollBehavior: const AppScrollBehavior(),
       builder: withSystemBars,
-      home: const LoginGate(child: HomeShell()),
+      // Het adres regelen we zelf (zie web_extras.dart).
+      onGenerateInitialRoutes: (_) => [
+        MaterialPageRoute(
+            settings: const RouteSettings(name: '/'),
+            builder: (_) => const LoginGate(child: HomeShell()))
+      ],
+      onGenerateRoute: (_) => MaterialPageRoute(
+          builder: (_) => const LoginGate(child: HomeShell())),
     );
   }
 }
@@ -82,6 +94,7 @@ class _HomeShellState extends State<HomeShell> {
     jobRequestActive = true;
     jobRequest.addListener(_showJob);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _openStart();
       _open();
       _askPermission();
     });
@@ -99,6 +112,43 @@ class _HomeShellState extends State<HomeShell> {
   /// Tabs kunnen in de instellingen aan/uit worden gezet.
   void _onStore() {
     if (mounted) setState(() {});
+  }
+
+  /// Adres per tabblad op de website.
+  static const _paths = {
+    'today': '/vandaag',
+    'jobs': '/klussen',
+    'hours': '/uren',
+    'notes': '/notities',
+    'tools': '/tools',
+  };
+
+  void _select(String id) {
+    setState(() => _tabId = id);
+    setWebPath(_paths[id]!);
+  }
+
+  /// Website geopend of ververst op een bepaald adres.
+  void _openStart() {
+    final p = webStart;
+    webStart = const [];
+    if (p.isEmpty || !mounted) return;
+    final tab = _paths.entries
+        .where((e) => e.value == '/${p.first}')
+        .map((e) => e.key)
+        .firstOrNull;
+    if (tab != null && store.enabledTabs.contains(tab)) _select(tab);
+    if (p.length < 2) return;
+    if (p.first == 'klus' && store.job(p[1]) != null) {
+      if (store.enabledTabs.contains('jobs')) _select('jobs');
+      openJob(context, p[1]);
+    }
+    if (p.first == 'notitie') {
+      final n = store.notes.where((n) => n.id == p[1]).firstOrNull;
+      if (n == null) return;
+      if (store.enabledTabs.contains('notes')) _select('notes');
+      editNote(context, note: n, job: store.job(n.jobKey));
+    }
   }
 
   /// Groot scherm: naar het tabblad Klussen, daar opent de klus naast de lijst.
@@ -142,6 +192,9 @@ class _HomeShellState extends State<HomeShell> {
       editNote(context, note: n, job: store.job(n.jobKey));
     } else if (p.startsWith('job:')) {
       openJob(context, p.substring(4));
+    } else if (p == 'update') {
+      final u = availableUpdate;
+      if (u != null) launchUrl(u.page, mode: LaunchMode.externalApplication);
     } else if (p == 'changes') {
       // Vervallen klus: staat bovenaan Vandaag.
       if (store.enabledTabs.contains('today')) {
@@ -164,7 +217,7 @@ class _HomeShellState extends State<HomeShell> {
   /// tabblad, en pas dan de app uit.
   void _back(String id, List<String> tabs) {
     if (tabBack[id]?.call() == true) return;
-    if (id != tabs.first) setState(() => _tabId = tabs.first);
+    if (id != tabs.first) _select(tabs.first);
   }
 
   @override
@@ -182,7 +235,15 @@ class _HomeShellState extends State<HomeShell> {
         }
         _back(id, tabs);
       },
-      child: _shell(context),
+      child: PlainShortcuts(
+        keys: {
+          LogicalKeyboardKey.slash: () => openSearch(context),
+          // In Notities regelt dat scherm N en / zelf.
+          LogicalKeyboardKey.keyN: () => editNote(context),
+        },
+        enabled: id != 'notes',
+        child: _shell(context),
+      ),
     );
   }
 
@@ -221,7 +282,7 @@ class _HomeShellState extends State<HomeShell> {
         ),
     ];
     final body = IndexedStack(index: index, children: pages);
-    void select(int i) => setState(() => _tabId = tabs[i]);
+    void select(int i) => _select(tabs[i]);
 
     final wide = MediaQuery.sizeOf(context).width >= 800;
     if (wide) {
