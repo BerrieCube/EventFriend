@@ -50,10 +50,11 @@ jobs:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE" ]; then
-            mkdir -p ~/.android
-            echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/eventfriend.keystore"
+            echo "EF_KEYSTORE_FILE=$RUNNER_TEMP/eventfriend.keystore" >> "$GITHUB_ENV"
           else
-            echo "::warning::Geen ANDROID_KEYSTORE_BASE64 secret: APK krijgt een tijdelijke sleutel."
+            echo "::error::Geen ANDROID_KEYSTORE_BASE64 secret"
+            exit 1
           fi
       - run: flutter pub get
       - name: Build EventFriend APK
@@ -72,6 +73,19 @@ jobs:
           --build-number=${{ github.run_number }}
           --dart-define=APP_VERSION=0.1.${{ github.run_number }}
       - run: cp build/app/outputs/flutter-apk/app-notefriend-release.apk NoteFriend.apk
+      # Andere sleutel = niet te installeren over de vorige versie heen.
+      - name: Ondertekening controleren
+        run: |
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          want=a6c11c1d1644b187d8e73bf9e0547dcd37f94ed63568a55c5a3656f311149e17
+          for apk in EventFriend.apk NoteFriend.apk; do
+            certs=$("$signer" verify --print-certs "$apk")
+            echo "$apk: $certs"
+            if ! grep -q "SHA-256 digest: $want" <<< "$certs"; then
+              echo "::error::$apk heeft een andere sleutel"
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: apks
