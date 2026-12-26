@@ -14,6 +14,7 @@ import 'package:timezone/data/latest_10y.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import 'app_mode.dart';
+import 'background.dart' show eventFriendAction, noteFriendAction;
 import 'format.dart';
 import 'note_text.dart';
 import 'store.dart';
@@ -39,7 +40,7 @@ class DeviceIntegration {
     final was = _private.isNotEmpty;
     on ? _private.add(owner) : _private.remove(owner);
     if (was == _private.isNotEmpty) return;
-    const MethodChannel('eventfriend/window')
+    _window
         .invokeMethod('secure', _private.isNotEmpty)
         .catchError((Object e) => debugPrint('Afschermen mislukt: $e'));
   }
@@ -54,6 +55,8 @@ class DeviceIntegration {
           android: AndroidInitializationSettings('@drawable/ic_stat'),
         ),
         onDidReceiveNotificationResponse: (r) => openRequest.value = r.payload,
+        onDidReceiveBackgroundNotificationResponse:
+            isNoteFriend ? noteFriendAction : eventFriendAction,
       );
       // App gestart door op een melding te tikken?
       final launch = background
@@ -66,8 +69,27 @@ class DeviceIntegration {
     } catch (e) {
       debugPrint('Meldingen niet beschikbaar: $e');
     }
-    if (!background) store.addListener(_schedule);
+    if (!background) {
+      store.addListener(_schedule);
+      await _listenLinks();
+    }
     await refresh();
+  }
+
+  static const _window = MethodChannel('eventfriend/window');
+
+  /// Klus openen op verzoek van NoteFriend.
+  Future<void> _listenLinks() async {
+    void open(dynamic key) {
+      if (key is String && key.isNotEmpty) openRequest.value = 'job:$key';
+    }
+
+    _window.setMethodCallHandler((c) async {
+      if (c.method == 'link') open(c.arguments);
+    });
+    try {
+      open(await _window.invokeMethod('link'));
+    } catch (_) {}
   }
 
   void _schedule() {
@@ -141,15 +163,7 @@ class DeviceIntegration {
     }
   }
 
-  /// Vast nummer bij een tekst (FNV-1a): altijd hetzelfde, ook in de
-  /// achtergrondtaak en in een volgende app-versie.
-  static int stableId(String s) {
-    var h = 0x811c9dc5;
-    for (final c in s.codeUnits) {
-      h = ((h ^ c) * 0x01000193) & 0xffffffff;
-    }
-    return h & 0x7fffffff;
-  }
+  static int stableId(String s) => Store.stableId(s);
 
   /// Een kanaal kan achteraf niet belangrijker worden gemaakt, vandaar een
   /// nieuw kanaal. Het oude was "stil" en zulke meldingen laat Android vaak
@@ -170,6 +184,8 @@ class DeviceIntegration {
     final notes =
         mine ? store.notes.where((n) => n.lockscreen).toList() : <Note>[];
     final want = <int>{};
+    // Na het bijwerken één keer opnieuw tonen: dan komen de knoppen erbij.
+    final redraw = store.lockVersion < 2;
     for (final n in notes) {
       final id = stableId('note|${n.id}');
       want.add(id);
@@ -179,7 +195,8 @@ class DeviceIntegration {
       var body = withoutChecked(n.text);
       if (body.length > 3000) body = '${body.substring(0, 3000)}…';
       final now = active[id];
-      if (now != null &&
+      if (!redraw &&
+          now != null &&
           now.channelId == _lockChannel &&
           now.title == title &&
           (now.body ?? '') == body) {
@@ -209,6 +226,13 @@ class DeviceIntegration {
             category: AndroidNotificationCategory.reminder,
             styleInformation:
                 BigTextStyleInformation(body, contentTitle: title),
+            actions: [
+              for (final (item, text) in Store.openItems(n))
+                AndroidNotificationAction(
+                    'check|$item',
+                    '✓ ${text.length > 28 ? '${text.substring(0, 27)}…' : text}',
+                    cancelNotification: false),
+            ],
           ),
         ),
       );
@@ -216,6 +240,7 @@ class DeviceIntegration {
     for (final id in active.keys) {
       if (!want.contains(id)) await _notifications.cancel(id: id);
     }
+    if (redraw) await store.setLockVersion(2);
     if (!_oldChannelGone) {
       _oldChannelGone = true;
       await _notifications

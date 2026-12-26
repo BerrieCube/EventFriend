@@ -8,10 +8,12 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'app_mode.dart';
 import 'background.dart';
 import 'device.dart';
+import 'screens/common.dart' show tabBack;
 import 'screens/login_gate.dart';
 import 'screens/notes.dart';
 import 'store.dart';
@@ -82,5 +84,14 @@ class _NoteFriendHomeState extends State<NoteFriendHome> {
   }
 
   @override
-  Widget build(BuildContext context) => const NotesScreen();
+  Widget build(BuildContext context) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          // Eerst zoeken of selectie sluiten, dan pas de app uit.
+          if (!didPop && tabBack['notes']?.call() != true) {
+            SystemNavigator.pop();
+          }
+        },
+        child: const NotesScreen(),
+      );
 }

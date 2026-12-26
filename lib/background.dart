@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'app_mode.dart';
@@ -27,6 +28,56 @@ void eventFriendBackground() {
 void noteFriendBackground() {
   appMode = AppMode.noteFriend;
   _dispatch();
+}
+
+/// Knop "✓ item" onder een vastgezette notitie, zonder de app te openen.
+@pragma('vm:entry-point')
+void eventFriendAction(NotificationResponse r) {
+  appMode = AppMode.eventFriend;
+  _noteAction(r);
+}
+
+@pragma('vm:entry-point')
+void noteFriendAction(NotificationResponse r) {
+  appMode = AppMode.noteFriend;
+  _noteAction(r);
+}
+
+Future<void> _noteAction(NotificationResponse r) async {
+  final action = r.actionId ?? '', payload = r.payload ?? '';
+  if (!action.startsWith('check|') || !payload.startsWith('note:')) return;
+  final cmd = '$action|${payload.substring(5)}';
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
+  dataOwner.onYield = _finish;
+  // Leeft de app nog, dan doet die het zelf.
+  if (!await dataOwner.tryAcquire(
+      ask: cmd, syncTimeout: const Duration(seconds: 15))) {
+    return;
+  }
+  try {
+    await store.init(media: false);
+    await runNoteAction(cmd);
+    await device.init(background: true);
+    try {
+      if (!store.closed && await sync.initBackground() && !store.closed) {
+        await sync.run(quiet: true);
+      }
+    } catch (e) {
+      debugPrint('Afvinken nog niet verzonden: $e');
+    }
+  } finally {
+    await _finish();
+    _finishing = null; // deze isolate kan nog een keer worden gebruikt
+    dataOwner.release();
+  }
+}
+
+/// "check|<nummer van de tekst>|<notitie>"
+Future<void> runNoteAction(String cmd) async {
+  final p = cmd.split('|');
+  if (p.length < 3) return;
+  await store.checkItem(p.sublist(2).join('|'), int.tryParse(p[1]) ?? -1);
 }
 
 void _dispatch() {
@@ -93,6 +144,10 @@ bool _started = false;
 Future<void> takeOverData() async {
   dataOwner
     ..onYield = store.close
+    ..onAction = (cmd) async {
+      await runNoteAction(cmd);
+      await device.refresh();
+    }
     ..onSyncRequest = () async {
       // Nog aan het opstarten: dan synchroniseert de app zo meteen zelf al.
       if (!_started || !store.autoSync) return;

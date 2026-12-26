@@ -15,6 +15,7 @@ import 'contacts.dart';
 import 'ical.dart';
 import 'job_changes.dart';
 import 'merge.dart';
+import 'note_text.dart';
 import 'route.dart' show Place;
 import 'travel.dart' show Travel;
 
@@ -462,6 +463,16 @@ class JobMeta {
       );
 }
 
+/// Hoe een notitie was tot [at]. [remote]: daarna gewijzigd vanaf een ander
+/// apparaat of door de assistent.
+class NoteVersion {
+  final DateTime at;
+  final bool remote;
+  final String title, text;
+  final String? content;
+  const NoteVersion(this.at, this.remote, this.title, this.text, this.content);
+}
+
 class Store extends ChangeNotifier {
   late Box _cals, _jobs, _notes, _photos, _hours, _calc, _sync, _docs, _apps,
       _meta, _prefs;
@@ -495,6 +506,7 @@ class Store extends ChangeNotifier {
     await Hive.close();
     _photoIndex = null;
     _mediaOpening = null;
+    _versions = null;
     _recent.clear();
     _recentSize = 0;
   }
@@ -534,6 +546,66 @@ class Store extends ChangeNotifier {
       moved = true;
     }
     if (moved) await box.compact();
+  }
+
+  // ---------- Eerdere versies van notities (alleen op dit apparaat) ----------
+  LazyBox? _versions;
+  static const _maxVersions = 20;
+
+  Future<LazyBox> _versionBox() async => _versions ??= await Hive.openLazyBox(
+      isNoteFriend && kIsWeb ? 'nf_versions' : 'versions');
+
+  static bool _sameText(Map a, Map b) =>
+      '${a['title'] ?? ''}' == '${b['title'] ?? ''}' &&
+      '${a['text'] ?? ''}' == '${b['text'] ?? ''}' &&
+      '${a['content'] ?? ''}' == '${b['content'] ?? ''}';
+
+  /// Bewaart hoe de notitie was voordat hij wijzigt. Tijdens het typen
+  /// hooguit eens per tien minuten; een wijziging van buiten altijd.
+  Future<void> _keepVersion(String id, Map? next, {required bool remote}) async {
+    final old = _notes.get(id);
+    if (old is! Map || next == null || _sameText(old, next)) return;
+    if ('${old['title'] ?? ''}${old['text'] ?? ''}'.trim().isEmpty) return;
+    final box = await _versionBox();
+    final list = [...((await box.get(id)) as List? ?? const [])];
+    final last = list.isEmpty ? null : list.first as Map;
+    if (last != null) {
+      if (_sameText(last, old)) return;
+      final at = _date(last['at']);
+      if (!remote &&
+          last['remote'] != true &&
+          at != null &&
+          DateTime.now().difference(at) < const Duration(minutes: 10)) {
+        return;
+      }
+    }
+    list.insert(0, {
+      'at': DateTime.now().toIso8601String(),
+      'remote': remote,
+      'title': old['title'],
+      'text': old['text'],
+      'content': old['content'],
+    });
+    await box.put(id, list.take(_maxVersions).toList());
+  }
+
+  /// Huidige inhoud nu als versie bewaren (vóór terugzetten).
+  Future<void> keepVersionNow(String id) =>
+      _keepVersion(id, const {}, remote: true);
+
+  /// Nieuwste eerst.
+  Future<List<NoteVersion>> versionsOf(String id) async {
+    final l = (await (await _versionBox()).get(id)) as List? ?? const [];
+    return [
+      for (final m in l)
+        if (m is Map)
+          NoteVersion(
+              _date(m['at']) ?? _unknown,
+              m['remote'] == true,
+              '${m['title'] ?? ''}',
+              '${m['text'] ?? ''}',
+              m['content'] as String?)
+    ];
   }
 
   bool hasMedia(String kind, String id) => _blobs.containsKey('$kind|$id');
@@ -1022,6 +1094,9 @@ class Store extends ChangeNotifier {
     }
   }
 
+  int get lockVersion => (_sync.get('lockVersion') as int?) ?? 1;
+  Future<void> setLockVersion(int v) => _sync.put('lockVersion', v);
+
   /// Herinneringen die dit apparaat heeft ingepland (voorkomt dubbele).
   Set<String> get plannedReminders =>
       {...((_sync.get('plannedReminders') as List?) ?? const []).cast<String>()};
@@ -1212,6 +1287,7 @@ class Store extends ChangeNotifier {
       await _del('photo', p.id);
     }
     if (reminderFor(id) != null) await setReminder(id, null);
+    await (await _versionBox()).delete(id);
     await _del('note', id);
   }
 
@@ -1396,6 +1472,41 @@ class Store extends ChangeNotifier {
   Future<void> saveNote(Note n, {bool touch = true}) async {
     if (touch) n.updated = DateTime.now();
     await _put('note', n.id, n.toMap());
+  }
+
+  /// Vast nummer bij een tekst (FNV-1a): altijd hetzelfde, ook in de
+  /// achtergrondtaak en in een volgende app-versie.
+  static int stableId(String s) {
+    // In twee helften, zodat het op het web niet afrondt.
+    var hi = 0x811c, lo = 0x9dc5;
+    for (final c in s.codeUnits) {
+      lo ^= c;
+      final l = lo * 0x0193;
+      hi = (hi * 0x0193 + lo * 0x0100 + (l >> 16)) & 0xffff;
+      lo = l & 0xffff;
+    }
+    return ((hi & 0x7fff) << 16) | lo;
+  }
+
+  /// Eerste open punten van een checklist, voor de knoppen onder een melding.
+  static List<(int, String)> openItems(Note n, {int max = 3}) => [
+        for (final l in linesOf(n.content)
+            .where((l) => l.isUnchecked && l.plain.trim().isNotEmpty)
+            .take(max))
+          (stableId(l.plain.trim()), l.plain.trim())
+      ];
+
+  /// Vinkt het open punt met dit nummer af. Is de lijst intussen gewijzigd,
+  /// dan wordt nooit een ander punt geraakt.
+  Future<void> checkItem(String noteId, int item) async {
+    final n = note(noteId), c = n?.content;
+    if (n == null || c == null) return;
+    final i = linesOf(c).indexWhere(
+        (l) => l.isUnchecked && stableId(l.plain.trim()) == item);
+    if (i < 0) return;
+    n.content = setLineChecked(c, i, true);
+    n.text = deltaToPlain(n.content);
+    await saveNote(n);
   }
 
   /// Verplaatst naar de prullenbak.
@@ -1640,10 +1751,12 @@ class Store extends ChangeNotifier {
 
   Future<void> _put(String kind, String id, Map<String, dynamic> m) async {
     // Zonder wachttijd ertussen: in het geheugen klopt alles meteen.
+    final version =
+        kind == 'note' ? _keepVersion(id, m, remote: false) : null;
     final marked = _markDirty(kind, id);
     final saved = _box(kind).put(id, m);
     if (kind == 'photo') _invalidatePhotos();
-    await Future.wait([marked, saved]);
+    await Future.wait([marked, saved, if (version != null) version]);
     notifyListeners();
     onLocalChange?.call();
   }
@@ -1686,6 +1799,10 @@ class Store extends ChangeNotifier {
     final copy = merged.loser == null
         ? null
         : keepCopy(merged.data, merged.loser!, notify: false);
+    if (kind == 'note') {
+      await _keepVersion(id, merged.data, remote: true);
+      if (dirty[key] != stamp) return false;
+    }
     final base = _sync.put('base', _bases..[key] = {'d': remote});
     final saved = _box(kind).put(id, merged.data);
     await Future.wait([base, saved, if (copy != null) copy]);
@@ -1794,6 +1911,7 @@ class Store extends ChangeNotifier {
       }
       if (!hasMedia('doc', id)) return;
     }
+    if (kind == 'note') await _keepVersion(id, m, remote: true);
     await box.put(id, m);
   }
 
@@ -1847,6 +1965,7 @@ class Store extends ChangeNotifier {
       await b.clear();
     }
     await _blobs.clear();
+    await (await _versionBox()).clear();
     await _sync.clear();
     _invalidatePhotos();
     unreadable.clear();
