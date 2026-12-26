@@ -180,41 +180,61 @@ export const act = {
     s.crew = [];
     s.view = 'timer';
   },
+  /** Ingelezen draaiboek: vervangt alles of komt erachter. */
+  load(s, now, timers, begin, append) {
+    if (append) { for (const t of timers) act.save(s, now, t); return; }
+    s.timers = timers;
+    if (begin != null) s.begin = begin;
+    act.restart(s);
+  },
   say(s, now, text) {
     s.crew = [...s.crew, { id: newId(), text, at: now }].slice(-20);
   },
 };
 
 // ---------- Planning ----------
-function chain(timers, from) {
+/**
+ * Hoe het gepland is: per timer {s, e}. Een timer uit een ingelezen draaiboek
+ * heeft een eigen begintijd (at); de rest sluit aan op de vorige.
+ */
+function schedule(s, from) {
   let t = from;
-  const starts = [];
-  for (const x of timers) {
-    starts.push(t);
-    t = x.mode === 'until' ? Math.max(t, atTime(x.until, t) ?? t) : t + lengthOf(x);
-  }
-  return { starts, end: t };
+  return s.timers.map((x) => {
+    const begin = (x.at && atTime(x.at, t)) || t;
+    const end = x.mode === 'until' ? Math.max(begin, atTime(x.until, begin) ?? begin) : begin + lengthOf(x);
+    // Bewust een gat laten in het draaiboek: dan wordt er gewacht.
+    const gap = x.at && begin - t >= MIN;
+    t = Math.max(t, end);
+    return { s: begin, e: end, gap };
+  });
 }
 
-/** Verwachte starttijd per timer, en hoeveel ms de show uitloopt (+) of voorligt (−). */
+/**
+ * planned: geplande tijden per timer (leeg zonder begintijd);
+ * start: verwachte starttijd per timer;
+ * late: hoeveel ms de show uitloopt (+) of voorligt (−), of null.
+ */
 export function plan(state, now) {
-  const s = settle(state, now), i = indexOf(s), start = {};
-  if (i < 0) return { start, late: null };
-  const zero = atTime(s.begin, s.begun ?? now);
+  const s = settle(state, now), i = indexOf(s), start = {}, planned = {};
+  if (i < 0) return { start, planned, late: null };
+  const ref = s.begun ?? now, zero = atTime(s.begin, ref) ?? atTime(s.timers[0].at, ref);
+  // Zonder geplande begintijd is er geen schema om op uit te lopen.
+  const sched = schedule(s, zero ?? ref);
+  if (zero != null) s.timers.forEach((t, n) => { planned[t.id] = sched[n]; });
   if (s.begun == null) {
-    const c = chain(s.timers, zero ?? now);
-    if (zero != null) s.timers.forEach((t, n) => { start[t.id] = c.starts[n]; });
-    return { start, late: null };
+    if (zero != null) s.timers.forEach((t, n) => { start[t.id] = sched[n].s; });
+    return { start, planned, late: null };
   }
   for (const t of s.timers) if (s.hist[t.id]) start[t.id] = s.hist[t.id].s;
-  const left = remaining(s, now);
-  const started = !!s.hist[s.cur];
-  const end = started ? now + Math.max(0, left ?? 0) : chain([s.timers[i]], now).end;
-  if (!started) start[s.cur] = now;
-  const rest = s.timers.slice(i + 1), c = chain(rest, end);
-  rest.forEach((t, n) => { start[t.id] = c.starts[n]; });
-  // Zonder geplande begintijd is er geen schema om op uit te lopen.
-  return { start, late: zero == null ? null : c.end - chain(s.timers, zero).end };
+  let at = now;
+  if (s.hist[s.cur]) at += Math.max(0, remaining(s, now) ?? 0);
+  s.timers.slice(s.hist[s.cur] ? i + 1 : i).forEach((t) => {
+    const p = planned[t.id];
+    if (p?.gap) at = Math.max(at, p.s);
+    start[t.id] = at;
+    at = t.mode === 'until' ? Math.max(at, atTime(t.until, at) ?? at) : at + lengthOf(t);
+  });
+  return { start, planned, late: zero == null ? null : at - Math.max(...sched.map((p) => p.e)) };
 }
 
 // ---------- Tekst ----------

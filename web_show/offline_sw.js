@@ -1,8 +1,8 @@
 // ShowFriend: alle bestanden bewaren, zodat bediening en tweede scherm ook
 // zonder internet starten. Online wordt altijd eerst de nieuwste versie gehaald.
 'use strict';
-const CACHE = 'showfriend-v1';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'net.js', 'qr.js', 'config.js',
+const CACHE = 'showfriend-v2';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'net.js', 'qr.js', 'import.js', 'config.js',
   'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => e.waitUntil((async () => {
