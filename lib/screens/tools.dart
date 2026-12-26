@@ -227,7 +227,7 @@ class _CalcScreenState extends State<CalcScreen> {
       }
     }
     try {
-      return widget.calc.compute(Inputs(nums, Map.of(_choices)));
+      return widget.calc.run(Inputs(nums, Map.of(_choices)));
     } catch (e) {
       return CalcOutput().fail('Kan dit niet berekenen: $e');
     }

@@ -44,7 +44,7 @@ Future<void> editExpenses(BuildContext context, Job job) async {
   final note = TextEditingController(text: m.costNote);
   var invoiced = m.invoiced != null;
   var busy = false;
-  String? msg;
+  String? msg, error;
   Place? place; // waar de klus volgens de kaart is
   final hoursKm = store.hoursKmFor(job);
 
@@ -166,6 +166,9 @@ Future<void> editExpenses(BuildContext context, Job job) async {
               value: invoiced,
               onChanged: (v) => setS(() => invoiced = v),
             ),
+            if (error != null)
+              Text(error!,
+                  style: TextStyle(color: Theme.of(c).colorScheme.error)),
           ]),
         ),
         actions: [
@@ -174,9 +177,15 @@ Future<void> editExpenses(BuildContext context, Job job) async {
               child: const Text('Annuleren')),
           FilledButton(
             onPressed: () {
-              m.km = parseNum(km.text) ?? 0;
-              m.parking = parseNum(parking.text) ?? 0;
-              m.costs = parseNum(costs.text) ?? 0;
+              final values = [km, parking, costs].map((c) => parseAmount(c.text));
+              if (values.contains(null)) {
+                setS(() => error = 'Vul gewone getallen in, bijvoorbeeld 12,50.');
+                return;
+              }
+              final v = values.cast<double>().toList();
+              m.km = v[0];
+              m.parking = v[1];
+              m.costs = v[2];
               m.costNote = note.text.trim();
               if (invoiced != (m.invoiced != null)) {
                 m.invoiced = invoiced ? DateTime.now() : null;

@@ -77,7 +77,10 @@ class _HomeShellState extends State<HomeShell> {
     super.initState();
     device.openRequest.addListener(_open);
     store.addListener(_onStore);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _open());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _open();
+      _askPermission();
+    });
   }
 
   @override
@@ -104,6 +107,19 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  /// Eén keer om toestemming vragen, zodra er een agenda is waarvan de
+  /// wijzigingen de moeite waard zijn.
+  Future<void> _askPermission() async {
+    if (!device.supported ||
+        !store.notifyChanges ||
+        store.askedPermission ||
+        store.calendars.isEmpty) {
+      return;
+    }
+    await store.setAskedPermission();
+    await device.requestPermission();
+  }
+
   /// Aangetikte melding: open de notitie of klus.
   void _open() {
     final p = device.openRequest.value;
@@ -118,6 +134,14 @@ class _HomeShellState extends State<HomeShell> {
       editNote(context, note: n, job: store.job(n.jobKey));
     } else if (p.startsWith('job:')) {
       openJob(context, p.substring(4));
+    } else if (p == 'changes') {
+      // Vervallen klus: staat bovenaan Dashboard en Vandaag.
+      final tabs = store.enabledTabs;
+      setState(() => _tabId = tabs.contains('dashboard')
+          ? 'dashboard'
+          : tabs.contains('today')
+              ? 'today'
+              : _tabId);
     }
   }
 

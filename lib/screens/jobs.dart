@@ -448,6 +448,7 @@ Future<void> editManualJob(BuildContext context, {Job? job}) async {
   final loc = TextEditingController(text: job?.location ?? '');
   final desc = TextEditingController(text: job?.description ?? '');
   var day = job?.start ?? DateTime.now();
+  var lastDay = job?.end ?? day;
   var start = TimeOfDay.fromDateTime(job?.start ?? DateTime(2000, 1, 1, 8));
   var end = TimeOfDay.fromDateTime(job?.end ?? DateTime(2000, 1, 1, 18));
   String? error;
@@ -484,7 +485,31 @@ Future<void> editManualJob(BuildContext context, {Job? job}) async {
                     initialDate: day,
                     firstDate: DateTime(2020),
                     lastDate: DateTime(2100));
-                if (d != null) setS(() => day = d);
+                if (d != null) {
+                  setS(() {
+                    // Einddatum schuift mee, de klus blijft even lang.
+                    final days = dayStart(lastDay).difference(dayStart(day));
+                    day = d;
+                    lastDay = DateTime(d.year, d.month,
+                        d.day + (days.inHours / 24).round());
+                  });
+                }
+              },
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.event_available_outlined),
+              title: Text(sameDay(day, lastDay)
+                  ? 'Eén dag'
+                  : 'Tot en met ${dateLong(lastDay)}'),
+              subtitle: const Text('Einddatum'),
+              onTap: () async {
+                final d = await showDatePicker(
+                    context: c,
+                    initialDate: lastDay.isBefore(day) ? day : lastDay,
+                    firstDate: dayStart(day),
+                    lastDate: DateTime(2100));
+                if (d != null) setS(() => lastDay = d);
               },
             ),
             Row(children: [
@@ -530,9 +555,13 @@ Future<void> editManualJob(BuildContext context, {Job? job}) async {
               }
               final s = DateTime(
                   day.year, day.month, day.day, start.hour, start.minute);
-              var e =
-                  DateTime(day.year, day.month, day.day, end.hour, end.minute);
-              if (!e.isAfter(s)) e = e.add(const Duration(days: 1));
+              var e = DateTime(lastDay.year, lastDay.month, lastDay.day,
+                  end.hour, end.minute);
+              // Einde na middernacht op dezelfde dag gekozen: volgende dag.
+              if (!e.isAfter(s)) {
+                e = DateTime(day.year, day.month, day.day + 1, end.hour,
+                    end.minute);
+              }
               store.saveManualJob(Job(
                 key: job?.key ?? 'manual|${newId()}',
                 calId: 'manual',

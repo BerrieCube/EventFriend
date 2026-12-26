@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:eventfriend/screens/common.dart';
+import 'package:eventfriend/screens/hours.dart';
 import 'package:eventfriend/screens/login_gate.dart';
 import 'package:eventfriend/screens/notes.dart';
 import 'package:eventfriend/store.dart';
@@ -201,6 +203,97 @@ void main() {
     await t.tap(find.text('Openen').last);
     await settle(t);
     expect(find.text('Geheim plan'), findsOneWidget);
+    await stop(t);
+  });
+
+  testWidgets('herinnering kiezen en weer weghalen', (t) async {
+    await start(t);
+    editNote(nav.currentContext!);
+    await settle(t);
+    await t.enterText(title(), 'Lens');
+    await t.tap(find.byTooltip('Herinnering'));
+    await settle(t);
+    await t.tap(find.text('Morgenochtend'));
+    await settle(t);
+    await t.pump(const Duration(seconds: 2)); // vanzelf bewaren
+    await settle(t);
+    final id = store.notes.single.id, at = store.reminderFor(id)!;
+    expect([at.hour, at.isAfter(DateTime.now())], [9, true]);
+    expect(find.text('morgen 09:00'), findsOneWidget);
+    await t.tap(find.byTooltip('Herinnering'));
+    await settle(t);
+    await t.tap(find.text('Herinnering verwijderen'));
+    await settle(t);
+    expect(store.reminderFor(id), isNull);
+    await stop(t);
+  });
+
+  testWidgets('uren: klus kiezen, overlap en ongedaan', (t) async {
+    await start(t);
+    final now = DateTime.now();
+    final day = DateTime(now.year, now.month, now.day);
+    await act(
+        t,
+        () => store.saveManualJob(Job(
+            key: 'manual|1',
+            calId: 'manual',
+            title: 'Gala',
+            location: '',
+            description: '',
+            start: day.add(const Duration(hours: 8)),
+            end: day.add(const Duration(hours: 17)))));
+    editEntry(nav.currentContext!);
+    await settle(t);
+    await t.tap(find.text('Anders, zelf invullen'));
+    await settle(t);
+    await t.tap(find.textContaining('Gala').last);
+    await settle(t);
+    await t.tap(find.text('Opslaan'));
+    await settle(t);
+    expect(store.hours.single.jobKey, 'manual|1');
+    expect(store.hours.single.jobTitle, 'Gala');
+
+    // Zelfde tijden nog een keer: eerst een waarschuwing.
+    editEntry(nav.currentContext!);
+    await settle(t);
+    await t.tap(find.text('Opslaan'));
+    await settle(t);
+    expect(find.textContaining('Je hebt al uren'), findsOneWidget);
+    expect(store.hours, hasLength(1));
+    await t.tap(find.text('Annuleren'));
+    await settle(t);
+
+    editEntry(nav.currentContext!, entry: store.hours.single);
+    await settle(t);
+    await t.tap(find.text('Verwijderen'));
+    await settle(t);
+    expect(store.hours, isEmpty);
+    await t.tap(find.text('Ongedaan'));
+    await settle(t);
+    expect(store.hours.single.jobTitle, 'Gala');
+    await stop(t);
+  });
+
+  testWidgets('inklokken bij twee klussen vraagt welke', (t) async {
+    await start(t);
+    final now = DateTime.now();
+    for (final n in ['Een', 'Twee']) {
+      await act(
+          t,
+          () => store.saveManualJob(Job(
+              key: 'manual|$n',
+              calId: 'manual',
+              title: n,
+              location: '',
+              description: '',
+              start: now.subtract(const Duration(hours: 1)),
+              end: now.add(const Duration(hours: 1)))));
+    }
+    clockInFlow(nav.currentContext!);
+    await settle(t);
+    await t.tap(find.text('Twee'));
+    await settle(t);
+    expect(store.running!.jobTitle, 'Twee');
     await stop(t);
   });
 

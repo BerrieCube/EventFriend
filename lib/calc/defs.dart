@@ -227,7 +227,8 @@ final List<Calculator> calculators = [
       const ChoiceField('mode', 'Uitgaan van',
           options: [('angle', 'Gewenste hoek'), ('depth', 'Apex-diepte')], def: 'angle'),
       const NumField('d', 'Afstand tussen punten A–B', unit: 'm', def: 4),
-      const NumField('dh', 'Hoogteverschil B t.o.v. A', unit: 'm', def: 0),
+      const NumField('dh', 'Hoogteverschil B t.o.v. A',
+          unit: 'm', def: 0, negative: true),
       const NumField('x', 'Apex horizontaal vanaf A', unit: 'm', def: 2),
       NumField('angle', 'Gewenste hoek tussen poten', unit: '°', def: 90, decimals: 1,
           visibleIf: (c) => c['mode'] == 'angle'),
@@ -300,9 +301,10 @@ final List<Calculator> calculators = [
       o.step('kN = kg × 9,81 / 1000');
       o.step('Pootlengtes zijn hart-op-hart van ankerpunt tot apex; reken shackles, steels en rondsling zelf mee.');
 
-      if (r.angle > 120) {
+      final shown = (r.angle * 10).round() / 10; // zoals hij in beeld staat
+      if (shown > 120) {
         o.warn('Hoek groter dan 120°: elke poot krijgt meer dan de volle last. Niet toepassen.', severe: true);
-      } else if (r.angle > 90) {
+      } else if (shown > 90) {
         o.warn('Hoek groter dan 90°: de krachten lopen snel op. Richtlijn is maximaal 90° tot 120°.');
       }
       return o;
@@ -495,7 +497,8 @@ final List<Calculator> calculators = [
     icon: Icons.timer_outlined,
     fields: const [
       NumField('d', 'Afstand', unit: 'm', def: 20, decimals: 1),
-      NumField('t', 'Temperatuur', unit: '°C', def: 20, decimals: 0),
+      NumField('t', 'Temperatuur',
+          unit: '°C', def: 20, decimals: 0, negative: true),
     ],
     compute: (i) {
       final o = CalcOutput();
@@ -519,8 +522,10 @@ final List<Calculator> calculators = [
     subtitle: 'Bronnen optellen, kwadratenwet',
     icon: Icons.graphic_eq,
     fields: const [
-      NumField('l1', 'Niveau bron 1', unit: 'dB', def: 100, decimals: 1),
-      NumField('l2', 'Niveau bron 2', unit: 'dB', def: 100, decimals: 1),
+      NumField('l1', 'Niveau bron 1',
+          unit: 'dB', def: 100, decimals: 1, negative: true),
+      NumField('l2', 'Niveau bron 2',
+          unit: 'dB', def: 100, decimals: 1, negative: true),
       NumField('d1', 'Gemeten op afstand', unit: 'm', def: 1, decimals: 1),
       NumField('d2', 'Nieuwe afstand', unit: 'm', def: 10, decimals: 1),
     ],

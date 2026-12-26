@@ -17,8 +17,15 @@ class NumField extends Field {
   final String unit;
   final double def;
   final int decimals;
+
+  /// Mag onder nul (hoogteverschil, temperatuur, dB).
+  final bool negative;
   const NumField(super.id, super.label,
-      {this.unit = '', required this.def, this.decimals = 2, super.visibleIf});
+      {this.unit = '',
+      required this.def,
+      this.decimals = 2,
+      this.negative = false,
+      super.visibleIf});
 }
 
 class ChoiceField extends Field {
@@ -92,6 +99,19 @@ class Calculator {
     this.disclaimer,
   });
 
+  /// Rekent uit, maar weigert negatieve invoer waar die niet kan.
+  CalcOutput run(Inputs i) {
+    for (final f in fields) {
+      if (f is NumField &&
+          !f.negative &&
+          (f.visibleIf?.call(i.choices) ?? true) &&
+          i.n(f.id) < 0) {
+        return CalcOutput().fail('"${f.label}" kan niet negatief zijn.');
+      }
+    }
+    return compute(i);
+  }
+
   /// Rekent uit met de standaardwaarden (handig voor tests).
   CalcOutput computeWith([Map<String, double> nums = const {},
       Map<String, String> choices = const {}]) {
@@ -101,6 +121,6 @@ class Calculator {
       if (f is NumField) n[f.id] = nums[f.id] ?? f.def;
       if (f is ChoiceField) c[f.id] = choices[f.id] ?? f.def;
     }
-    return compute(Inputs(n, c));
+    return run(Inputs(n, c));
   }
 }

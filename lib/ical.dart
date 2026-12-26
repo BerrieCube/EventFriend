@@ -1,6 +1,9 @@
 /// Eenvoudige iCal (.ics) parser voor Rentman-agenda's.
 library;
 
+import 'package:timezone/data/latest_10y.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
+
 class IcalEvent {
   final String uid;
   final String title;
@@ -279,6 +282,17 @@ class _Prop {
       params['VALUE'] == 'DATE' || RegExp(r'^\d{8}$').hasMatch(value.trim());
 }
 
+bool _zonesLoaded = false;
+
+tz.Location? _zone(String? id) {
+  if (id == null) return null;
+  if (!_zonesLoaded) {
+    tzdata.initializeTimeZones();
+    _zonesLoaded = true;
+  }
+  return tz.timeZoneDatabase.locations[id.replaceAll('"', '').trim()];
+}
+
 DateTime? _parseDate(_Prop? p) {
   if (p == null) return null;
   final v = p.value.trim();
@@ -295,7 +309,13 @@ DateTime? _parseDate(_Prop? p) {
   if (m.group(7) == 'Z') {
     return DateTime.utc(y, mo, d, h, mi, s).toLocal();
   }
-  // Met TZID of "floating": we gaan uit van de lokale tijd van de telefoon.
+  // Tijd in een genoemde tijdzone: omrekenen naar die van dit apparaat.
+  final zone = _zone(p.params['TZID']);
+  if (zone != null) {
+    return DateTime.fromMillisecondsSinceEpoch(
+        tz.TZDateTime(zone, y, mo, d, h, mi, s).millisecondsSinceEpoch);
+  }
+  // Zonder (bekende) tijdzone: lokale tijd van dit apparaat.
   return DateTime(y, mo, d, h, mi, s);
 }
 

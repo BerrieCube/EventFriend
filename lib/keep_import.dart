@@ -45,6 +45,15 @@ String _base(String path) {
   return dot > 0 ? name.substring(0, dot) : name;
 }
 
+/// Zelfde uitkomst op telefoon en web (anders dan hashCode).
+int _hash(String s) {
+  var h = 0;
+  for (final c in s.codeUnits) {
+    h = (h * 31 + c) & 0xffffff;
+  }
+  return h;
+}
+
 DateTime _usec(dynamic v, DateTime fallback) =>
     v is num && v > 0 ? DateTime.fromMicrosecondsSinceEpoch(v.toInt()) : fallback;
 
@@ -128,7 +137,7 @@ KeepImportResult parseKeep(List<(String, Uint8List)> files) {
     final title = (m['title'] as String? ?? '').trim();
     notes.add(KeepNote(
       // Vaste id: opnieuw importeren overschrijft in plaats van verdubbelen.
-      id: 'keep_${created.microsecondsSinceEpoch}_${title.hashCode & 0xffffff}',
+      id: 'keep_${created.microsecondsSinceEpoch}_${_hash(title)}',
       title: title,
       content: jsonEncode(ops),
       pinned: m['isPinned'] == true,
@@ -152,8 +161,19 @@ Future<(int, int)> importKeep(KeepImportResult r, {String space = 'work'}) async
   var order = store.topOrder;
   var photos = 0;
   for (final k in r.notes.reversed) {
-    final id = space == 'work' ? k.id : '${k.id}_$space';
-    final existing = store.note(id);
+    final suffix = space == 'work' ? '' : '_$space';
+    // Eerder geïmporteerd, misschien op een ander apparaat of met een oudere
+    // app-versie die het nummer anders uitrekende? Dan die bijwerken.
+    final existing = store.note('${k.id}$suffix') ??
+        [...store.notes, ...store.trashedNotes]
+            .where((n) =>
+                n.id.startsWith('keep_') &&
+                n.space == space &&
+                n.title == k.title &&
+                n.created.millisecondsSinceEpoch ==
+                    k.created.millisecondsSinceEpoch)
+            .firstOrNull;
+    final id = existing?.id ?? '${k.id}$suffix';
     final n = Note(
       id: id,
       title: k.title,

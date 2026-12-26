@@ -9,7 +9,9 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:http/http.dart' as http;
 
 import 'app_mode.dart';
+import 'contacts.dart';
 import 'ical.dart';
+import 'job_changes.dart';
 import 'merge.dart';
 import 'route.dart' show Place;
 
@@ -126,16 +128,10 @@ class Job {
         end: _date(m['end']) ?? _date(m['start'])!,
       );
 
-  /// Telefoonnummers uit de omschrijving (Rentman zet contactgegevens vaak daar).
-  List<String> get phoneNumbers {
-    final re = RegExp(r'(\+?\d[\d \-]{7,}\d)');
-    return re
-        .allMatches(description)
-        .map((m) => m.group(1)!.replaceAll(RegExp(r'[ \-]'), ''))
-        .where((n) => n.length >= 9 && n.length <= 15)
-        .toSet()
-        .toList();
-  }
+  /// Telefoonnummers uit de omschrijving, met naam als die erbij staat.
+  List<Contact> get contacts => findContacts(description);
+
+  JobSnapshot get snapshot => JobSnapshot(start, end, location);
 }
 
 class Note {
@@ -614,11 +610,15 @@ class Store extends ChangeNotifier {
 
   Future<void> updateCalendar(CalendarSource c) async {
     c.url = normalizeCalendarUrl(c.url);
+    // Andere agenda achter deze naam: verschillen zijn dan geen wijzigingen.
+    if (calendar(c.id)?.url != c.url) await _sync.delete('watch_${c.id}');
     await _put('calendar', c.id, c.toMap());
   }
 
   Future<void> removeCalendar(String id) async {
     await _del('calendar', id);
+    await _sync.delete('watch_$id');
+    await _saveChanges(jobChanges.where((c) => c.calId != id));
     final keys = _jobs.keys
         .where((k) => _m(_jobs.get(k))['calId'] == id)
         .toList();
@@ -705,6 +705,10 @@ class Store extends ChangeNotifier {
       // Agenda intussen verwijderd: niets terugzetten.
       if (!_cals.containsKey(c.id)) return;
       // Eerst toevoegen, dan pas opruimen: nooit een moment zonder klussen.
+      final before = {
+        for (final k in [...entries.keys, ...gone])
+          if (job(k) case final Job j) k as String: j
+      };
       await _jobs.putAll(entries);
       if (closed) return;
       c.lastSync = DateTime.now();
@@ -715,6 +719,8 @@ class Store extends ChangeNotifier {
         if (closed) return;
         await _jobs.deleteAll(gone);
         c.error = null;
+        if (closed) return;
+        await _noteChanges(c, before, gone.cast<String>().toSet());
       }
     } catch (e) {
       c.error = 'Ophalen mislukt: ${e.toString().replaceFirst('Exception: ', '')}';
@@ -763,6 +769,135 @@ class Store extends ChangeNotifier {
     await _sync.put('skipLogin', v);
     notifyListeners();
   }
+
+  // ---------- Wijzigingen in Rentman (per apparaat) ----------
+  /// Nog niet als gezien gemarkeerd, de eerstkomende klus eerst.
+  List<JobChange> get jobChanges {
+    final out = <JobChange>[];
+    for (final m in (_sync.get('jobChanges') as List?) ?? const []) {
+      try {
+        final c = JobChange.fromMap(m as Map);
+        if (c.until.isAfter(DateTime.now())) out.add(c);
+      } catch (_) {}
+    }
+    return out..sort((a, b) => (a.to ?? a.from).start.compareTo((b.to ?? b.from).start));
+  }
+
+  Future<void> _saveChanges(Iterable<JobChange> l) =>
+      _sync.put('jobChanges', [for (final c in l) c.toMap()]);
+
+  Future<void> dismissChanges([JobChange? one]) async {
+    await _saveChanges(
+        one == null ? const [] : jobChanges.where((c) => c.jobKey != one.jobKey));
+    notifyListeners();
+  }
+
+  /// De melding op de telefoon is getoond.
+  Future<void> markNotified(Iterable<JobChange> shown) {
+    final keys = {for (final c in shown) c.jobKey};
+    return _saveChanges([
+      for (final c in jobChanges) keys.contains(c.jobKey) ? c.seen() : c
+    ]);
+  }
+
+  bool get notifyChanges => (_sync.get('notifyChanges') as bool?) ?? true;
+  Future<void> setNotifyChanges(bool v) async {
+    await _sync.put('notifyChanges', v);
+    notifyListeners();
+  }
+
+  /// Eén keer om toestemming voor meldingen gevraagd?
+  bool get askedPermission => _sync.get('askedPermission') == true;
+  Future<void> setAskedPermission() => _sync.put('askedPermission', true);
+
+  /// Vergelijkt de klussen van vóór en na het ophalen. Alleen klussen die nog
+  /// moeten komen, en niet bij de eerste keer ophalen.
+  Future<void> _noteChanges(
+      CalendarSource c, Map<String, Job> before, Set<String> gone) async {
+    final watch = 'watch_${c.id}';
+    if (_sync.get(watch) != true) {
+      await _sync.put(watch, true);
+      return;
+    }
+    final now = DateTime.now();
+    var open = jobChanges;
+    final had = open.length;
+    var found = false;
+    final fresh = [
+      for (final k in _jobs.keys)
+        if (!before.containsKey(k) && '$k'.startsWith('${c.id}|'))
+          if (job(k as String) case final Job j) j
+    ];
+    for (final old in before.values) {
+      if (old.end.isBefore(now)) continue;
+      Job? cur;
+      if (gone.contains(old.key)) {
+        // Soms krijgt dezelfde klus een nieuw nummer.
+        cur = fresh
+            .where((j) =>
+                j.title == old.title &&
+                j.start.difference(old.start).abs() < const Duration(days: 1))
+            .firstOrNull;
+      } else {
+        cur = job(old.key);
+        if (cur == null) continue;
+      }
+      if (cur != null && cur.snapshot.same(old.snapshot)) continue;
+      if (cur != null && cur.start != old.start) {
+        await _moveReminders(old.key, cur.start);
+      }
+      if (c.personal) continue;
+      found = true;
+      open = addChange(
+          open,
+          JobChange(
+              jobKey: cur?.key ?? old.key,
+              calId: c.id,
+              title: cur?.title ?? old.title,
+              from: old.snapshot,
+              to: cur?.snapshot,
+              at: now));
+    }
+    if (found || open.length != had) await _saveChanges(open);
+  }
+
+  // ---------- Herinneringen bij notities (gesynchroniseerd) ----------
+  // Bewaard als gewone instelling, zodat de opbouw van een notitie (die ook
+  // de assistent gebruikt) niet verandert. Waarde: tijdstip in UTC, met "|60"
+  // erachter als het om 60 minuten vóór de klus gaat.
+  static String _remKey(String noteId) => 'remind_$noteId';
+
+  DateTime? reminderFor(String noteId) =>
+      _date('${pref(_remKey(noteId), '')}'.split('|').first);
+
+  /// Minuten vóór de klus, als de herinnering daaraan vastzit.
+  int? reminderLead(String noteId) {
+    final p = '${pref(_remKey(noteId), '')}'.split('|');
+    return p.length > 1 ? int.tryParse(p[1]) : null;
+  }
+
+  Future<void> setReminder(String noteId, DateTime? at, {int? lead}) =>
+      at == null
+          ? _del('setting', _remKey(noteId))
+          : setPref(_remKey(noteId),
+              '${at.toUtc().toIso8601String()}${lead == null ? '' : '|$lead'}');
+
+  /// Klus verschoven: herinneringen "een uur voor de klus" schuiven mee.
+  Future<void> _moveReminders(String jobKey, DateTime start) async {
+    for (final n in notes.where((n) => n.jobKey == jobKey)) {
+      final lead = reminderLead(n.id);
+      if (lead != null) {
+        await setReminder(n.id, start.subtract(Duration(minutes: lead)),
+            lead: lead);
+      }
+    }
+  }
+
+  /// Herinneringen die dit apparaat heeft ingepland (voorkomt dubbele).
+  Set<String> get plannedReminders =>
+      {...((_sync.get('plannedReminders') as List?) ?? const []).cast<String>()};
+  Future<void> setPlannedReminders(Set<String> v) =>
+      _sync.put('plannedReminders', v.toList());
 
   // ---------- Klussen ----------
   /// Naam van de opdrachtgever (= naam van de agenda) of "Eigen klus".
@@ -912,6 +1047,7 @@ class Store extends ChangeNotifier {
     for (final p in noteImages(id)) {
       await _del('photo', p.id);
     }
+    if (reminderFor(id) != null) await setReminder(id, null);
     await _del('note', id);
   }
 
@@ -1204,6 +1340,14 @@ class Store extends ChangeNotifier {
     return null;
   }
 
+  /// Andere uren die met [t] samenvallen.
+  List<TimeEntry> overlapping(TimeEntry t) => hours
+      .where((h) =>
+          h.id != t.id &&
+          h.start.isBefore(t.end ?? DateTime.now()) &&
+          (h.end ?? DateTime.now()).isAfter(t.start))
+      .toList();
+
   Future<void> clockIn({Job? job}) async {
     if (running != null) return;
     final t = TimeEntry(
@@ -1415,6 +1559,7 @@ class Store extends ChangeNotifier {
         final o = _m(old);
         m['lastSync'] = o['lastSync'];
         m['error'] = o['error'];
+        if (m['url'] != o['url']) await _sync.delete('watch_$id');
       }
     }
     if (kind == 'note' &&

@@ -32,16 +32,42 @@ String nf(double v, [int decimals = 2]) {
   return v.toStringAsFixed(decimals).replaceAll('.', ',');
 }
 
-/// Leest "1,5" en "1.5" als 1.5. Geeft null bij ongeldige invoer.
+/// Leest Nederlandse getallen: "1,5" en "1.5" zijn 1,5; "1.500" en
+/// "1.500,50" zijn vijftienhonderd (en een half). Geeft null bij ongeldige
+/// invoer.
 double? parseNum(String s) {
-  final t = s.trim().replaceAll(',', '.');
-  if (t.isEmpty) return null;
-  return double.tryParse(t);
+  var t = s.replaceAll(RegExp(r'[€\s]'), '');
+  final comma = t.lastIndexOf(','), dot = t.lastIndexOf('.');
+  if (comma >= 0 && dot >= 0) {
+    // De laatste van de twee is het decimaalteken.
+    t = comma > dot
+        ? t.replaceAll('.', '').replaceAll(',', '.')
+        : t.replaceAll(',', '');
+  } else if (RegExp(r'^-?[1-9]\d{0,2}(\.\d{3})+$').hasMatch(t)) {
+    t = t.replaceAll('.', '');
+  } else {
+    t = t.replaceAll(',', '.');
+  }
+  return RegExp(r'^[+-]?(\d+\.?\d*|\.\d+)$').hasMatch(t)
+      ? double.tryParse(t)
+      : null;
+}
+
+/// Bedrag of kilometers uit een invulveld: leeg is 0, null is onleesbaar of
+/// negatief.
+double? parseAmount(String s) {
+  if (s.trim().isEmpty) return 0;
+  final v = parseNum(s);
+  return v == null || v < 0 ? null : v;
 }
 
 /// Kilometers zonder overbodige nullen: 84,5 of 85.
 String kmText(double v) =>
     nf(v, 2).replaceFirst(RegExp(r',?0+$'), '');
+
+/// "za 26 dec 08:00–17:00", met einddatum als die anders is.
+String span(DateTime a, DateTime b) =>
+    '${dateShort(a)} ${hm(a)}–${sameDay(a, b) ? '' : '${dateShort(b)} '}${hm(b)}';
 
 String two(int n) => n.toString().padLeft(2, '0');
 

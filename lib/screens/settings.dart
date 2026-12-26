@@ -130,6 +130,28 @@ class SettingsScreen extends StatelessWidget {
                 if (device.supported) ...[
                   const SizedBox(height: 8),
                   Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: SwitchListTile(
+                      secondary: const Icon(Icons.edit_calendar_outlined),
+                      title: const Text('Wijzigingen in klussen'),
+                      subtitle: const Text(
+                          'Melding als een tijd of locatie verandert, of een klus vervalt'),
+                      value: store.notifyChanges,
+                      onChanged: (v) async {
+                        if (v && !await device.requestPermission()) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                content: Text(
+                                    'Sta meldingen toe voor $appName in de Android-instellingen.')));
+                          }
+                          return;
+                        }
+                        await store.setNotifyChanges(v);
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Card(
                     child: ListTile(
                       leading: const Icon(Icons.alarm),
                       title: const Text('Calltime-herinnering'),

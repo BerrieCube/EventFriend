@@ -48,7 +48,7 @@ class JobDetailScreen extends StatelessWidget {
       final notes = store.notesFor(job.key);
       final photos = store.photosFor(job.key);
       final docs = store.docsFor(job.key);
-      final phones = job.phoneNumbers;
+      final phones = job.contacts;
 
       return Scaffold(
         appBar: AppBar(
@@ -116,8 +116,8 @@ class JobDetailScreen extends StatelessWidget {
                 for (final p in phones)
                   ActionChip(
                       avatar: const Icon(Icons.phone_outlined, size: 18),
-                      label: Text(p),
-                      onPressed: () => callNumber(p)),
+                      label: Text(p.label),
+                      onPressed: () => callNumber(p.number)),
               ]),
             ],
             if (job.description.isNotEmpty) ...[
