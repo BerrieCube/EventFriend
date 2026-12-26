@@ -250,8 +250,8 @@ Future<void> editEntry(BuildContext context, {TimeEntry? entry, Job? job}) async
                 child: TextField(
                     controller: pause,
                     keyboardType: TextInputType.number,
-                    decoration:
-                        const InputDecoration(labelText: 'Pauze (min)')),
+                    decoration: const InputDecoration(
+                        labelText: 'Pauze', suffixText: 'min')),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -259,7 +259,8 @@ Future<void> editEntry(BuildContext context, {TimeEntry? entry, Job? job}) async
                     controller: km,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Kilometers')),
+                    decoration: const InputDecoration(
+                        labelText: 'Kilometers', suffixText: 'km')),
               ),
             ]),
             const SizedBox(height: 8),
