@@ -4,9 +4,8 @@
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0F1012",
-    "theme_color": "#EF9F27",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "theme_color": "#0F1012",
+    "description": "De werkapp voor de freelance event technicus",
     "prefer_related_applications": false,
     "icons": [
         {

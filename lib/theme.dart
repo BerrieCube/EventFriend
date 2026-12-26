@@ -7,9 +7,12 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_quill/flutter_quill.dart'
     show FlutterQuillLocalizations;
 
+import 'theme_fields.dart';
+
 const amber = Color(0xFFEF9F27);
 const bg = Color(0xFF0F1012);
 const card = Color(0xFF1B1C1F);
+const line = Color(0xFF45464C); // randen van invulvelden
 
 const supportedLocales = [Locale('nl'), Locale('en')];
 
@@ -35,6 +38,8 @@ ThemeData appTheme() {
   );
   return ThemeData(
     useMaterial3: true,
+    // Zelf meegeleverd: op het web scherp vet en compleet zonder internet.
+    fontFamily: 'Roboto',
     colorScheme: scheme,
     scaffoldBackgroundColor: bg,
     cardTheme: const CardThemeData(
@@ -61,13 +66,25 @@ ThemeData appTheme() {
               ? amber
               : const Color(0xFF8A8984))),
     ),
-    inputDecorationTheme: const InputDecorationTheme(
+    inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: Color(0xFF232428),
-      border: OutlineInputBorder(
+      fillColor: const Color(0xFF26272B),
+      border: const FieldBorder(
           borderRadius: BorderRadius.all(Radius.circular(10)),
-          borderSide: BorderSide.none),
+          borderSide: BorderSide(color: line)),
+      activeIndicatorBorder: WidgetStateBorderSide.resolveWith((s) =>
+          s.contains(WidgetState.error)
+              ? BorderSide(color: scheme.error)
+              : s.contains(WidgetState.focused)
+                  ? const BorderSide(color: amber, width: 2)
+                  : const BorderSide(color: line)),
     ),
+    dialogTheme: const DialogThemeData(
+        backgroundColor: Color(0xFF1B1C1F),
+        surfaceTintColor: Colors.transparent),
+    bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Color(0xFF1B1C1F),
+        surfaceTintColor: Colors.transparent),
   );
 }
 

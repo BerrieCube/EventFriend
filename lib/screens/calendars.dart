@@ -8,7 +8,9 @@ import 'common.dart';
 /// Overal in de app aan te roepen.
 Future<void> showAddCalendar(BuildContext context, {CalendarSource? edit}) {
   return showDialog(
-      context: context, builder: (_) => _CalendarDialog(edit: edit));
+      context: context,
+      barrierDismissible: false, // anders ben je je invoer kwijt
+      builder: (_) => _CalendarDialog(edit: edit));
 }
 
 class _CalendarDialog extends StatefulWidget {
@@ -105,8 +107,8 @@ class _CalendarDialogState extends State<_CalendarDialog> {
           const SizedBox(height: 8),
           Text(
             _personal
-                ? 'Google Agenda: op een computer ⚙ Instellingen → kies de agenda → '
-                    '"Agenda integreren" → "Geheim adres in iCal-indeling". '
+                ? 'Google Agenda: op een computer Instellingen, kies de agenda, '
+                    '"Agenda integreren" en "Geheim adres in iCal-indeling". '
                     'Deel die link met niemand.'
                 : 'Rentman: bij je profiel of agenda, onder agenda-synchronisatie. '
                     'Per opdrachtgever voeg je een eigen agenda toe.',

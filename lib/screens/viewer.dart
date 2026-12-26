@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -8,12 +9,13 @@ import '../platform/open_doc.dart';
 import '../store.dart';
 import 'common.dart' show LinkText;
 import 'docs.dart' show shareDoc;
+import 'media.dart';
 
 /// Welke bestanden de ingebouwde viewer kan tonen.
 enum ViewKind { pdf, image, text, none }
 
 ViewKind viewKindOf(Doc d) {
-  if (d.isLink || d.bytes == null) return ViewKind.none;
+  if (d.isLink) return ViewKind.none;
   final n = d.name.toLowerCase();
   if (d.isPdf) return ViewKind.pdf;
   if (d.mime.startsWith('image/') ||
@@ -35,13 +37,13 @@ ViewKind viewKindOf(Doc d) {
 
 /// Opent [doc] in de ingebouwde viewer. Afbeeldingen uit dezelfde lijst
 /// ([siblings]) kun je doorvegen.
-void openViewer(BuildContext context, Doc doc,
+void openViewer(BuildContext context, Doc doc, Uint8List bytes,
     {List<Doc> siblings = const []}) {
   final kind = viewKindOf(doc);
   Widget page;
   switch (kind) {
     case ViewKind.pdf:
-      page = PdfViewScreen(doc: doc);
+      page = PdfViewScreen(doc: doc, bytes: bytes);
     case ViewKind.image:
       final images =
           siblings.where((d) => viewKindOf(d) == ViewKind.image).toList();
@@ -49,7 +51,7 @@ void openViewer(BuildContext context, Doc doc,
       page = ImageViewScreen(
           images: images, initial: images.indexWhere((d) => d.id == doc.id));
     case ViewKind.text:
-      page = TextViewScreen(doc: doc);
+      page = TextViewScreen(doc: doc, bytes: bytes);
     case ViewKind.none:
       return;
   }
@@ -66,7 +68,9 @@ List<Widget> _actions(BuildContext context, Doc doc) => [
         tooltip: 'Openen in andere app',
         icon: const Icon(Icons.open_in_new),
         onPressed: () async {
-          final err = await openBytes(doc.name, doc.mime, doc.bytes!);
+          final b = await store.mediaBytes('doc', doc.id);
+          if (b == null) return;
+          final err = await openBytes(doc.name, doc.mime, b);
           if (err != null && context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text('Geen app gevonden ($err).')));
@@ -79,7 +83,8 @@ List<Widget> _actions(BuildContext context, Doc doc) => [
 
 class PdfViewScreen extends StatefulWidget {
   final Doc doc;
-  const PdfViewScreen({super.key, required this.doc});
+  final Uint8List bytes;
+  const PdfViewScreen({super.key, required this.doc, required this.bytes});
 
   @override
   State<PdfViewScreen> createState() => _PdfViewScreenState();
@@ -173,7 +178,7 @@ class _PdfViewScreenState extends State<PdfViewScreen> {
       ),
       body: Stack(children: [
         PdfViewer.data(
-          widget.doc.bytes!,
+          widget.bytes,
           sourceName: widget.doc.id,
           controller: _controller,
           params: PdfViewerParams(
@@ -267,55 +272,13 @@ class _ImageViewScreenState extends State<ImageViewScreen> {
             : const PageScrollPhysics(),
         itemCount: widget.images.length,
         onPageChanged: (i) => setState(() => _index = i),
-        itemBuilder: (context, i) => _ZoomImage(
-          doc: widget.images[i],
+        itemBuilder: (context, i) => ZoomImage(
+          key: ValueKey(widget.images[i].id),
+          kind: 'doc',
+          id: widget.images[i].id,
           onZoomChanged: (z) {
             if (z != _zoomed) setState(() => _zoomed = z);
           },
-        ),
-      ),
-    );
-  }
-}
-
-class _ZoomImage extends StatefulWidget {
-  final Doc doc;
-  final ValueChanged<bool> onZoomChanged;
-  const _ZoomImage({required this.doc, required this.onZoomChanged});
-
-  @override
-  State<_ZoomImage> createState() => _ZoomImageState();
-}
-
-class _ZoomImageState extends State<_ZoomImage> {
-  final _t = TransformationController();
-
-  @override
-  void dispose() {
-    _t.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      // Dubbeltik: inzoomen of terug.
-      onDoubleTap: () {
-        final zoomed = _t.value.getMaxScaleOnAxis() > 1.01;
-        _t.value = zoomed
-            ? Matrix4.identity()
-            : (Matrix4.identity()..scaleByDouble(2.5, 2.5, 1, 1));
-        widget.onZoomChanged(!zoomed);
-      },
-      child: InteractiveViewer(
-        transformationController: _t,
-        maxScale: 8,
-        onInteractionEnd: (_) =>
-            widget.onZoomChanged(_t.value.getMaxScaleOnAxis() > 1.01),
-        child: Center(
-          child: Image.memory(widget.doc.bytes!,
-              errorBuilder: (_, __, ___) =>
-                  const Text('Deze afbeelding kan niet worden getoond.')),
         ),
       ),
     );
@@ -326,11 +289,12 @@ class _ZoomImageState extends State<_ZoomImage> {
 
 class TextViewScreen extends StatelessWidget {
   final Doc doc;
-  const TextViewScreen({super.key, required this.doc});
+  final Uint8List bytes;
+  const TextViewScreen({super.key, required this.doc, required this.bytes});
 
   @override
   Widget build(BuildContext context) {
-    final text = utf8.decode(doc.bytes!, allowMalformed: true);
+    final text = utf8.decode(bytes, allowMalformed: true);
     return Scaffold(
       appBar: AppBar(
         title: Text(doc.name, maxLines: 1, overflow: TextOverflow.ellipsis),

@@ -81,7 +81,7 @@ final List<Calculator> calculators = [
       o.step('  hoog:  $rows × ${f(i.n('ph'), 0)} mm = ${f(h)} m');
       o.step('Beeldverhouding: $resW : $resH, gedeeld door ggd $gcd = ${resW ~/ gcd}:${resH ~/ gcd}');
       o.step('Pixel pitch = paneelbreedte / pixels = ${f(i.n('pw'), 0)} / $pxw = ${f(pitch)} mm');
-      o.step('Kijkafstand (vuistregel): minimaal ≈ pitch in mm → meters = ${f(pitch, 1)} m; comfortabel ≈ 3 × = ${f(pitch * 3, 1)} m');
+      o.step('Kijkafstand (vuistregel): minimaal ≈ pitch in mm, in meters = ${f(pitch, 1)} m; comfortabel ≈ 3 × = ${f(pitch * 3, 1)} m');
       o.step('Gewicht = $n × ${f(i.n('kg'), 1)} kg = ${f(kg, 0)} kg (excl. frames/rigging)');
       o.step('Vermogen = $n × ${f(i.n('watt'), 0)} W = ${f(watt, 0)} W');
       o.step('1-fase: I = P / (U × cos φ) = ${f(watt, 0)} / (230 × ${f(pf)}) = ${f(i1, 1)} A');
@@ -205,7 +205,7 @@ final List<Calculator> calculators = [
       o.res('Benodigde opslag', f(gb, 1), unit: 'GB', primary: true);
       o.res('Per uur', f(gbH, 1), unit: 'GB');
       o.res('Past op ${f(disk, 0)} GB', '${f(fitMin, 0)} min (${duration(Duration(minutes: fitMin.floor()))})');
-      o.step('Megabit → megabyte: delen door 8');
+      o.step('Megabit naar megabyte: delen door 8');
       o.step('Opslag = ${f(mbps, 1)} Mbit/s × ${f(mins * 60, 0)} s / 8 / 1000 = ${f(gb, 2)} GB');
       o.step('Per uur = ${f(mbps, 1)} × 3600 / 8 / 1000 = ${f(gbH, 2)} GB');
       o.step('Duur = ${f(disk, 0)} GB × 1000 × 8 / ${f(mbps, 1)} / 60 = ${f(fitMin, 0)} min');
@@ -264,7 +264,7 @@ final List<Calculator> calculators = [
           o.step('  h = (D/2) / tan(θ/2) = ${f(d / 2)} / tan(${f(a / 2, 1)}°) = ${f(hc, 3)} m');
         } else {
           o.step('Niet-symmetrisch: h numeriek gezocht (bisectie) tot de hoek klopt');
-          o.step('  → h = ${f(h, 3)} m onder A');
+          o.step('  dus h = ${f(h, 3)} m onder A');
         }
       } else {
         h = i.n('h');
@@ -350,7 +350,7 @@ final List<Calculator> calculators = [
   Calculator(
     id: 'power',
     category: 'Stroom',
-    title: 'Vermogen ↔ stroom',
+    title: 'Vermogen en stroom',
     subtitle: '1-fase en 3-fase',
     icon: Icons.bolt,
     fields: [
@@ -394,7 +394,7 @@ final List<Calculator> calculators = [
   Calculator(
     id: 'kva',
     category: 'Stroom',
-    title: 'kW ↔ kVA',
+    title: 'kW en kVA',
     subtitle: 'Werkelijk en schijnbaar vermogen, aggregaat',
     icon: Icons.electrical_services,
     fields: [
@@ -480,6 +480,7 @@ final List<Calculator> calculators = [
       o.step('   = ${three ? '1,732' : '2'} × ${f(l, 0)} × ${f(a, 1)} × 0,0175 × ${f(pf)} / ${f(s, 1)} = ${f(du, 2)} V');
       o.step('ΔU % = ${f(du, 2)} / ${f(u, 0)} × 100 = ${f(pct, 2)} %');
       o.step('A min = ${three ? '1,732' : '2'} × L × I × ρ × cos φ / (${f(mx, 1)} % × ${f(u, 0)} V) = ${f(sMin, 2)} mm²');
+      o.step('Een belaste kabel wordt warm en verliest dan tot ongeveer 20 % meer. Houd marge aan.');
       o.step('Let op: dit is alleen de spanningsval. Controleer ook de stroombelastbaarheid van de kabel en de beveiliging.');
       if (pct > mx) {
         o.warn('Spanningsval boven ${f(mx, 1)} %: kies een dikkere kabel of kortere lengte.', severe: true);
@@ -606,7 +607,7 @@ final List<Calculator> calculators = [
           parts.add('${1 << b}');
         }
       }
-      final visual = List.generate(9, (b) => a & (1 << b) != 0 ? '▮' : '▯').join(' ');
+      final visual = List.generate(9, (b) => a & (1 << b) != 0 ? '1' : '0').join(' ');
       o.res('Schakelaars AAN', on.join(', '), primary: true);
       o.res('1 2 3 4 5 6 7 8 9', visual);
       o.step('Elke schakelaar heeft een waarde: 1=1, 2=2, 3=4, 4=8, 5=16, 6=32, 7=64, 8=128, 9=256');

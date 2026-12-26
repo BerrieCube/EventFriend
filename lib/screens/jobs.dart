@@ -249,7 +249,7 @@ class _ToProcess extends StatelessWidget {
                               fontSize: 16,
                               fontWeight: FontWeight.w600,
                               color: Theme.of(context).colorScheme.primary)),
-                      Text('${byClient[c]!.length} klus(sen) te factureren',
+                      Text('${count(byClient[c]!.length, 'klus', 'klussen')} te factureren',
                           style: const TextStyle(color: muted)),
                     ]),
               ),
@@ -455,6 +455,7 @@ Future<void> editManualJob(BuildContext context, {Job? job}) async {
 
   await showDialog(
     context: context,
+    barrierDismissible: false, // anders ben je je invoer kwijt
     builder: (c) => StatefulBuilder(builder: (c, setS) {
       return AlertDialog(
         title: Text(job == null ? 'Eigen klus' : 'Klus wijzigen'),

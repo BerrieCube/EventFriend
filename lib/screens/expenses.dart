@@ -50,6 +50,7 @@ Future<void> editExpenses(BuildContext context, Job job) async {
 
   await showDialog(
     context: context,
+    barrierDismissible: false, // anders ben je je invoer kwijt
     builder: (c) => StatefulBuilder(builder: (c, setS) {
       Future<void> calc({bool choose = false}) async {
         var home = store.homeAddress;

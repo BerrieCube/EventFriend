@@ -16,6 +16,7 @@ import '../note_text.dart';
 import '../store.dart';
 import 'common.dart';
 import 'job_detail.dart';
+import 'media.dart';
 import 'reminders.dart';
 
 const _cardColor = Color(0xFF1B1C1F);
@@ -28,20 +29,26 @@ bool privateUnlocked = false;
 
 /// Vraagt de pincode voor Privé (als die is ingesteld). true = toegang.
 Future<bool> unlockPrivate(BuildContext context) async {
-  final pin = store.privatePin;
-  if (pin == null || privateUnlocked) return true;
+  if (!store.hasPin || privateUnlocked) return true;
   final ctrl = TextEditingController();
   String? err;
   final ok = await showDialog<bool>(
     context: context,
     builder: (c) => StatefulBuilder(builder: (c, setS) {
-      void check() {
-        if (ctrl.text == pin) {
+      Future<void> check() async {
+        final ok = await store.checkPin(ctrl.text);
+        if (!c.mounted) return;
+        if (ok) {
           Navigator.pop(c, true);
-        } else {
-          setS(() => err = 'Onjuiste pincode');
-          ctrl.clear();
+          return;
         }
+        final wait = store.pinWait;
+        setS(() => err = wait == Duration.zero
+            ? 'Onjuiste pincode'
+            : wait.inSeconds < 90
+                ? 'Te vaak fout. Probeer het over ${wait.inSeconds + 1} seconden.'
+                : 'Te vaak fout. Probeer het over ${wait.inMinutes + 1} minuten.');
+        ctrl.clear();
       }
 
       return AlertDialog(
@@ -212,7 +219,7 @@ class _NoteEditorState extends State<_NoteEditor> {
   }
 
   bool get _isPrivate =>
-      _space == 'private' && _jobKey == null && store.privatePin != null;
+      _space == 'private' && _jobKey == null && store.hasPin;
 
   /// Elke wijziging in de editor loopt hierlangs, dus ook meteen bewaren.
   @override
@@ -520,7 +527,7 @@ class _NoteEditorState extends State<_NoteEditor> {
     setState(_checked.clear);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       persist: false,
-      content: Text('${removed.length} afgevinkte item(s) verwijderd'),
+      content: Text('${count(removed.length, 'afgevinkt item', 'afgevinkte items')} verwijderd'),
       action: SnackBarAction(
           label: 'Ongedaan',
           onPressed: () {
@@ -653,10 +660,18 @@ class _NoteEditorState extends State<_NoteEditor> {
     if (source == null) return;
     _picking = true;
     try {
-      final x = await ImagePicker()
-          .pickImage(source: source, maxWidth: 1800, imageQuality: 80);
-      if (x == null) return;
-      await store.addPhoto('note:$_id', await x.readAsBytes());
+      final picker = ImagePicker();
+      final files = source == ImageSource.gallery
+          ? await picker.pickMultiImage(maxWidth: 1800, imageQuality: 80)
+          : [
+              if (await picker.pickImage(
+                      source: source, maxWidth: 1800, imageQuality: 80)
+                  case final x?)
+                x
+            ];
+      for (final x in files) {
+        await store.addPhoto('note:$_id', await x.readAsBytes());
+      }
       if (mounted) setState(() {});
     } catch (e) {
       if (mounted) {
@@ -1173,16 +1188,15 @@ class _ImageStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget img(Photo p, {double? h}) => GestureDetector(
           onTap: () async {
-            await Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => _NoteImageView(photo: p)));
+            await Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => PhotoPager(jobKey: p.jobKey, initial: p.id)));
             onChanged();
           },
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
             // Verkleind decoderen: scheelt geheugen en rekenwerk.
-            child: Image.memory(p.bytes,
+            child: StoredImage(p.id,
                 cacheWidth: 900,
-                gaplessPlayback: true,
                 height: h,
                 width: double.infinity,
                 fit: BoxFit.cover),
@@ -1201,30 +1215,6 @@ class _ImageStrip extends StatelessWidget {
   }
 }
 
-class _NoteImageView extends StatelessWidget {
-  final Photo photo;
-  const _NoteImageView({required this.photo});
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: Colors.black,
-        appBar: AppBar(backgroundColor: Colors.black, actions: [
-          IconButton(
-            tooltip: 'Afbeelding verwijderen',
-            icon: const Icon(Icons.delete_outline),
-            onPressed: () async {
-              if (await confirm(context, 'Afbeelding verwijderen?',
-                  'De afbeelding wordt uit de notitie verwijderd.')) {
-                await store.deletePhoto(photo.id);
-                if (context.mounted) Navigator.pop(context);
-              }
-            },
-          ),
-        ]),
-        body: InteractiveViewer(
-            maxScale: 8, child: Center(child: Image.memory(photo.bytes))),
-      );
-}
 
 // ============================================================ Labels kiezen
 
@@ -1413,7 +1403,7 @@ class _NotesScreenState extends State<NotesScreen> {
   bool get _selecting => _selected.isNotEmpty;
   bool get _needsPin =>
       (_space == 'private' || _space == 'all') &&
-      store.privatePin != null &&
+      store.hasPin &&
       !privateUnlocked;
 
   @override
@@ -1421,7 +1411,7 @@ class _NotesScreenState extends State<NotesScreen> {
     super.initState();
     // Privé weer op slot zodra de app naar de achtergrond gaat.
     _life = AppLifecycleListener(onHide: () {
-      if (store.privatePin != null) {
+      if (store.hasPin) {
         privateUnlocked = false;
         if (mounted) setState(() {});
       }
@@ -1524,8 +1514,8 @@ class _NotesScreenState extends State<NotesScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         persist: false,
         content: Text(archive
-            ? '${notes.length} notitie(s) gearchiveerd'
-            : '${notes.length} notitie(s) uit archief gehaald'),
+            ? '${count(notes.length, 'notitie', 'notities')} gearchiveerd'
+            : '${count(notes.length, 'notitie', 'notities')} uit archief gehaald'),
         action: SnackBarAction(
             label: 'Ongedaan',
             onPressed: () async {
@@ -1549,7 +1539,7 @@ class _NotesScreenState extends State<NotesScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         persist: false,
-        content: Text('${notes.length} notitie(s) naar de prullenbak'),
+        content: Text('${count(notes.length, 'notitie', 'notities')} naar de prullenbak'),
         action: SnackBarAction(
             label: 'Ongedaan',
             onPressed: () async {
@@ -1572,7 +1562,7 @@ class _NotesScreenState extends State<NotesScreen> {
     final ids = _selected.toList();
     if (!await confirm(
         context,
-        '${ids.length} notitie(s) definitief verwijderen?',
+        '${count(ids.length, 'notitie', 'notities')} definitief verwijderen?',
         'Dit kan niet ongedaan worden gemaakt.')) {
       return;
     }
@@ -1609,7 +1599,7 @@ class _NotesScreenState extends State<NotesScreen> {
     setState(_selected.clear);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('${ids.length} notitie(s) gelabeld met $tag')));
+          content: Text('${count(ids.length, 'notitie', 'notities')} gelabeld met $tag')));
     }
   }
 
@@ -1686,7 +1676,7 @@ class _NotesScreenState extends State<NotesScreen> {
       device.setPrivate(
           this,
           visible &&
-              store.privatePin != null &&
+              store.hasPin &&
               (_space == 'private' || _space == 'all'));
       final menu = _Menu(
         space: _space,
@@ -1796,7 +1786,7 @@ class _NotesScreenState extends State<NotesScreen> {
                       TextButton(
                         onPressed: () async {
                           if (await confirm(context, 'Prullenbak leegmaken?',
-                              '${shown.length} notitie(s) worden definitief verwijderd.')) {
+                              '${count(shown.length, 'notitie', 'notities')} definitief verwijderen? Dit kan niet ongedaan worden gemaakt.')) {
                             for (final n in shown) {
                               await store.purgeNote(n.id);
                             }
@@ -1963,7 +1953,7 @@ class _NotesScreenState extends State<NotesScreen> {
                 backgroundColor: accent.withValues(alpha: 0.25),
                 child: Text(
                   _space == 'all'
-                      ? '∗'
+                      ? '*'
                       : store.spaceName(_space).characters.first.toUpperCase(),
                   style: TextStyle(
                       color: accent, fontWeight: FontWeight.w700, fontSize: 13),
@@ -2315,9 +2305,9 @@ class NoteCard extends StatelessWidget {
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (images.isNotEmpty)
-            Image.memory(images.first.bytes,
+            StoredImage(images.first.id,
                 cacheWidth: 600,
-                gaplessPlayback: true,
+                width: double.infinity,
                 height: images.length == 1 ? 140 : 110,
                 fit: BoxFit.cover),
           Padding(

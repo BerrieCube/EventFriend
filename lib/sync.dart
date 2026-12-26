@@ -156,8 +156,12 @@ class SyncService extends ChangeNotifier {
     if (!isNoteFriend) await store.syncAll();
   }
 
-  Future<void> signOut() async {
+  /// [wipe]: ook alle gegevens van dit apparaat halen.
+  Future<void> signOut({bool wipe = false}) async {
+    _debounce?.cancel();
+    await _running;
     await _db.auth.signOut();
+    if (wipe) await store.wipe();
     notifyListeners();
   }
 
@@ -335,7 +339,7 @@ class SyncService extends ChangeNotifier {
     if (kind == 'photo') {
       final path = '$uid/$id.jpg';
       if (data != null) {
-        final bytes = store.photoBytes(id);
+        final bytes = await store.mediaBytes('photo', id);
         if (bytes != null) {
           await _db.storage.from('photos').uploadBinary(path, bytes,
               fileOptions:
@@ -351,7 +355,7 @@ class SyncService extends ChangeNotifier {
       final path = '$uid/$id';
       final isLink = data != null && data['type'] == 'link';
       if (data != null && !isLink) {
-        final bytes = store.docBytes(id);
+        final bytes = await store.mediaBytes('doc', id);
         if (bytes != null) {
           await _db.storage.from('files').uploadBinary(path, bytes,
               fileOptions: FileOptions(
@@ -446,20 +450,25 @@ class SyncService extends ChangeNotifier {
         ? null
         : Map<String, dynamic>.from(r['data'] as Map);
     if (kind == 'photo' || kind == 'doc') await store.ensureMedia();
+    final file = (kind == 'photo' || kind == 'doc') &&
+        data != null &&
+        data['type'] != 'link';
     if (store.hasLocal(kind, id)
-        ? data != null && sameJson(store.localRecord(kind, id), data)
+        ? data != null &&
+            sameJson(store.localRecord(kind, id), data) &&
+            (!file || store.hasMedia(kind, id))
         : data == null) {
       return true; // staat hier al precies zo
     }
     Uint8List? bytes;
     try {
-      if (kind == 'photo' && data != null && store.photoBytes(id) == null) {
+      if (kind == 'photo' && data != null && !store.hasMedia('photo', id)) {
         bytes = await _db.storage.from('photos').download('$uid/$id.jpg');
       }
       if (kind == 'doc' &&
           data != null &&
           data['type'] != 'link' &&
-          store.docBytes(id) == null) {
+          !store.hasMedia('doc', id)) {
         bytes = await _db.storage.from('files').download('$uid/$id');
       }
     } on StorageException catch (e) {

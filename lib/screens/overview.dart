@@ -187,7 +187,7 @@ class ClientCard extends StatelessWidget {
   }
 
   String _totals() => [
-        '${jobs.length} klus(sen)',
+        count(jobs.length, 'klus', 'klussen'),
         '${duration(_total)} gepland',
         if (_km > 0) '${kmText(_km)} km',
         if (_exp > 0) '${euro(_exp)} onkosten',
@@ -371,7 +371,7 @@ class ClientCard extends StatelessWidget {
                           if (await confirm(
                               context,
                               'Als gefactureerd markeren?',
-                              '${jobs.length} klus(sen) van $client gaan van '
+                              '${count(jobs.length, 'klus', 'klussen')} van $client gaan van '
                                   '"Te verwerken" naar "Afgelopen". '
                                   'Terugzetten kan altijd.',
                               ok: 'Markeren')) {

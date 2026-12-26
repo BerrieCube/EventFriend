@@ -1,0 +1,4 @@
+<!-- Eenvoudig wit icoon voor meldingen; Android kleurt het zelf. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="512" android:viewportHeight="512">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M172,72 L444,72 L364,152 L172,152 L172,216 L364,216 L284,296 L172,296 L172,360 L364,360 L444,440 L172,440 L92,360 L92,152Z"/>
+</vector>

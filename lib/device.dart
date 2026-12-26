@@ -51,7 +51,7 @@ class DeviceIntegration {
       tzdata.initializeTimeZones();
       await _notifications.initialize(
         settings: const InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          android: AndroidInitializationSettings('@drawable/ic_stat'),
         ),
         onDidReceiveNotificationResponse: (r) => openRequest.value = r.payload,
       );
@@ -288,7 +288,7 @@ class DeviceIntegration {
 
   /// Titel en tekst van een herinnering; privé achter pincode blijft geheim.
   (String, String) _reminderText(Note n) {
-    if (n.space == 'private' && store.privatePin != null) {
+    if (n.space == 'private' && store.hasPin) {
       return ('Herinnering', 'Notitie in ${store.spaceName('private')}');
     }
     final body = withoutChecked(n.text).trim();

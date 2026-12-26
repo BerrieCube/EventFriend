@@ -79,8 +79,8 @@ class PowerSheetScreen extends StatelessWidget {
                         ('1 kW op 230 V', '≈ 4,3 A'),
                         ('1 kW op 3-fase 400 V', '≈ 1,44 A per fase'),
                         ('1 A op 230 V', '≈ 230 W'),
-                        ('16 A Schuko-groep', 'max. ≈ 3.600 W'),
-                        ('kVA → kW', 'kVA × cos φ (aggregaat: × 0,8)'),
+                        ('16 A Schuko-groep', 'max. ≈ 3,7 kW'),
+                        ('kVA naar kW', 'kVA × cos φ (aggregaat: × 0,8)'),
                         ('100 kVA aggregaat', '≈ 80 kW, ≈ 144 A per fase'),
                         ('Spanningsval', 'max. 5 % (230 V: 11,5 V)'),
                       ])

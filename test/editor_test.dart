@@ -181,7 +181,7 @@ void main() {
   testWidgets('privénotitie gaat op slot en vraagt de pincode', (t) async {
     await start(t);
     await act(t, () async {
-      await store.setPrivatePin('1234');
+      await store.setPin('1234');
       await store.saveNote(Note(
           id: 'p',
           title: 'Geheim',

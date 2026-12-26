@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>EventFriend</title>
+  <defs><linearGradient id="s" gradientUnits="userSpaceOnUse" x1="120" y1="350" x2="180" y2="290"><stop offset="0" stop-color="#001B33" stop-opacity=".55"/><stop offset="1" stop-color="#001B33" stop-opacity="0"/></linearGradient></defs>
+  <rect width="512" height="512" rx="112" fill="#FFFFFF"/>
+  <g transform="translate(6 0)">
+    <path d="M184,104 L404,104 L340,168 L120,168Z" fill="#54C5F8"/>
+    <path d="M120,168 L184,168 L184,344 L120,344Z" fill="#29B6F6"/>
+    <path d="M184,224 L340,224 L276,288 L184,288Z" fill="#54C5F8"/>
+    <path d="M120,344 L184,344 L340,344 L404,408 L184,408Z" fill="#01579B"/>
+    <path d="M120,344 L184,344 L248,408 L184,408Z" fill="url(#s)"/>
+  </g>
+</svg>

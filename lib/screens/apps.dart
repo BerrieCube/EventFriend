@@ -163,6 +163,7 @@ Future<void> editTile(BuildContext context, AppTile a,
   String? error;
   await showDialog(
     context: context,
+    barrierDismissible: false, // anders ben je je invoer kwijt
     builder: (c) => StatefulBuilder(
       builder: (c, setS) => AlertDialog(
         title: Text(isNew
@@ -186,7 +187,7 @@ Future<void> editTile(BuildContext context, AppTile a,
               ),
               const SizedBox(height: 4),
               const Text(
-                  'Spotify: open de playlist → Delen → Link kopiëren, en plak hem hier.',
+                  'Spotify: open de playlist, kies Delen en Link kopiëren, en plak hem hier.',
                   style: TextStyle(color: muted, fontSize: 12)),
             ],
             const SizedBox(height: 12),
