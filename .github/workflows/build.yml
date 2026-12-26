@@ -29,6 +29,8 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter test
+      - run: node --test --test-force-exit
+        working-directory: web_show
 
   android:
     needs: test

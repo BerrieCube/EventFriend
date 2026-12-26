@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../config.dart';
 import '../format.dart';
 import '../pdf_export.dart';
 import '../store.dart';
@@ -94,7 +97,7 @@ class JobDetailScreen extends StatelessWidget {
             const SizedBox(height: 4),
             Text('${dateLong(job.start)} · ${hm(job.start)}–${hm(job.end)}',
                 style: const TextStyle(color: muted)),
-            if (job.location.isNotEmpty || phones.isNotEmpty) ...[
+            ...[
               const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 if (job.location.isNotEmpty)
@@ -102,6 +105,14 @@ class JobDetailScreen extends StatelessWidget {
                       avatar: const Icon(Icons.navigation_outlined, size: 18),
                       label: Text(job.location),
                       onPressed: () => openRoute(context, job.location)),
+                if (!store.isPersonal(job))
+                  ActionChip(
+                      avatar: const Icon(Icons.co_present_outlined, size: 18),
+                      label: const Text('Show maken'),
+                      tooltip: 'Klok en draaiboek in ShowFriend',
+                      onPressed: () => launchUrl(
+                          showFriendUrl(title: job.title, web: kIsWeb),
+                          mode: LaunchMode.externalApplication)),
                 for (final p in phones)
                   ActionChip(
                       avatar: const Icon(Icons.phone_outlined, size: 18),
