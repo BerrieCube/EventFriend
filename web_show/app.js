@@ -75,6 +75,9 @@ const go = (hash) => { location.hash = hash; };
 async function create(state) {
   const keys = await newKeys();
   saved.put(keys.id, { keys, master: true, offset: 0, state });
+  // Vraag de browser je shows niet op te ruimen. Firefox toont hier een vraag
+  // voor, dus alleen als er iets te bewaren is en nooit op een kijkscherm.
+  navigator.storage?.persist?.().catch(() => {});
   return keys.id;
 }
 
@@ -517,4 +520,3 @@ addEventListener('hashchange', route);
 route();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('offline_sw.js').catch((e) => console.warn('Offline niet beschikbaar', e));
-navigator.storage?.persist?.().catch(() => {});
