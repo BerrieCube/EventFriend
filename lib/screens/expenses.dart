@@ -4,6 +4,7 @@ import '../format.dart';
 import '../route.dart';
 import '../store.dart';
 import 'common.dart';
+import 'places.dart';
 
 /// Kaartje op de klus-pagina met kilometers en onkosten.
 class ExpensesCard extends StatelessWidget {
@@ -15,7 +16,7 @@ class ExpensesCard extends StatelessWidget {
     final m = store.meta(job.key);
     final km = store.kmFor(job);
     final lines = [
-      if (km > 0) '${nf(km, 0)} km',
+      if (km > 0) '${kmText(km)} km',
       if (m.parking > 0) 'Parkeren ${euro(m.parking)}',
       if (m.costs > 0)
         '${m.costNote.isEmpty ? 'Overige kosten' : m.costNote} ${euro(m.costs)}',
@@ -36,7 +37,7 @@ class ExpensesCard extends StatelessWidget {
 
 Future<void> editExpenses(BuildContext context, Job job) async {
   final m = store.meta(job.key);
-  final km = TextEditingController(text: m.km == 0 ? '' : nf(m.km, 0));
+  final km = TextEditingController(text: m.km == 0 ? '' : kmText(m.km));
   final parking =
       TextEditingController(text: m.parking == 0 ? '' : nf(m.parking, 2));
   final costs = TextEditingController(text: m.costs == 0 ? '' : nf(m.costs, 2));
@@ -44,11 +45,13 @@ Future<void> editExpenses(BuildContext context, Job job) async {
   var invoiced = m.invoiced != null;
   var busy = false;
   String? msg;
+  Place? place; // waar de klus volgens de kaart is
+  final hoursKm = store.hoursKmFor(job);
 
   await showDialog(
     context: context,
     builder: (c) => StatefulBuilder(builder: (c, setS) {
-      Future<void> calc() async {
+      Future<void> calc({bool choose = false}) async {
         var home = store.homeAddress;
         if (home.isEmpty) {
           home = await askHomeAddress(c) ?? '';
@@ -63,13 +66,27 @@ Future<void> editExpenses(BuildContext context, Job job) async {
           msg = null;
         });
         try {
-          final one = await roadDistanceKm(home, job.location);
-          km.text = nf(one * 2, 0);
-          msg = 'Heen ${nf(one, 1)} km + terug = ${nf(one * 2, 0)} km';
+          var from = await resolvePlace(home);
+          if (from == null) {
+            if (!c.mounted) return;
+            from = await pickPlace(c, home, title: 'Je thuisadres kiezen');
+          }
+          var to = choose ? null : await resolvePlace(job.location);
+          if (from != null && to == null) {
+            if (!c.mounted) return;
+            to = await pickPlace(c, job.location);
+          }
+          if (!c.mounted) return;
+          if (from != null && to != null) {
+            final one = await roadDistanceKm(from, to);
+            place = to;
+            km.text = nf(one * 2, 0);
+            msg = 'Heen ${nf(one, 1)} km + terug = ${nf(one * 2, 0)} km';
+          }
         } catch (e) {
           msg = e.toString().replaceFirst('Exception: ', '');
         }
-        setS(() => busy = false);
+        if (c.mounted) setS(() => busy = false);
       }
 
       return AlertDialog(
@@ -100,7 +117,26 @@ Future<void> editExpenses(BuildContext context, Job job) async {
             if (msg != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: Text(msg!, style: const TextStyle(color: muted)),
+                child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(msg!, style: const TextStyle(color: muted))),
+              ),
+            if (place != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: const Icon(Icons.place_outlined),
+                title: Text(place!.name),
+                subtitle: const Text('Klopt dit niet? Tik om te wijzigen'),
+                onTap: busy ? null : () => calc(choose: true),
+              ),
+            if (hoursKm > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                    'Bij je uren staat ook ${kmText(hoursKm)} km. Die telt '
+                    'alleen mee als je hierboven niets invult.',
+                    style: const TextStyle(color: muted)),
               ),
             TextField(
               controller: parking,
@@ -175,7 +211,8 @@ Future<String?> askHomeAddress(BuildContext context) async {
         const SizedBox(height: 10),
         const Text(
             'Wordt gebruikt om kilometers te berekenen. Bij het berekenen gaan '
-            'je thuisadres en de locatie van de klus naar OpenStreetMap.',
+            'je thuisadres en de locatie van de klus naar de kaartdiensten '
+            'OpenStreetMap, Photon en OSRM.',
             style: TextStyle(color: muted, fontSize: 12)),
       ]),
       actions: [

@@ -179,7 +179,7 @@ class ClientCard extends StatelessWidget {
     final m = store.meta(j.key);
     final km = store.kmFor(j);
     return [
-      if (km > 0) '${nf(km, 0)} km',
+      if (km > 0) '${kmText(km)} km',
       if (m.parking > 0) 'parkeren ${euro(m.parking)}',
       if (m.costs > 0)
         '${m.costNote.isEmpty ? 'onkosten' : m.costNote} ${euro(m.costs)}',
@@ -189,7 +189,7 @@ class ClientCard extends StatelessWidget {
   String _totals() => [
         '${jobs.length} klus(sen)',
         '${duration(_total)} gepland',
-        if (_km > 0) '${nf(_km, 0)} km',
+        if (_km > 0) '${kmText(_km)} km',
         if (_exp > 0) '${euro(_exp)} onkosten',
       ].join(' · ');
 
@@ -216,6 +216,7 @@ class ClientCard extends StatelessWidget {
     final withKm = _km > 0, withExp = _exp > 0;
     doc.addPage(pw.MultiPage(
       theme: await pdfTheme(),
+      maxPages: 200,
       pageFormat: PdfPageFormat.a4,
       margin: const pw.EdgeInsets.all(36),
       build: (c) => [
@@ -242,7 +243,7 @@ class ClientCard extends StatelessWidget {
                 j.title,
                 j.location,
                 duration(_planned(j)),
-                if (withKm) store.kmFor(j) > 0 ? nf(store.kmFor(j), 0) : '',
+                if (withKm) store.kmFor(j) > 0 ? kmText(store.kmFor(j)) : '',
                 if (withExp)
                   store.meta(j.key).expenses > 0
                       ? euro(store.meta(j.key).expenses)

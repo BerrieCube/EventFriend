@@ -250,6 +250,11 @@ final List<Calculator> calculators = [
       if (i.c('mode') == 'angle') {
         final a = i.n('angle');
         if (a <= 0 || a >= 180) return o.fail('De hoek ligt tussen 0° en 180°.');
+        final most = bridleMaxAngle(d: d, dh: dh, x: x);
+        if (a >= most - 0.05) {
+          return o.fail('Deze hoek kan niet. Bij deze maten is de hoek altijd '
+              'kleiner dan ${f(most, 1)}°.');
+        }
         h = bridleDepthForAngle(d: d, dh: dh, x: x, angleDeg: a);
         o.step('Gevraagd: hoek tussen de poten = ${f(a, 1)}°');
         if (dh.abs() < 1e-9 && (x - d / 2).abs() < 1e-9) {

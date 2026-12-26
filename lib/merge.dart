@@ -76,8 +76,9 @@ String plainOf(Map n) =>
         .trim();
 
 List<dynamic> _mergeTags(dynamic base, dynamic local, dynamic remote) {
-  final b = {...?(base as List?)}, l = {...?(local as List?)};
-  final r = {...?(remote as List?)};
+  // Tags die niet als lijst zijn aangeleverd, tellen als één tag.
+  Set<dynamic> set(dynamic v) => {...(v is List ? v : [if (v != null) v])};
+  final b = set(base), l = set(local), r = set(remote);
   return {
     ...r.where((t) => l.contains(t) || !b.contains(t)),
     ...l.difference(b)

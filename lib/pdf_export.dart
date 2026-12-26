@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -10,6 +12,18 @@ import 'store.dart';
 /// Maakt een PDF met de notities en foto's van een klus en opent het
 /// deelmenu (mail, WhatsApp, Drive, ...).
 Future<void> exportJobPdf(BuildContext context, Job job) async {
+  try {
+    await _exportJobPdf(context, job);
+  } catch (e) {
+    debugPrint('PDF maken mislukt: $e');
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('PDF maken is mislukt: $e')));
+    }
+  }
+}
+
+Future<void> _exportJobPdf(BuildContext context, Job job) async {
   final notes = store.notesFor(job.key);
   final photos = store.photosFor(job.key);
   if (notes.isEmpty && photos.isEmpty) {
@@ -18,12 +32,24 @@ Future<void> exportJobPdf(BuildContext context, Job job) async {
     return;
   }
 
+  final bytes = await buildJobPdf(job, notes, photos);
+  final safe = job.title.replaceAll(RegExp(r'[^A-Za-z0-9 _-]'), '').trim();
+  final d = job.start;
+  await Printing.sharePdf(
+      bytes: bytes,
+      filename:
+          '${d.year}-${two(d.month)}-${two(d.day)} ${safe.isEmpty ? 'klus' : safe}.pdf');
+}
+
+Future<Uint8List> buildJobPdf(
+    Job job, List<Note> notes, List<Photo> photos) async {
   final doc = pw.Document(title: job.title, author: 'EventFriend');
   final grey = PdfColor.fromInt(0xFF666666);
 
   final theme = await pdfTheme();
   doc.addPage(pw.MultiPage(
     theme: theme,
+    maxPages: 1000,
     pageFormat: PdfPageFormat.a4,
     margin: const pw.EdgeInsets.all(36),
     footer: (c) => pw.Align(
@@ -45,24 +71,18 @@ Future<void> exportJobPdf(BuildContext context, Job job) async {
             style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
         pw.SizedBox(height: 6),
         for (final n in notes) ...[
-          pw.Container(
-            margin: const pw.EdgeInsets.only(bottom: 8),
-            padding: const pw.EdgeInsets.all(8),
-            decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: PdfColors.grey300),
-                borderRadius: pw.BorderRadius.circular(4)),
-            child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Text('${dateShort(n.created)} ${hm(n.created)}',
-                      style: pw.TextStyle(fontSize: 9, color: grey)),
-                  pw.SizedBox(height: 2),
-                  if (n.title.trim().isNotEmpty)
-                    pw.Text(n.title.trim(),
-                        style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
-                  linkedText(n.text.replaceAll('☐', '[ ]').replaceAll('☑', '[x]')),
-                ]),
-          ),
+          // Losse regels, geen kader eromheen: een kader past nooit over
+          // twee pagina's, losse tekst loopt gewoon door.
+          pw.Divider(color: PdfColors.grey300, height: 14),
+          pw.Text('${dateShort(n.created)} ${hm(n.created)}',
+              style: pw.TextStyle(fontSize: 9, color: grey)),
+          if (n.title.trim().isNotEmpty)
+            pw.Text(n.title.trim(),
+                overflow: pw.TextOverflow.span,
+                style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+          linkedText(n.text.replaceAll('☐', '[ ]').replaceAll('☑', '[x]'),
+              overflow: pw.TextOverflow.span),
+          pw.SizedBox(height: 8),
           // Foto's die in de notitie zelf staan (los, zodat ze over
           // pagina's kunnen doorlopen).
           for (final img in store.noteImages(n.id))
@@ -78,29 +98,20 @@ Future<void> exportJobPdf(BuildContext context, Job job) async {
         pw.Text('Foto\'s',
             style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
         pw.SizedBox(height: 6),
-        for (final p in photos)
-          pw.Container(
-            margin: const pw.EdgeInsets.only(bottom: 12),
-            child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Image(pw.MemoryImage(p.bytes),
-                      height: 300, fit: pw.BoxFit.contain),
-                  if (p.caption.isNotEmpty)
-                    pw.Padding(
-                        padding: const pw.EdgeInsets.only(top: 4),
-                        child: linkedText(p.caption,
-                            style: pw.TextStyle(fontSize: 10, color: grey))),
-                ]),
-          ),
+        for (final p in photos) ...[
+          pw.Image(pw.MemoryImage(p.bytes),
+              height: 300, fit: pw.BoxFit.contain),
+          if (p.caption.isNotEmpty) ...[
+            pw.SizedBox(height: 4),
+            linkedText(p.caption,
+                overflow: pw.TextOverflow.span,
+                style: pw.TextStyle(fontSize: 10, color: grey)),
+          ],
+          pw.SizedBox(height: 12),
+        ],
       ],
     ],
   ));
 
-  final bytes = await doc.save();
-  final safe = job.title.replaceAll(RegExp(r'[^A-Za-z0-9 _-]'), '').trim();
-  final d = job.start;
-  await Printing.sharePdf(
-      bytes: bytes,
-      filename: '${d.year}-${two(d.month)}-${two(d.day)} ${safe.isEmpty ? 'klus' : safe}.pdf');
+  return doc.save();
 }

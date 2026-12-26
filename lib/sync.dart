@@ -148,21 +148,6 @@ class SyncService extends ChangeNotifier {
     }
   }
 
-  Future<String?> signUp(String email, String password) async {
-    try {
-      final r = await _db.auth.signUp(email: email, password: password);
-      if (r.session == null) {
-        return 'Account aangemaakt. Bevestig via de mail en log daarna in.';
-      }
-      await _afterLogin();
-      return null;
-    } on AuthException catch (e) {
-      return e.message;
-    } catch (e) {
-      return '$e';
-    }
-  }
-
   Future<void> _afterLogin() async {
     await store.setLastPull(null);
     await store.markAllDirty();
@@ -473,7 +458,8 @@ class SyncService extends ChangeNotifier {
     if (kind == 'calendar' && data != null && !store.hasLocal(kind, id)) {
       newCalendars.add(id);
     }
-    await store.applyRemote(kind, id, data, bytes: bytes);
+    await store.applyRemote(kind, id, data,
+        bytes: bytes, at: r['updated_at'] as String?);
     return true;
   }
 }

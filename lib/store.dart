@@ -1,6 +1,7 @@
 /// Lokale opslag (werkt offline, op Android en in de browser).
 library;
 
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -10,11 +11,41 @@ import 'package:http/http.dart' as http;
 import 'app_mode.dart';
 import 'ical.dart';
 import 'merge.dart';
+import 'route.dart' show Place;
 
 String newId() =>
     '${DateTime.now().microsecondsSinceEpoch}${Random().nextInt(9999)}';
 
 Map<String, dynamic> _m(dynamic v) => Map<String, dynamic>.from(v as Map);
+
+// Gegevens kunnen ook door de assistent of een andere app-versie zijn
+// geschreven. Lees ze daarom ruim: een ontbrekend of vreemd veld mag nooit de
+// hele lijst onleesbaar maken.
+DateTime? _date(dynamic v) =>
+    v is String ? DateTime.tryParse(v.trim())?.toLocal() : null;
+
+String? _str(dynamic v) => v == null ? null : '$v';
+
+double _num(dynamic v) => v is num
+    ? v.toDouble()
+    : double.tryParse('${v ?? ''}'.trim().replaceAll(',', '.')) ?? 0;
+
+List<String> _strings(dynamic v) => switch (v) {
+      List l => [for (final e in l) '$e'],
+      String s => [
+          for (final e in s.split(','))
+            if (e.trim().isNotEmpty) e.trim()
+        ],
+      _ => [],
+    };
+
+String _space(dynamic v) {
+  final s = '${v ?? ''}'.toLowerCase();
+  return s.startsWith('priv') ? 'private' : 'work';
+}
+
+/// Voor een gegeven waarvan geen enkele datum te lezen is.
+final _unknown = DateTime(2000);
 
 class CalendarSource {
   final String id;
@@ -45,10 +76,10 @@ class CalendarSource {
       };
 
   factory CalendarSource.fromMap(Map<String, dynamic> m) => CalendarSource(
-        id: m['id'],
+        id: '${m['id']}',
         name: m['name'],
         url: m['url'],
-        lastSync: m['lastSync'] == null ? null : DateTime.parse(m['lastSync']),
+        lastSync: _date(m['lastSync']),
         error: m['error'],
         enabled: m['enabled'] != false,
         personal: m['personal'] == true,
@@ -88,11 +119,11 @@ class Job {
   factory Job.fromMap(Map<String, dynamic> m) => Job(
         key: m['key'],
         calId: m['calId'],
-        title: m['title'],
-        location: m['location'] ?? '',
-        description: m['description'] ?? '',
-        start: DateTime.parse(m['start']),
-        end: DateTime.parse(m['end']),
+        title: _str(m['title']) ?? 'Klus',
+        location: _str(m['location']) ?? '',
+        description: _str(m['description']) ?? '',
+        start: _date(m['start'])!,
+        end: _date(m['end']) ?? _date(m['start'])!,
       );
 
   /// Telefoonnummers uit de omschrijving (Rentman zet contactgegevens vaak daar).
@@ -172,24 +203,26 @@ class Note {
       };
 
   factory Note.fromMap(Map<String, dynamic> m) => Note(
-        id: m['id'],
-        text: m['text'] ?? '',
-        jobKey: m['jobKey'],
-        jobTitle: m['jobTitle'],
-        created: DateTime.parse(m['created']),
-        updated: DateTime.parse(m['updated']),
+        id: '${m['id']}',
+        text: _str(m['text']) ?? '',
+        jobKey: _str(m['jobKey']),
+        jobTitle: _str(m['jobTitle']),
+        created: _date(m['created']) ?? _date(m['updated']) ?? _unknown,
+        updated: _date(m['updated']) ?? _date(m['created']) ?? _unknown,
         lockscreen: m['lockscreen'] == true,
         widget: m['widget'] == true,
-        title: m['title'] ?? '',
-        content: m['content'],
+        title: _str(m['title']) ?? '',
+        content: m['content'] is List
+            ? jsonEncode(m['content'])
+            : _str(m['content']),
         pinned: m['pinned'] == true,
-        tags: (m['tags'] as List?)?.map((e) => '$e').toList(),
-        order: (m['order'] as num?)?.toDouble(),
+        tags: _strings(m['tags']),
+        order: m['order'] == null ? null : _num(m['order']),
         archived: m['archived'] == true,
-        trashed: m['trashed'] == null ? null : DateTime.parse(m['trashed']),
+        trashed: _date(m['trashed']),
         space: m['jobKey'] != null
             ? 'jobs'
-            : (m['space'] == 'jobs' ? 'work' : (m['space'] ?? 'work')),
+            : _space(m['space']),
       );
 }
 
@@ -216,10 +249,10 @@ class Photo {
       };
 
   factory Photo.fromMap(Map<String, dynamic> m) => Photo(
-        id: m['id'],
-        jobKey: m['jobKey'],
-        caption: m['caption'] ?? '',
-        created: DateTime.parse(m['created']),
+        id: '${m['id']}',
+        jobKey: '${m['jobKey']}',
+        caption: _str(m['caption']) ?? '',
+        created: _date(m['created']) ?? _unknown,
         bytes: m['bytes'] as Uint8List,
       );
 }
@@ -264,14 +297,14 @@ class TimeEntry {
       };
 
   factory TimeEntry.fromMap(Map<String, dynamic> m) => TimeEntry(
-        id: m['id'],
-        start: DateTime.parse(m['start']),
-        end: m['end'] == null ? null : DateTime.parse(m['end']),
-        pauseMin: (m['pauseMin'] ?? 0) as int,
-        km: ((m['km'] ?? 0) as num).toDouble(),
-        jobKey: m['jobKey'],
-        jobTitle: m['jobTitle'] ?? '',
-        note: m['note'] ?? '',
+        id: '${m['id']}',
+        start: _date(m['start'])!,
+        end: m['end'] == null ? null : _date(m['end'])!,
+        pauseMin: _num(m['pauseMin']).round(),
+        km: _num(m['km']),
+        jobKey: _str(m['jobKey']),
+        jobTitle: _str(m['jobTitle']) ?? '',
+        note: _str(m['note']) ?? '',
       );
 }
 
@@ -317,16 +350,16 @@ class Doc {
       };
 
   factory Doc.fromMap(Map<String, dynamic> m) => Doc(
-        id: m['id'],
+        id: '${m['id']}',
         type: m['type'] ?? 'file',
-        name: m['name'] ?? '',
+        name: _str(m['name']) ?? '',
         url: m['url'],
-        mime: m['mime'] ?? '',
-        size: (m['size'] ?? 0) as int,
-        jobKey: m['jobKey'],
-        created: DateTime.parse(m['created']),
+        mime: _str(m['mime']) ?? '',
+        size: _num(m['size']).round(),
+        jobKey: _str(m['jobKey']),
+        created: _date(m['created']) ?? _unknown,
         deleteAfter:
-            m['deleteAfter'] == null ? null : DateTime.parse(m['deleteAfter']),
+            _date(m['deleteAfter']),
         bytes: m['bytes'] as Uint8List?,
       );
 }
@@ -380,13 +413,13 @@ class AppTile {
       };
 
   factory AppTile.fromMap(Map<String, dynamic> m) => AppTile(
-        id: m['id'],
+        id: '${m['id']}',
         type: m['type'] ?? 'link',
-        name: m['name'] ?? '',
+        name: _str(m['name']) ?? '',
         package: m['package'],
         url: m['url'],
         section: m['section'] ?? 'Algemeen',
-        order: ((m['order'] ?? 0) as num).toDouble(),
+        order: _num(m['order']),
       );
 }
 
@@ -420,13 +453,13 @@ class JobMeta {
       };
 
   factory JobMeta.fromMap(Map<String, dynamic> m) => JobMeta(
-        id: m['id'],
+        id: '${m['id']}',
         invoiced:
-            m['invoiced'] == null ? null : DateTime.parse(m['invoiced']),
-        km: ((m['km'] ?? 0) as num).toDouble(),
-        parking: ((m['parking'] ?? 0) as num).toDouble(),
-        costs: ((m['costs'] ?? 0) as num).toDouble(),
-        costNote: m['costNote'] ?? '',
+            _date(m['invoiced']),
+        km: _num(m['km']),
+        parking: _num(m['parking']),
+        costs: _num(m['costs']),
+        costNote: _str(m['costNote']) ?? '',
       );
 }
 
@@ -507,19 +540,46 @@ class Store extends ChangeNotifier {
     await _sync.delete('lastPull');
   }
 
+  /// Gegevens die niet te lezen zijn (overgeslagen, niet verwijderd).
+  final unreadable = <String>{};
+
+  T? _read<T>(
+      Box box, dynamic key, dynamic v, T Function(Map<String, dynamic>) f) {
+    final name = '${box.name}|$key';
+    try {
+      final m = _m(v);
+      m['id'] = key;
+      if (identical(box, _jobs)) {
+        m['key'] = key;
+        m['calId'] ??= '$key'.split('|').first;
+      }
+      final r = f(m);
+      unreadable.remove(name);
+      return r;
+    } catch (e) {
+      if (unreadable.add(name)) debugPrint('Onleesbaar gegeven $name: $e');
+      return null;
+    }
+  }
+
+  List<T> _all<T>(Box box, T Function(Map<String, dynamic>) f) => [
+        for (final k in box.keys)
+          if (_read(box, k, box.get(k), f) case final T r) r
+      ];
+
   // ---------- Instellingen (gesynchroniseerd) ----------
   dynamic pref(String key, [dynamic def]) {
     final v = _prefs.get(key);
-    return v == null ? def : _m(v)['v'] ?? def;
+    return v is Map ? v['v'] ?? def : def;
   }
 
   Future<void> setPref(String key, dynamic value) =>
       _put('setting', key, {'v': value});
 
-  String get homeAddress => pref('home', '') as String;
+  String get homeAddress => '${pref('home', '')}';
 
   /// Minuten vóór de start van een klus voor de calltime-herinnering (0 = uit).
-  int get reminderMinutes => (pref('reminder', 0) as num).toInt();
+  int get reminderMinutes => _num(pref('reminder', 0)).toInt();
 
   // ---------- Laatst gebruikte invoer van calculators ----------
   Map<String, String> calcInputs(String id) {
@@ -532,12 +592,12 @@ class Store extends ChangeNotifier {
 
   // ---------- Kalenders ----------
   List<CalendarSource> get calendars =>
-      _cals.values.map((v) => CalendarSource.fromMap(_m(v))).toList()
+      _all(_cals, CalendarSource.fromMap)
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
   CalendarSource? calendar(String id) {
     final v = _cals.get(id);
-    return v == null ? null : CalendarSource.fromMap(_m(v));
+    return v == null ? null : _read(_cals, id, v, CalendarSource.fromMap);
   }
 
   Future<CalendarSource> addCalendar(String name, String url,
@@ -592,7 +652,7 @@ class Store extends ChangeNotifier {
 
   Future<void> syncCalendar(CalendarSource c, {bool notify = true}) async {
     try {
-      final String body;
+      String body;
       if (kIsWeb) {
         final f = remoteIcalFetch;
         if (f == null) {
@@ -606,10 +666,18 @@ class Store extends ChangeNotifier {
         if (res.statusCode != 200) {
           throw Exception('Server gaf status ${res.statusCode}');
         }
-        body = res.body;
+        // Zonder opgegeven tekenset leest http als Latin-1; agenda's zijn UTF-8.
+        try {
+          body = utf8.decode(res.bodyBytes);
+        } on FormatException {
+          body = res.body;
+        }
       }
       if (!body.contains('BEGIN:VCALENDAR')) {
         throw Exception('Dit lijkt geen iCal-agenda te zijn');
+      }
+      if (!body.contains('END:VCALENDAR')) {
+        throw Exception('De agenda kwam maar half binnen');
       }
       if (closed) return;
       final events = parseIcal(body);
@@ -632,16 +700,22 @@ class Store extends ChangeNotifier {
       final gone = _jobs.keys.where((k) {
         if (entries.containsKey(k)) return false;
         final m = _m(_jobs.get(k));
-        return m['calId'] == c.id && !DateTime.parse(m['end']).isBefore(now);
+        return m['calId'] == c.id && !(_date(m['end'])?.isBefore(now) ?? true);
       }).toList();
       // Agenda intussen verwijderd: niets terugzetten.
       if (!_cals.containsKey(c.id)) return;
       // Eerst toevoegen, dan pas opruimen: nooit een moment zonder klussen.
       await _jobs.putAll(entries);
       if (closed) return;
-      await _jobs.deleteAll(gone);
       c.lastSync = DateTime.now();
-      c.error = null;
+      if (await _suddenlyEmpty(c.id, events.isEmpty && gone.isNotEmpty)) {
+        c.error = 'Deze agenda is ineens leeg. Je komende klussen blijven een '
+            'dag staan, voor het geval het een storing is.';
+      } else {
+        if (closed) return;
+        await _jobs.deleteAll(gone);
+        c.error = null;
+      }
     } catch (e) {
       c.error = 'Ophalen mislukt: ${e.toString().replaceFirst('Exception: ', '')}';
     }
@@ -655,13 +729,48 @@ class Store extends ChangeNotifier {
     if (notify) notifyListeners();
   }
 
+  /// Een volledig lege agenda terwijl er nog klussen gepland stonden is
+  /// meestal een storing. Pas als hij een dag leeg blijft, geloven we het.
+  Future<bool> _suddenlyEmpty(String calId, bool empty) async {
+    final key = 'emptySince_$calId';
+    if (!empty) {
+      if (_sync.containsKey(key)) await _sync.delete(key);
+      return false;
+    }
+    final since = _date(_sync.get(key));
+    if (since == null) {
+      await _sync.put(key, DateTime.now().toIso8601String());
+      return true;
+    }
+    return DateTime.now().difference(since) < const Duration(days: 1);
+  }
+
+  // ---------- Gevonden plekken (per apparaat, niet gesynchroniseerd) ----------
+  static String _placeKey(String location) =>
+      'place_${location.trim().toLowerCase()}';
+
+  /// De plek op de kaart die bij deze locatietekst hoort, als die al eens is
+  /// gevonden of gekozen.
+  Place? placeFor(String location) =>
+      Place.fromMap((_sync.get('places') as Map?)?[_placeKey(location)]);
+
+  Future<void> setPlace(String location, Place p) => _sync.put('places',
+      {...?(_sync.get('places') as Map?), _placeKey(location): p.toMap()});
+
+  /// Webversie: zelf gekozen om zonder account verder te gaan.
+  bool get skipLogin => _sync.get('skipLogin') == true;
+  Future<void> setSkipLogin(bool v) async {
+    await _sync.put('skipLogin', v);
+    notifyListeners();
+  }
+
   // ---------- Klussen ----------
   /// Naam van de opdrachtgever (= naam van de agenda) of "Eigen klus".
   String clientName(Job j) =>
       j.isManual ? 'Eigen klus' : (calendar(j.calId)?.name ?? 'Onbekend');
 
   List<Job> get jobs =>
-      _jobs.values.map((v) => Job.fromMap(_m(v))).toList()
+      _all(_jobs, Job.fromMap)
         ..sort((a, b) => a.start.compareTo(b.start));
 
   /// Afspraak uit een persoonlijke agenda (niet factureren).
@@ -688,7 +797,7 @@ class Store extends ChangeNotifier {
   Job? job(String? key) {
     if (key == null) return null;
     final v = _jobs.get(key);
-    return v == null ? null : Job.fromMap(_m(v));
+    return v == null ? null : _read(_jobs, key, v, Job.fromMap);
   }
 
   List<Job> jobsOn(DateTime day) {
@@ -702,7 +811,9 @@ class Store extends ChangeNotifier {
   // ---------- Facturatie, kilometers en onkosten ----------
   JobMeta meta(String jobKey) {
     final v = _meta.get(jobKey);
-    return v == null ? JobMeta(id: jobKey) : JobMeta.fromMap(_m(v));
+    return v == null
+        ? JobMeta(id: jobKey)
+        : _read(_meta, jobKey, v, JobMeta.fromMap) ?? JobMeta(id: jobKey);
   }
 
   Future<void> saveMeta(JobMeta m) => _put('jobmeta', m.id, m.toMap());
@@ -719,9 +830,15 @@ class Store extends ChangeNotifier {
     }
   }
 
-  /// Kilometers voor een klus: ingevuld bij de klus plus eventueel bij de uren.
-  double kmFor(Job j) =>
-      meta(j.key).km +
+  /// Kilometers voor een klus. Wat bij de klus zelf staat telt; alleen als
+  /// daar niets is ingevuld, tellen de kilometers bij de uren. Nooit allebei:
+  /// dan stond dezelfde rit dubbel in het overzicht.
+  double kmFor(Job j) {
+    final own = meta(j.key).km;
+    return own > 0 ? own : hoursKmFor(j);
+  }
+
+  double hoursKmFor(Job j) =>
       hours.where((h) => h.jobKey == j.key).fold(0.0, (s, h) => s + h.km);
 
   /// Afgelopen klussen die nog niet gefactureerd zijn.
@@ -755,7 +872,7 @@ class Store extends ChangeNotifier {
         ..sort((a, b) => b.trashed!.compareTo(a.trashed!));
 
   List<Note> get _sortedNotes =>
-      _notes.values.map((v) => Note.fromMap(_m(v))).toList()
+      _all(_notes, Note.fromMap)
         ..sort((a, b) {
           if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
           return a.order.compareTo(b.order);
@@ -763,7 +880,7 @@ class Store extends ChangeNotifier {
 
   Note? note(String id) {
     final v = _notes.get(id);
-    return v == null ? null : Note.fromMap(_m(v));
+    return v == null ? null : _read(_notes, id, v, Note.fromMap);
   }
 
   /// Bovenste plek in de handmatige volgorde.
@@ -950,8 +1067,7 @@ class Store extends ChangeNotifier {
   List<Photo> photosFor(String jobKey) {
     final index = _photoIndex ??= () {
       final m = <String, List<Photo>>{};
-      for (final v in _photos.values) {
-        final p = Photo.fromMap(_m(v));
+      for (final p in _all(_photos, Photo.fromMap)) {
         m.putIfAbsent(p.jobKey, () => []).add(p);
       }
       for (final l in m.values) {
@@ -977,7 +1093,7 @@ class Store extends ChangeNotifier {
   Future<void> deletePhoto(String id) => _del('photo', id);
 
   // ---------- Documenten en links ----------
-  List<Doc> get _allDocs => _docs.values.map((v) => Doc.fromMap(_m(v))).toList();
+  List<Doc> get _allDocs => _all(_docs, Doc.fromMap);
 
   List<Doc> docsFor(String jobKey) =>
       _allDocs.where((d) => d.jobKey == jobKey).toList()
@@ -1063,12 +1179,11 @@ class Store extends ChangeNotifier {
   }
 
   List<AppTile> get allApps =>
-      _apps.values.map((v) => AppTile.fromMap(_m(v))).toList()
+      _all(_apps, AppTile.fromMap)
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
   // ---------- App- en link-tegels (Tools) ----------
-  List<AppTile> appsIn(String section) => _apps.values
-      .map((v) => AppTile.fromMap(_m(v)))
+  List<AppTile> appsIn(String section) => _all(_apps, AppTile.fromMap)
       .where((a) => a.section == section)
       .toList()
     ..sort((a, b) => a.order.compareTo(b.order));
@@ -1079,7 +1194,7 @@ class Store extends ChangeNotifier {
 
   // ---------- Uren ----------
   List<TimeEntry> get hours =>
-      _hours.values.map((v) => TimeEntry.fromMap(_m(v))).toList()
+      _all(_hours, TimeEntry.fromMap)
         ..sort((a, b) => b.start.compareTo(a.start));
 
   TimeEntry? get running {
@@ -1280,7 +1395,7 @@ class Store extends ChangeNotifier {
 
   /// Wijziging van de server toepassen zonder hem opnieuw als "dirty" te markeren.
   Future<void> applyRemote(String kind, String id, Map<String, dynamic>? data,
-      {Uint8List? bytes}) async {
+      {Uint8List? bytes, String? at}) async {
     if (!kinds.contains(kind)) return; // nieuwere app-versie: overslaan
     if (kind == 'photo') _invalidatePhotos();
     final box = _box(kind);
@@ -1301,6 +1416,13 @@ class Store extends ChangeNotifier {
         m['lastSync'] = o['lastSync'];
         m['error'] = o['error'];
       }
+    }
+    if (kind == 'note' &&
+        _date(m['created']) == null &&
+        _date(m['updated']) == null &&
+        _date(at) != null) {
+      // Zonder datum aangeleverd: het tijdstip van de server gebruiken.
+      m['created'] = m['updated'] = _date(at)!.toIso8601String();
     }
     if (kind == 'photo') {
       final b = bytes ?? photoBytes(id);

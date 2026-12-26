@@ -41,6 +41,18 @@ class SettingsScreen extends StatelessWidget {
                       MaterialPageRoute(builder: (_) => const AccountScreen())),
                 ),
               ),
+              if (store.unreadable.isNotEmpty)
+                Card(
+                  child: ListTile(
+                    leading: Icon(Icons.warning_amber,
+                        color: Theme.of(context).colorScheme.error),
+                    title: Text(store.unreadable.length == 1
+                        ? '1 gegeven is niet te lezen'
+                        : '${store.unreadable.length} gegevens zijn niet te lezen'),
+                    subtitle: const Text('Overgeslagen, niet verwijderd. '
+                        'De rest werkt gewoon.'),
+                  ),
+                ),
               const SizedBox(height: 8),
               Card(
                 clipBehavior: Clip.antiAlias,
@@ -204,20 +216,21 @@ class _NotesAppCard extends StatelessWidget {
       );
 }
 
-class AccountScreen extends StatefulWidget {
-  const AccountScreen({super.key});
+/// E-mailadres, wachtwoord en de inlogknop.
+class LoginForm extends StatefulWidget {
+  const LoginForm({super.key});
 
   @override
-  State<AccountScreen> createState() => _AccountScreenState();
+  State<LoginForm> createState() => _LoginFormState();
 }
 
-class _AccountScreenState extends State<AccountScreen> {
+class _LoginFormState extends State<LoginForm> {
   final _email = TextEditingController();
   final _pw = TextEditingController();
   String? _msg;
   bool _busy = false;
 
-  Future<void> _go(bool signUp) async {
+  Future<void> _go() async {
     final e = _email.text.trim(), p = _pw.text;
     if (!e.contains('@')) {
       setState(() => _msg = 'Vul je e-mailadres in.');
@@ -231,7 +244,7 @@ class _AccountScreenState extends State<AccountScreen> {
       _busy = true;
       _msg = null;
     });
-    final r = signUp ? await sync.signUp(e, p) : await sync.signIn(e, p);
+    final r = await sync.signIn(e, p);
     if (mounted) {
       setState(() {
         _busy = false;
@@ -239,6 +252,57 @@ class _AccountScreenState extends State<AccountScreen> {
       });
     }
   }
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _pw.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AutofillGroup(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            TextField(
+              controller: _email,
+              keyboardType: TextInputType.emailAddress,
+              autofillHints: const [AutofillHints.email],
+              decoration: const InputDecoration(labelText: 'E-mailadres'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _pw,
+              obscureText: true,
+              autofillHints: const [AutofillHints.password],
+              decoration: const InputDecoration(labelText: 'Wachtwoord'),
+              onSubmitted: (_) => _go(),
+            ),
+            if (_msg != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(_msg!,
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 52,
+              child: FilledButton(
+                onPressed: _busy ? null : () => _go(),
+                child: _busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Text('Inloggen'),
+              ),
+            ),
+        ]),
+      );
+}
+
+class AccountScreen extends StatelessWidget {
+  const AccountScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -314,44 +378,7 @@ class _AccountScreenState extends State<AccountScreen> {
               style: TextStyle(color: muted),
             ),
             const SizedBox(height: 16),
-            TextField(
-              controller: _email,
-              keyboardType: TextInputType.emailAddress,
-              autofillHints: const [AutofillHints.email],
-              decoration: const InputDecoration(labelText: 'E-mailadres'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _pw,
-              obscureText: true,
-              autofillHints: const [AutofillHints.password],
-              decoration: const InputDecoration(labelText: 'Wachtwoord'),
-              onSubmitted: (_) => _go(false),
-            ),
-            if (_msg != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(_msg!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 52,
-              child: FilledButton(
-                onPressed: _busy ? null : () => _go(false),
-                child: _busy
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Text('Inloggen'),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextButton(
-                onPressed: _busy ? null : () => _go(true),
-                child: const Text('Nog geen account? Account aanmaken')),
+            const LoginForm(),
           ]);
         },
       ),

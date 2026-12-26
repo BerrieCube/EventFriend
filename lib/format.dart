@@ -39,6 +39,10 @@ double? parseNum(String s) {
   return double.tryParse(t);
 }
 
+/// Kilometers zonder overbodige nullen: 84,5 of 85.
+String kmText(double v) =>
+    nf(v, 2).replaceFirst(RegExp(r',?0+$'), '');
+
 String two(int n) => n.toString().padLeft(2, '0');
 
 String hm(DateTime d) => '${two(d.hour)}:${two(d.minute)}';

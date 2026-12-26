@@ -85,7 +85,7 @@ class _HoursScreenState extends State<HoursScreen> {
                           subtitle: Text([
                             if (e.jobTitle.isNotEmpty) e.jobTitle,
                             if (e.pauseMin > 0) '${e.pauseMin} min pauze',
-                            if (e.km > 0) '${nf(e.km, 0)} km',
+                            if (e.km > 0) '${kmText(e.km)} km',
                             if (e.note.isNotEmpty) e.note,
                           ].join(' · ')),
                           trailing: Text(duration(e.worked),
@@ -122,7 +122,7 @@ class _WeekHeader extends StatelessWidget {
           child: Text('Week ${isoWeek(start)} · vanaf ${dateShort(start)}',
               style: const TextStyle(fontWeight: FontWeight.w600)),
         ),
-        Text('${duration(total)}${km > 0 ? ' · ${nf(km, 0)} km' : ''}',
+        Text('${duration(total)}${km > 0 ? ' · ${kmText(km)} km' : ''}',
             style: const TextStyle(color: muted)),
       ]),
     );
@@ -140,7 +140,7 @@ Future<void> editEntry(BuildContext context, {TimeEntry? entry}) async {
   DateTime? end = e.end;
   final pause =
       TextEditingController(text: e.pauseMin == 0 ? '' : '${e.pauseMin}');
-  final km = TextEditingController(text: e.km == 0 ? '' : nf(e.km, 0));
+  final km = TextEditingController(text: e.km == 0 ? '' : kmText(e.km));
   final title = TextEditingController(text: e.jobTitle);
   final note = TextEditingController(text: e.note);
   String? error;
