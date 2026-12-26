@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { act, atTime, change, clockText, durText, elapsed, face, MIN, newShow, newTimer, parseDur, plan, remaining, running, settle } from '../core.js';
+import { act, atTime, change, clockText, cornerText, durText, elapsed, face, MIN, newShow, newTimer, parseDur, plan, remaining, running, settle } from '../core.js';
 
 const T = new Date(2026, 11, 26, 10, 0, 0).getTime();
 const show = (...timers) => {
@@ -91,13 +91,23 @@ test('planning en uitloop', () => {
   assert.equal(clockText(plan(s, T).start.t1), '10:05');
   s.begin = '';
   assert.deepEqual(plan(s, T).start, {});
+  const free = go(s, T, 'start');
+  assert.equal(plan(free, T + 15 * MIN).late, null, 'zonder begintijd nooit "loopt uit"');
+  assert.equal(clockText(plan(free, T + MIN).start.t2), '10:30');
+  s.begin = '10:00';
   s = go(s, T, 'start');
   assert.equal(plan(s, T + MIN).late, 0);
-  assert.equal(clockText(plan(s, T + MIN).start.t2), '10:30');
   assert.equal(clockText(plan(s, T + 15 * MIN).start.t1), '10:15');
   assert.equal(plan(s, T + 15 * MIN).late, 0, 'de pauze tot 11:00 vangt het op');
   s = go(go(s, T + 15 * MIN, 'remove', 't2'), T + 15 * MIN, 'step', 1);
   assert.equal(plan(s, T + 15 * MIN).late, 5 * MIN);
+});
+
+test('klokweergave', () => {
+  const s = show({});
+  assert.equal(face({ ...s, view: 'clock', big: 'hm' }, T).text, '10:00');
+  assert.equal(face({ ...s, view: 'clock', big: undefined }, T).text, '10:00:00');
+  assert.deepEqual(['', false, true, 'hm', 'hms'].map((clock) => cornerText({ clock }, T)), ['', '', '10:00', '10:00', '10:00:00']);
 });
 
 test('wijzigen terwijl hij loopt', () => {

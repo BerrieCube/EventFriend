@@ -19,7 +19,9 @@ export const newShow = (name = 'Nieuwe show') => {
     v: 1, rev: 1, name, begin: '', timers: [t], cur: t.id, run: idle(t, 0), begun: null, hist: {},
     view: 'timer', stage: null, crew: [],
     msgs: ['Graag afronden', 'Nog 1 vraag', 'Harder praten'].map((text) => ({ id: newId(), text, flash: false })),
-    warn: 2 * MIN, crit: 30_000, clock: true,
+    warn: 2 * MIN, crit: 30_000,
+    clock: 'hm', // kleine klok in de hoek: '', 'hm' of 'hms'
+    big: 'hms', // "Huidige tijd" groot in beeld: 'hm' of 'hms'
   };
 };
 
@@ -211,7 +213,8 @@ export function plan(state, now) {
   if (!started) start[s.cur] = now;
   const rest = s.timers.slice(i + 1), c = chain(rest, end);
   rest.forEach((t, n) => { start[t.id] = c.starts[n]; });
-  return { start, late: c.end - chain(s.timers, zero ?? s.begun).end };
+  // Zonder geplande begintijd is er geen schema om op uit te lopen.
+  return { start, late: zero == null ? null : c.end - chain(s.timers, zero).end };
 }
 
 // ---------- Tekst ----------
@@ -238,12 +241,15 @@ export function parseDur(text) {
   return p.reduce((a, x) => a * 60 + x, 0) * 1000;
 }
 
+/** Kleine klok in de hoek, of '' als die uit staat. Oudere shows: true = aan. */
+export const cornerText = (s, now) => (s.clock ? clockText(now, s.clock === 'hms') : '');
+
 /** Wat het klokscherm toont: {text, tone, title, part}. */
 export function face(state, now) {
   if (state.view === 'black') return { text: '', tone: 'black', title: '' };
   const s = settle(state, now), t = current(s);
   if (state.view === 'clock' || !t || t.mode === 'clock') {
-    return { text: clockText(now, true), tone: 'clock', title: state.view === 'timer' && t ? t.title : '' };
+    return { text: clockText(now, s.big !== 'hm'), tone: 'clock', title: state.view === 'timer' && t ? t.title : '' };
   }
   const left = remaining(s, now), base = { title: t.title, speaker: t.speaker, paused: !running(s) };
   const over = left != null && left <= -1000;
