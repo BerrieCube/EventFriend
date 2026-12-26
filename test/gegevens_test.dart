@@ -94,6 +94,10 @@ void main() {
       final box = Hive.box('sync');
       expect(box.get('privatePin'), isNull);
       expect('${box.toMap()}', isNot(contains('1234')));
+      await box.flush();
+      expect(String.fromCharCodes(File('${dir.path}/sync.hive').readAsBytesSync()),
+          isNot(contains('1234')),
+          reason: 'ook niet als restje op schijf');
       expect(store.hasPin, isTrue);
       expect(await store.checkPin('1235'), isFalse);
       expect(await store.checkPin('1234'), isTrue);
