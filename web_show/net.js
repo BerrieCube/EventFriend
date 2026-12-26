@@ -164,6 +164,8 @@ export class Room {
   }
 
   get online() { return !!this.live?.joined; }
+  /** Via internet, of met een venster op dezelfde computer. */
+  get linked() { return this.online || Date.now() - (this.near ?? 0) < GONE; }
   now() { return Date.now() + this.offset; }
 
   send(m) { this.local?.postMessage(m); this.live?.send(m); }
@@ -190,6 +192,7 @@ export class Room {
 
   async handle(m, via) {
     if (!m || typeof m !== 'object') return;
+    if (via === 'local') this.near = Date.now();
     if (m.t === 'hello' && m.c !== this.me) {
       const known = this.peers.has(m.c);
       if (this.peers.size < 500 || known) this.peers.set(m.c, { role: m.role, seen: Date.now(), via: via === 'local' || this.peers.get(m.c)?.via === 'local' ? 'local' : 'live' });
