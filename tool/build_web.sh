@@ -2,6 +2,7 @@
 # Bouwt beide webversies in build/site:
 #   build/site/           EventFriend   (lib/main.dart, map web/)
 #   build/site/notes/     NoteFriend    (lib/main_notes.dart, map web_notes/)
+#   build/site/show/      ShowFriend    (map web_show/)
 # Gebruik: tool/build_web.sh [/EventFriend/]   (basispad op de server)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,4 +26,8 @@ flutter build web --release --no-web-resources-cdn \
   --dart-define=APP_VERSION="$VERSION"
 python3 tool/precache.py build/web
 cp -R build/web build/site/notes
-echo "Klaar: build/site (EventFriend) en build/site/notes (NoteFriend)"
+
+# ShowFriend is een gewone webpagina, zonder Flutter: laadt snel op elke laptop.
+mkdir -p build/site/show
+cp -R web_show/*.html web_show/*.js web_show/*.css web_show/manifest.json web_show/icons build/site/show/
+echo "Klaar: build/site (EventFriend), notes (NoteFriend) en show (ShowFriend)"

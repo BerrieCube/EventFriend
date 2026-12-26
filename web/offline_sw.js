@@ -43,8 +43,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // agenda's e.d. niet cachen
-  // NoteFriend (notes/) heeft een eigen service worker en cache.
-  if (url.pathname.startsWith(new URL('notes/', self.registration.scope).pathname)) return;
+  // NoteFriend (notes/) en ShowFriend (show/) hebben een eigen service worker.
+  if (['notes/', 'show/'].some((p) => url.pathname.startsWith(new URL(p, self.registration.scope).pathname))) return;
 
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);

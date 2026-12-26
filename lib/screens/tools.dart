@@ -1,7 +1,10 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../calc/calc.dart';
 import '../calc/defs.dart';
+import '../config.dart';
 import '../format.dart';
 import '../store.dart';
 import 'apps.dart';
@@ -57,6 +60,15 @@ class ToolsScreen extends StatelessWidget {
                       label: 'Documenten & links',
                       onTap: () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => const LibraryScreen())),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _BigTile(
+                      icon: Icons.co_present_outlined,
+                      label: 'ShowFriend',
+                      onTap: () => launchUrl(showFriendUrl(web: kIsWeb),
+                          mode: LaunchMode.externalApplication),
                     ),
                   ),
                 ]),
