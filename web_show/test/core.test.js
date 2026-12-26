@@ -145,3 +145,27 @@ test('tijdsduur lezen', () => {
   for (const x of ['', 'abc', '1:75', '-5']) assert.equal(parseDur(x), null);
   assert.equal(durText(90_000), '01:30');
 });
+
+test('ingelezen draaiboek: gepland naast verwacht', () => {
+  const s0 = change(show({}), T, (c) => act.load(c, T, [
+    newTimer({ id: 'a', dur: 10 * MIN, at: '10:00' }), newTimer({ id: 'b', dur: 30 * MIN, at: '10:10' }), newTimer({ id: 'c', dur: 20 * MIN, at: '10:50' }),
+  ], '10:00'));
+  assert.equal(s0.cur, 'a');
+  const text = (p) => ['a', 'b', 'c'].map((id) => `${clockText(p.planned[id].s)}-${clockText(p.planned[id].e)}`);
+  assert.deepEqual(text(plan(s0, T)), ['10:00-10:10', '10:10-10:40', '10:50-11:10']);
+  const s = go(s0, T + 4 * MIN, 'start');
+  const p = plan(s, T + 5 * MIN);
+  assert.deepEqual(text(p), ['10:00-10:10', '10:10-10:40', '10:50-11:10'], 'gepland blijft staan');
+  assert.deepEqual(['a', 'b', 'c'].map((id) => clockText(p.start[id])), ['10:04', '10:14', '10:50']);
+  assert.equal(p.late, 0, 'het gat van tien minuten vangt het op');
+  assert.equal(plan(s, T + 30 * MIN).late, 10 * MIN);
+});
+
+test('draaiboek na middernacht en erachter plakken', () => {
+  const late = new Date(2026, 11, 26, 22, 0).getTime();
+  let s = change(show({}), late, (c) => act.load(c, late, [newTimer({ id: 'a', dur: 90 * MIN, at: '23:00' }), newTimer({ id: 'b', dur: 30 * MIN, at: '00:30' })], '23:00'));
+  assert.equal(plan(s, late).planned.b.s - plan(s, late).planned.a.s, 90 * MIN);
+  s = change(s, late, (c) => act.load(c, late, [newTimer({ id: 'c' })], null, true));
+  assert.deepEqual(s.timers.map((t) => t.id), ['a', 'b', 'c']);
+  assert.equal(s.begin, '23:00');
+});
