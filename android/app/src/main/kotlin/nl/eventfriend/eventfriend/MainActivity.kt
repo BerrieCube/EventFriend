@@ -1,16 +1,23 @@
 package nl.eventfriend.eventfriend
 
+import android.content.Intent
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var channel: MethodChannel? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "eventfriend/window")
-            .setMethodCallHandler { call, result ->
-                if (call.method == "secure") {
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "eventfriend/window")
+        channel!!.setMethodCallHandler { call, result ->
+                if (call.method == "link") {
+                    // Link waarmee de app is gestart; hooguit één keer doorgeven.
+                    result.success(jobLink(intent))
+                    intent?.data = null
+                } else if (call.method == "secure") {
                     // Privénotities niet tonen in "recente apps".
                     if (call.arguments == true) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -22,5 +29,14 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+    }
+
+    /** eventfriend://klus/<sleutel>, of null voor elke andere start. */
+    private fun jobLink(i: Intent?): String? =
+        i?.data?.takeIf { it.scheme == "eventfriend" && it.host == "klus" }?.lastPathSegment
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        jobLink(intent)?.let { channel?.invokeMethod("link", it) }
     }
 }

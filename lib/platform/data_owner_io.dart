@@ -25,6 +25,9 @@ class DataOwner {
   /// Synchroniseren op verzoek van de achtergrondtaak.
   Future<void> Function()? onSyncRequest;
 
+  /// Kleine opdracht (item afvinken vanaf de melding) terwijl de app leeft.
+  Future<void> Function(String cmd)? onAction;
+
   bool get isOwner => _port != null;
 
   bool _register() {
@@ -48,6 +51,7 @@ class DataOwner {
     final [cmd as String, reply as SendPort] = message as List;
     try {
       if (cmd == 'sync') await onSyncRequest?.call();
+      if (cmd.startsWith('check|')) await onAction?.call(cmd);
       if (cmd == 'yield') {
         await onYield?.call();
         release();
@@ -128,15 +132,15 @@ class DataOwner {
   }
 
   /// Voor de achtergrondtaak. `false`: de app leeft nog en heeft op verzoek
-  /// zelf gesynchroniseerd; blijf van de gegevens af.
+  /// zelf gesynchroniseerd (of [ask] uitgevoerd); blijf van de gegevens af.
   Future<bool> tryAcquire(
-      {Duration syncTimeout = const Duration(minutes: 4)}) async {
+      {String ask = 'sync', Duration syncTimeout = const Duration(minutes: 4)}) async {
     for (var i = 0; i < 5; i++) {
       if (_register()) return true;
       final other = IsolateNameServer.lookupPortByName(_portName);
       if (other == null) continue;
       if (await _alive()) {
-        await _ask(other, 'sync', syncTimeout);
+        await _ask(other, ask, syncTimeout);
         return false;
       }
       _dropDead(other);
