@@ -48,7 +48,7 @@ class _YearScreenState extends State<YearScreen> {
                     color: c, fontWeight: c == null ? null : FontWeight.w600))),
             DataCell(Text(n(r.jobs, '${r.jobs}'), style: s)),
             DataCell(Text(n(r.hours.inMinutes, hrs(r.hours)), style: s)),
-            DataCell(Text(n(r.km, nf(r.km, 0)), style: s)),
+            DataCell(Text(n(r.km, kmText(r.km)), style: s)),
             DataCell(Text(n(r.costs, euro(r.costs)), style: s)),
           ]);
         }
@@ -58,8 +58,8 @@ class _YearScreenState extends State<YearScreen> {
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
-                  columnSpacing: 22,
-                  horizontalMargin: 14,
+                  columnSpacing: 16,
+                  horizontalMargin: 12,
                   headingRowHeight: 42,
                   dataRowMinHeight: 36,
                   dataRowMaxHeight: 40,
@@ -98,13 +98,13 @@ class _YearScreenState extends State<YearScreen> {
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('${nf(hours, 0)} uur',
+                          Text('${nf(hours, 1)} uur',
                               style: const TextStyle(
                                   fontSize: 28, fontWeight: FontWeight.w700)),
                           Text(
                               [
                                 count(y.total.jobs, 'klus', 'klussen'),
-                                '${nf(y.total.km, 0)} km',
+                                '${kmText(y.total.km)} km',
                                 '${euro(y.total.costs)} onkosten',
                               ].join(' · '),
                               style: const TextStyle(color: muted)),
