@@ -1399,6 +1399,9 @@ class Store extends ChangeNotifier {
           base64Encode([for (var i = 0; i < 16; i++) rnd.nextInt(256)]);
       await _sync.putAll({'pinSalt': salt, 'pinHash': _hashPin(pin, salt)});
     }
+    // Hive bewaart oude waarden tot het bestand wordt opgeschoond. Meteen doen,
+    // anders blijft een oudere, leesbare pincode als restje staan.
+    await _sync.compact();
     notifyListeners();
   }
 
