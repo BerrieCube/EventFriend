@@ -11,6 +11,7 @@ import 'places.dart' show resolvePlace;
 import '../app_mode.dart';
 import '../store.dart';
 import '../sync.dart';
+import '../travel.dart';
 import 'settings.dart';
 
 const muted = Color(0xFF8A8984);
@@ -32,7 +33,62 @@ class SettingsAction extends StatelessWidget {
 /// (alleen in EventFriend) de agenda's opnieuw ophalen.
 Future<void> refreshAll() async {
   await sync.run();
-  if (!isNoteFriend) await store.syncAll();
+  if (!isNoteFriend) {
+    await store.syncAll();
+    await refreshTravel();
+  }
+}
+
+/// Terugknop per tab: geeft true als het tabblad zelf iets te sluiten had
+/// (bijvoorbeeld de maandkalender of een zoekopdracht).
+final tabBack = <String, bool Function()>{};
+
+/// Rij met grote ronde knoppen, zoals Route en Bellen.
+class ActionRow extends StatelessWidget {
+  final List<(IconData, String, VoidCallback)> actions;
+
+  /// Eerste knop gevuld (de belangrijkste).
+  final bool first;
+  const ActionRow(this.actions, {super.key, this.first = false});
+
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.centerLeft,
+        heightFactor: 1,
+        child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560), child: _row()),
+      );
+
+  Widget _row() => Row(children: [
+        for (final (i, (icon, label, onTap)) in actions.indexed) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
+            child: SizedBox(
+              height: 46,
+              child: (i == 0 && first
+                  ? FilledButton.new
+                  : OutlinedButton.new)(
+                onPressed: onTap,
+                style: ButtonStyle(
+                    padding: const WidgetStatePropertyAll(
+                        EdgeInsets.symmetric(horizontal: 6)),
+                    side: i == 0 && first
+                        ? null
+                        : const WidgetStatePropertyAll(
+                            BorderSide(color: Color(0xFF4A4539)))),
+                child: FittedBox(
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(icon, size: 20),
+                    const SizedBox(width: 6),
+                    Text(label,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ]);
 }
 
 /// Herbouwt bij elke wijziging in de opslag.
@@ -134,7 +190,9 @@ Future<void> callJob(BuildContext context, Job job) async {
             ListTile(
               leading: const Icon(Icons.phone_outlined),
               title: Text(p.name.isEmpty ? p.number : p.name),
-              subtitle: p.name.isEmpty ? null : Text(p.number),
+              subtitle: p.name.isEmpty
+                  ? null
+                  : Text([if (p.role.isNotEmpty) p.role, p.number].join(' · ')),
               onTap: () => Navigator.pop(c, p),
             ),
         ]),
@@ -268,10 +326,8 @@ class ClientLabel extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          // Persoonlijke agenda: rustig grijs, geen opdrachtgever.
-          color: store.isPersonal(job)
-              ? muted
-              : Theme.of(context).colorScheme.primary,
+          // Eigen kleur per opdrachtgever; persoonlijk is rustig grijs.
+          color: Color(store.clientColor(job)),
           fontSize: size,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.3,

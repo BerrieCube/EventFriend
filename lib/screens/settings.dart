@@ -6,6 +6,7 @@ import '../background.dart';
 import '../format.dart';
 import '../store.dart';
 import '../sync.dart';
+import '../travel.dart';
 import 'backup.dart';
 import 'calendars.dart';
 import '../device.dart';
@@ -141,6 +142,45 @@ class SettingsScreen extends StatelessWidget {
                     trailing: const Icon(Icons.edit_outlined),
                     onTap: () => askHomeAddress(context),
                   ),
+                ),
+                const SizedBox(height: 8),
+                Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(children: [
+                    SwitchListTile(
+                      secondary: const Icon(Icons.directions_car_outlined),
+                      title: const Text('Vertrektijd berekenen'),
+                      subtitle: const Text(
+                          'Zoekt vanzelf de reistijd voor klussen in de komende drie dagen. '
+                          'Je thuisadres en de locatie gaan dan naar de kaartdiensten.'),
+                      value: store.autoTravel,
+                      onChanged: (v) async {
+                        if (v && store.homeAddress.isEmpty) {
+                          final h = await askHomeAddress(context);
+                          if (h == null || h.isEmpty) return;
+                        }
+                        await store.setPref('autoTravel', v);
+                        await refreshTravel();
+                      },
+                    ),
+                    if (store.autoTravel)
+                      ListTile(
+                        title: const Text('Speling'),
+                        subtitle: const Text('Bovenop de reistijd zonder files'),
+                        trailing: DropdownButton<int>(
+                          value: const [0, 10, 15, 20, 30, 45, 60]
+                                  .contains(store.travelMargin)
+                              ? store.travelMargin
+                              : 15,
+                          underline: const SizedBox(),
+                          items: [
+                            for (final m in const [0, 10, 15, 20, 30, 45, 60])
+                              DropdownMenuItem(value: m, child: Text('$m min')),
+                          ],
+                          onChanged: (m) => store.setPref('travelMargin', m),
+                        ),
+                      ),
+                  ]),
                 ),
                 if (device.supported) ...[
                   const SizedBox(height: 8),
@@ -471,7 +511,6 @@ class TabsSettingsScreen extends StatelessWidget {
   const TabsSettingsScreen({super.key});
 
   static const _names = {
-    'dashboard': ('Dashboard', Icons.dashboard_outlined),
     'today': ('Vandaag', Icons.home_outlined),
     'jobs': ('Klussen', Icons.calendar_month_outlined),
     'hours': ('Uren', Icons.schedule),

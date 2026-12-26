@@ -182,8 +182,8 @@ Future<List<Place>> searchPlaces(String location) async {
   return const [];
 }
 
-/// Enkele reis in kilometers over de weg.
-Future<double> roadDistanceKm(Place a, Place b) async {
+/// Enkele reis over de weg: afstand en rijtijd zonder files.
+Future<({double km, double seconds})> roadRoute(Place a, Place b) async {
   final uri = Uri.parse('https://router.project-osrm.org/route/v1/driving/'
       '${a.lon},${a.lat};${b.lon},${b.lat}?overview=false');
   final res = await http
@@ -194,5 +194,13 @@ Future<double> roadDistanceKm(Place a, Place b) async {
   }
   final routes = (jsonDecode(res.body) as Map)['routes'] as List?;
   if (routes == null || routes.isEmpty) throw Exception('Geen route gevonden');
-  return ((routes.first as Map)['distance'] as num) / 1000;
+  final r = routes.first as Map;
+  return (
+    km: (r['distance'] as num) / 1000,
+    seconds: (r['duration'] as num).toDouble()
+  );
 }
+
+/// Enkele reis in kilometers over de weg.
+Future<double> roadDistanceKm(Place a, Place b) async =>
+    (await roadRoute(a, b)).km;

@@ -26,6 +26,8 @@ void main() {
     test('namen en schrijfwijzen', () {
       expect(find('Contact: Projectleider 06-00000001'),
           ['Projectleider|0600000001']);
+      expect(findContacts('Projectleider: Sam 0612345678').single.role,
+          'Projectleider');
       expect(find('Jan (tel. 06 12 34 56 78) / Piet: +31 (0)6 87654321'),
           ['Jan|0612345678', 'Piet|+31687654321']);
       expect(find('Bel 020-1234567 of 0031612345678'),

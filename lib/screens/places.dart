@@ -3,18 +3,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../route.dart';
 import '../store.dart';
+import '../travel.dart';
 import 'common.dart';
 
-/// De plek bij een locatietekst: eerder gekozen, anders opgezocht en
-/// onthouden. null = niet (zeker genoeg) gevonden: laat dan kiezen.
-Future<Place?> resolvePlace(String location) async {
-  final known = store.placeFor(location);
-  if (known != null) return known;
-  final found = (await searchPlaces(location)).firstOrNull;
-  if (found == null || !found.sure) return null;
-  await store.setPlace(location, found);
-  return found;
-}
+/// Zie [knownPlace].
+Future<Place?> resolvePlace(String location) => knownPlace(location);
 
 /// Laat de juiste plek kiezen bij [location] en onthoudt die.
 Future<Place?> pickPlace(BuildContext context, String location,
