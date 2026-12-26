@@ -1,0 +1,39 @@
+name: Test-APK (publiceert niets)
+
+# Alleen voor testbranches: bouwt APK's tegen een nep-server op de computer
+# van de tester (10.0.2.2). Maakt geen release en raakt de website niet aan.
+on:
+  push:
+    branches: ['test-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - {flavor: eventfriend, target: lib/main.dart}
+          - {flavor: notefriend, target: lib/main_notes.dart}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '21'}
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: '3.50.0', channel: stable, cache: true}
+      - run: flutter pub get
+      - run: >
+          flutter build apk --release --flavor ${{ matrix.flavor }}
+          -t ${{ matrix.target }} --target-platform android-arm64
+          --dart-define=APP_VERSION=test-${{ github.run_number }}
+          --dart-define=SUPABASE_URL=http://10.0.2.2:54999
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.flavor }}
+          path: build/app/outputs/flutter-apk/app-${{ matrix.flavor }}-release.apk
