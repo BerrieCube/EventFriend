@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'app_mode.dart';
 import 'background.dart';
 import 'device.dart';
+import 'screens/login_gate.dart';
 import 'screens/notes.dart';
 import 'store.dart';
 import 'sync.dart';
@@ -43,7 +44,7 @@ class NoteFriendApp extends StatelessWidget {
         theme: appTheme(),
         scrollBehavior: const AppScrollBehavior(),
       builder: withSystemBars,
-        home: const NoteFriendHome(),
+        home: const LoginGate(child: NoteFriendHome()),
       );
 }
 

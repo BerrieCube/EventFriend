@@ -6,6 +6,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:installed_apps/installed_apps.dart';
@@ -28,6 +29,20 @@ class DeviceIntegration {
 
   bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  final _private = <Object>{};
+
+  /// Schermt de app af in "recente apps" (en voor schermafbeeldingen) zolang
+  /// [owner] iets toont dat achter de pincode zit.
+  void setPrivate(Object owner, bool on) {
+    if (!supported) return;
+    final was = _private.isNotEmpty;
+    on ? _private.add(owner) : _private.remove(owner);
+    if (was == _private.isNotEmpty) return;
+    const MethodChannel('eventfriend/window')
+        .invokeMethod('secure', _private.isNotEmpty)
+        .catchError((Object e) => debugPrint('Afschermen mislukt: $e'));
+  }
 
   /// [background]: vanuit de achtergrondtaak, één keer bijwerken.
   Future<void> init({bool background = false}) async {

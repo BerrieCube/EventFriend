@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../pdf_theme.dart' show splitLinks;
-import '../route.dart' show geocode;
+import 'places.dart' show resolvePlace;
 import '../app_mode.dart';
 import '../store.dart';
 import '../sync.dart';
@@ -99,9 +99,9 @@ Future<void> _openWaze(String location) async {
   final q = Uri.encodeComponent(location);
   String params;
   try {
-    final (lat, lon) =
-        await geocode(location).timeout(const Duration(seconds: 6));
-    params = 'll=$lat,$lon&navigate=yes';
+    final p =
+        (await resolvePlace(location).timeout(const Duration(seconds: 8)))!;
+    params = 'll=${p.lat},${p.lon}&navigate=yes';
   } catch (_) {
     params = 'q=$q&navigate=yes';
   }

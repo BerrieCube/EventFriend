@@ -10,6 +10,7 @@ import 'screens/jobs.dart';
 import 'screens/notes.dart';
 import 'screens/today.dart';
 import 'screens/tools.dart';
+import 'screens/login_gate.dart';
 import 'store.dart';
 import 'device.dart';
 import 'sync.dart';
@@ -46,7 +47,7 @@ class EventFriendApp extends StatelessWidget {
       theme: appTheme(),
       scrollBehavior: const AppScrollBehavior(),
       builder: withSystemBars,
-      home: const HomeShell(),
+      home: const LoginGate(child: HomeShell()),
     );
   }
 }

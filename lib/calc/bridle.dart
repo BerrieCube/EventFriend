@@ -37,6 +37,12 @@ BridleResult bridle(
   return BridleResult(la, lb, ta, tb, angle, angleA, angleB, ta * x / la);
 }
 
+/// Grootste hoek (graden) die bij deze maten kan: de apex hangt dan net
+/// onder het laagste punt.
+double bridleMaxAngle(
+        {required double d, required double dh, required double x}) =>
+    bridle(d: d, dh: dh, x: x, h: max(0.0, -dh) + 1e-9, w: 1).angle;
+
 /// Zoekt de apex-diepte h (onder A) waarbij de hoek tussen de poten
 /// gelijk is aan [angleDeg]. Bisectie: hoe dieper de apex, hoe kleiner de hoek.
 double bridleDepthForAngle(

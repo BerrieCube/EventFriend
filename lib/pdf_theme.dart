@@ -38,10 +38,14 @@ List<(String, String?)> splitLinks(String text) {
 }
 
 /// Tekst waarin webadressen klikbaar zijn.
-pw.Widget linkedText(String text, {pw.TextStyle? style}) {
+pw.Widget linkedText(String text,
+    {pw.TextStyle? style, pw.TextOverflow? overflow}) {
   final parts = splitLinks(text);
-  if (parts.every((p) => p.$2 == null)) return pw.Text(text, style: style);
+  if (parts.every((p) => p.$2 == null)) {
+    return pw.Text(text, style: style, overflow: overflow);
+  }
   return pw.RichText(
+    overflow: overflow,
     text: pw.TextSpan(style: style, children: [
       for (final p in parts)
         p.$2 == null

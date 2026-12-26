@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' show min;
 
@@ -122,9 +123,10 @@ class _NoteEditor extends StatefulWidget {
 class _NoteEditorState extends State<_NoteEditor> {
   late final String _id = widget.note?.id ?? newId();
 
-  /// De notitie en inhoud zoals ze waren bij het openen.
-  late final Map<String, dynamic>? _opened;
-  late final String _openedContent;
+  /// De notitie en inhoud zoals ze voor het laatst zijn bewaard (eerst: zoals
+  /// ze waren bij het openen).
+  Map<String, dynamic>? _opened;
+  late String _openedContent;
   late final _title = TextEditingController(text: widget.note?.title ?? '');
   late final QuillController _quill;
   final _focus = FocusNode();
@@ -153,6 +155,16 @@ class _NoteEditorState extends State<_NoteEditor> {
   ];
   bool _format = false;
   bool _saved = false;
+  bool _deleted = false;
+
+  // Tussentijds bewaren: kort na het typen en zodra je de app verlaat.
+  Timer? _autosave;
+  Future<void>? _writing;
+  late final AppLifecycleListener _life;
+
+  /// Afgeschermd: eerst de pincode.
+  late bool _locked;
+  bool _picking = false; // camera of galerij staat ervoor
   // Afgevinkte checklist-items staan los van de editor, ingeklapt onderaan.
   final _checked = <NoteLine>[];
   bool _showChecked = false;
@@ -185,6 +197,10 @@ class _NoteEditorState extends State<_NoteEditor> {
         ? null
         : {...widget.note!.toMap(), 'tags': List.of(widget.note!.tags)};
     _openedContent = _content;
+    _title.addListener(_touch);
+    _life = AppLifecycleListener(onInactive: _flush, onHide: _onHide);
+    _locked = widget.note != null && _isPrivate && !privateUnlocked;
+    device.setPrivate(this, _isPrivate);
     if (widget.photo) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _addImage());
     } else if (widget.note == null) {
@@ -194,8 +210,56 @@ class _NoteEditorState extends State<_NoteEditor> {
     }
   }
 
+  bool get _isPrivate =>
+      _space == 'private' && _jobKey == null && store.privatePin != null;
+
+  /// Elke wijziging in de editor loopt hierlangs, dus ook meteen bewaren.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    device.setPrivate(this, _isPrivate);
+    _touch();
+  }
+
+  void _touch() {
+    if (_saved || _deleted) return;
+    _autosave?.cancel();
+    _autosave = Timer(const Duration(seconds: 2), _flush);
+  }
+
+  void _flush() {
+    if (_saved || _deleted) return;
+    _write().catchError((Object e) => debugPrint('Bewaren mislukt: $e'));
+  }
+
+  void _onHide() {
+    _flush();
+    if (!_isPrivate || _picking || _saved) return;
+    privateUnlocked = false;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) {
+      // Geopende foto of menu van deze notitie ook sluiten.
+      Navigator.of(context).popUntil((r) => r == route);
+    }
+    _focus.unfocus();
+    setState(() => _locked = true);
+  }
+
+  Future<void> _unlock() async {
+    if (await unlockPrivate(context) && mounted) {
+      setState(() => _locked = false);
+    }
+  }
+
   @override
   void dispose() {
+    _autosave?.cancel();
+    _life.dispose();
+    // Gesloten zonder op terug te drukken (bijvoorbeeld door een melding).
+    if (!_saved && !_deleted) {
+      _writeNow().catchError((Object e) => debugPrint('Bewaren mislukt: $e'));
+    }
+    device.setPrivate(this, false);
     _quill.removeListener(_onChange);
     _editorScroll.dispose();
     _quill.dispose();
@@ -230,6 +294,7 @@ class _NoteEditorState extends State<_NoteEditor> {
 
   /// Net afgevinkt in de editor: naar het blok "afgevinkte items".
   void _onChange() {
+    _touch();
     if (_moving) return;
     // Alleen afgevinkte hoofditems verhuizen; sub-items blijven staan.
     final hasChecked = _docOps.any((o) =>
@@ -466,25 +531,29 @@ class _NoteEditorState extends State<_NoteEditor> {
   String get _content =>
       jsonEncode(joinLines([...splitLines(_docOps), ..._checked]));
 
-  /// Opslaan en sluiten. Lege notities zonder foto's worden niet bewaard.
-  Future<void> _save({SnackBar? after}) async {
-    if (_saved) return;
-    _saved = true;
-    final messenger = ScaffoldMessenger.of(context);
+  /// Bewaart de huidige inhoud, de editor blijft open. Eén tegelijk.
+  Future<void> _write() {
+    _autosave?.cancel();
+    final before = _writing;
+    return _writing = () async {
+      if (before != null) {
+        try {
+          await before;
+        } catch (_) {}
+      }
+      await _writeNow();
+    }();
+  }
+
+  Future<void> _writeNow() async {
+    if (_deleted) return;
     final content = _content;
     final plain = deltaToPlain(content);
     final title = _title.text.trim();
-    final images = store.noteImages(_id);
-    if (plain.trim().isEmpty && title.isEmpty && images.isEmpty) {
-      final cur = store.note(_id);
-      if (widget.note != null && 
-          cur != null &&
-          (content != _openedContent || cur.title.trim().isNotEmpty)) {
-        await store.trashNote(cur);
-        messenger.showSnackBar(
-            const SnackBar(content: Text('Lege notitie naar de prullenbak')));
-      }
-      if (mounted) Navigator.pop(context);
+    // Leeg: pas bij het sluiten beslissen wat ermee gebeurt.
+    if (plain.trim().isEmpty &&
+        title.isEmpty &&
+        store.noteImages(_id).isEmpty) {
       return;
     }
     final now = DateTime.now();
@@ -523,6 +592,37 @@ class _NoteEditorState extends State<_NoteEditor> {
     // wijziging van een ander apparaat of de assistent terugdraaien.
     if (opened == null || !sameJson(n.toMap(), opened)) {
       await store.saveEdited(n, opened, touch: changed);
+      _opened = n.toMap();
+      _openedContent = content;
+    }
+  }
+
+  /// Opslaan en sluiten. Lege notities zonder foto's worden niet bewaard.
+  Future<void> _save({SnackBar? after}) async {
+    if (_saved) return;
+    _saved = true;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await _write();
+    } catch (e) {
+      _saved = false; // open laten, anders is de tekst weg
+      messenger.showSnackBar(SnackBar(content: Text('Opslaan mislukt: $e')));
+      return;
+    }
+    final content = _content;
+    if (deltaToPlain(content).trim().isEmpty &&
+        _title.text.trim().isEmpty &&
+        store.noteImages(_id).isEmpty) {
+      final cur = store.note(_id);
+      if (_opened != null &&
+          cur != null &&
+          (content != _openedContent || cur.title.trim().isNotEmpty)) {
+        await store.trashNote(cur);
+        messenger.showSnackBar(
+            const SnackBar(content: Text('Lege notitie naar de prullenbak')));
+      }
+      if (mounted) Navigator.pop(context);
+      return;
     }
     if (after != null) messenger.showSnackBar(after);
     if (mounted) Navigator.pop(context);
@@ -546,6 +646,7 @@ class _NoteEditorState extends State<_NoteEditor> {
       ),
     );
     if (source == null) return;
+    _picking = true;
     try {
       final x = await ImagePicker()
           .pickImage(source: source, maxWidth: 1800, imageQuality: 80);
@@ -557,6 +658,8 @@ class _NoteEditorState extends State<_NoteEditor> {
         ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('Afbeelding toevoegen mislukt: $e')));
       }
+    } finally {
+      _picking = false;
     }
   }
 
@@ -696,7 +799,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                   }
                 },
               ),
-              if (widget.note != null)
+              if (_opened != null)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.delete_outline),
@@ -705,9 +808,13 @@ class _NoteEditorState extends State<_NoteEditor> {
                       const Text('Naar de prullenbak (7 dagen herstelbaar)'),
                   onTap: () async {
                     Navigator.pop(c);
-                    _saved = true;
+                    _saved = _deleted = true;
+                    _autosave?.cancel();
                     final messenger = ScaffoldMessenger.of(context);
-                    final n = store.note(_id) ?? widget.note!;
+                    try {
+                      await _writing;
+                    } catch (_) {}
+                    final n = store.note(_id) ?? Note.fromMap(_opened!);
                     await store.trashNote(n);
                     messenger.showSnackBar(SnackBar(
                       persist: false,
@@ -742,6 +849,21 @@ class _NoteEditorState extends State<_NoteEditor> {
     final images = store.noteImages(_id);
     final updated = widget.note?.updated;
     final primary = Theme.of(context).colorScheme.primary;
+    if (_locked) {
+      return Scaffold(
+        backgroundColor: _cardColor,
+        appBar: AppBar(backgroundColor: _cardColor),
+        body: Center(
+          child: EmptyHint(
+            icon: Icons.lock_outline,
+            title: '${store.spaceName('private')} is vergrendeld',
+            body: 'Je tekst is bewaard.',
+            action:
+                FilledButton(onPressed: _unlock, child: const Text('Openen')),
+          ),
+        ),
+      );
+    }
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -1272,6 +1394,7 @@ class _NotesScreenState extends State<NotesScreen> {
   @override
   void dispose() {
     _life.dispose();
+    device.setPrivate(this, false);
     _search.dispose();
     super.dispose();
   }
@@ -1517,7 +1640,13 @@ class _NotesScreenState extends State<NotesScreen> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 1000;
+    final visible = TickerMode.of(context);
     return StoreBuilder(builder: (context) {
+      device.setPrivate(
+          this,
+          visible &&
+              store.privatePin != null &&
+              (_space == 'private' || _space == 'all'));
       final menu = _Menu(
         space: _space,
         view: _view,
