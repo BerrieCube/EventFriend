@@ -1,11 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <title>ShowFriend</title>
-  <defs><linearGradient id="s" gradientUnits="userSpaceOnUse" x1="370" y1="380" x2="310" y2="320"><stop offset="0" stop-color="#001B33" stop-opacity=".55"/><stop offset="1" stop-color="#001B33" stop-opacity="0"/></linearGradient></defs>
-  <rect width="512" height="512" fill="#FFFFFF"/>
-  <g transform="translate(-4 0)">
-    <path d="M168,112 L400,112 L336,176 L104,176Z" fill="#54C5F8"/>
-    <path d="M168,112 L416,336 L352,400 L104,176Z" fill="#01579B"/>
-    <path d="M300,289 L416,336 L352,400 L240,299Z" fill="url(#s)" opacity="0"/>
-    <path d="M120,400 L184,336 L416,336 L352,400Z" fill="#29B6F6"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" rx="0" fill="#1B1C1F"/><g transform="translate(256 256) scale(0.78) translate(-256 -256)"><defs><linearGradient id="s" gradientUnits="userSpaceOnUse" x1="416" y1="336" x2="330" y2="290"><stop offset="0" stop-color="#2A0700" stop-opacity=".6"/><stop offset="1" stop-color="#2A0700" stop-opacity="0"/></linearGradient></defs><g transform="translate(-4 0)"><path d="M168,112L400,112L336,176L104,176Z" fill="#FFA08F"/><path d="M168,112L416,336L352,400L104,176Z" fill="#98301F"/><path d="M294,226L416,336L352,400L230,290Z" fill="url(#s)"/><path d="M120,400L184,336L416,336L352,400Z" fill="#F0654F"/></g></g></svg>
