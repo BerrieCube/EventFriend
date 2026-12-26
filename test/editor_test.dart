@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:eventfriend/job_changes.dart';
+import 'package:eventfriend/screens/changes.dart';
 import 'package:eventfriend/screens/common.dart';
 import 'package:eventfriend/screens/hours.dart';
 import 'package:eventfriend/screens/login_gate.dart';
@@ -8,6 +10,7 @@ import 'package:eventfriend/store.dart';
 import 'package:eventfriend/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 
 /// De editor in het echt: typen, app verlaten, terugkomen.
 void main() {
@@ -294,6 +297,31 @@ void main() {
     await t.tap(find.text('Twee'));
     await settle(t);
     expect(store.running!.jobTitle, 'Twee');
+    await stop(t);
+  });
+
+  testWidgets('wijziging verschijnt zonder het scherm te verversen', (t) async {
+    await start(t, home: const Scaffold(body: ChangesCard()));
+    expect(find.text('Gezien'), findsNothing);
+    final d = DateTime.now().add(const Duration(days: 2));
+    await act(
+        t,
+        () => Hive.box('sync').put('jobChanges', [
+              JobChange(
+                      jobKey: 'x',
+                      calId: 'c',
+                      title: 'Gala',
+                      from: JobSnapshot(d, d.add(const Duration(hours: 8)), ''),
+                      to: null,
+                      at: d)
+                  .toMap()
+            ]));
+    store.refresh();
+    await settle(t);
+    expect(find.text('Gala'), findsOneWidget);
+    await t.tap(find.text('Gezien'));
+    await settle(t);
+    expect(find.text('Gala'), findsNothing);
     await stop(t);
   });
 

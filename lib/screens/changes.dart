@@ -8,8 +8,12 @@ import 'job_detail.dart';
 class ChangesCard extends StatelessWidget {
   const ChangesCard({super.key});
 
+  // Luistert zelf naar de opslag: als const-widget wordt hij anders niet
+  // opnieuw opgebouwd als er een wijziging binnenkomt.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => StoreBuilder(builder: _card);
+
+  Widget _card(BuildContext context) {
     final changes = store.jobChanges;
     if (changes.isEmpty) return const SizedBox.shrink();
     final primary = Theme.of(context).colorScheme.primary;
