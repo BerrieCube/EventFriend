@@ -18,6 +18,7 @@ import 'background.dart' show eventFriendAction, noteFriendAction;
 import 'format.dart';
 import 'note_text.dart';
 import 'store.dart';
+import 'updates.dart';
 
 class DeviceIntegration {
   final _notifications = FlutterLocalNotificationsPlugin();
@@ -136,6 +137,7 @@ class DeviceIntegration {
     if (!isNoteFriend) await _refreshReminders();
     await _refreshNoteReminders(notes);
     if (!isNoteFriend) await _refreshJobChanges();
+    await _refreshUpdate();
     await _refreshWidgets(notes);
   }
 
@@ -407,6 +409,33 @@ class DeviceIntegration {
     if (keep.length != planned.length || !planned.containsAll(keep)) {
       await store.setPlannedReminders(keep);
     }
+  }
+
+  /// Eén stille melding per nieuwe versie.
+  Future<void> _refreshUpdate() async {
+    if (!_ready) return;
+    final u = availableUpdate;
+    if (u == null ||
+        store.updateNotified == u.version ||
+        store.updateDismissed == u.version) {
+      return;
+    }
+    await store.setUpdateNotified(u.version);
+    await _notifications.show(
+      id: stableId('update'),
+      title: '$appName ${u.version} staat klaar',
+      body: 'Tik om hem te downloaden.',
+      payload: 'update',
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'updates',
+          'Nieuwe versies',
+          channelDescription: 'Als er een nieuwe versie van de app klaarstaat',
+          importance: Importance.low,
+          priority: Priority.low,
+        ),
+      ),
+    );
   }
 
   /// Eén melding per gewijzigde of vervallen klus.

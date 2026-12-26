@@ -20,6 +20,8 @@ import 'common.dart';
 import 'job_detail.dart';
 import 'media.dart';
 import 'reminders.dart';
+import 'update_card.dart';
+import 'web_extras.dart';
 
 const _cardColor = Color(0xFF1B1C1F);
 const _line = Color(0xFF2E2F33);
@@ -110,20 +112,25 @@ Future<void> editNote(BuildContext context,
       space: space,
       checklist: checklist,
       photo: photo);
+  final path =
+      note == null ? '/notities' : '/notitie/${Uri.encodeComponent(note.id)}';
   if (MediaQuery.sizeOf(context).width >= 800) {
-    return showDialog(
-      context: context,
-      builder: (c) => Dialog(
-        clipBehavior: Clip.antiAlias,
-        insetPadding: const EdgeInsets.all(24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680, maxHeight: 760),
-          child: editor,
-        ),
-      ),
-    );
+    return withWebPath(
+        path,
+        showDialog(
+          context: context,
+          builder: (c) => Dialog(
+            clipBehavior: Clip.antiAlias,
+            insetPadding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680, maxHeight: 760),
+              child: editor,
+            ),
+          ),
+        ));
   }
-  return Navigator.of(context).push(MaterialPageRoute(builder: (_) => editor));
+  return withWebPath(path,
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => editor)));
 }
 
 // ============================================================ Editor
@@ -228,6 +235,7 @@ class _NoteEditorState extends State<_NoteEditor> {
         : {...widget.note!.toMap(), 'tags': List.of(widget.note!.tags)};
     _openedContent = _content;
     _title.addListener(_touch);
+    HardwareKeyboard.instance.addHandler(_onKey);
     _life = AppLifecycleListener(onInactive: _flush, onHide: _onHide);
     _locked = widget.note != null && _isPrivate && !privateUnlocked;
     device.setPrivate(this, _isPrivate);
@@ -259,6 +267,21 @@ class _NoteEditorState extends State<_NoteEditor> {
     }
   }
 
+  /// Ctrl+Enter (of Cmd+Enter): opslaan en sluiten. Vóór het tekstvak langs,
+  /// want dat maakt er anders een nieuwe regel van.
+  bool _onKey(KeyEvent e) {
+    final k = HardwareKeyboard.instance;
+    if (e is! KeyDownEvent ||
+        e.logicalKey != LogicalKeyboardKey.enter ||
+        !(k.isControlPressed || k.isMetaPressed) ||
+        !mounted ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return false;
+    }
+    _save();
+    return true;
+  }
+
   void _flush() {
     if (_saved || _deleted) return;
     _write().catchError((Object e) => debugPrint('Bewaren mislukt: $e'));
@@ -285,6 +308,7 @@ class _NoteEditorState extends State<_NoteEditor> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
     _autosave?.cancel();
     _life.dispose();
     // Gesloten zonder op terug te drukken (bijvoorbeeld door een melding).
@@ -1023,313 +1047,341 @@ class _NoteEditorState extends State<_NoteEditor> {
       );
     }
     return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _save();
-      },
-      child: Scaffold(
-        backgroundColor: _cardColor,
-        appBar: AppBar(
-          backgroundColor: _cardColor,
-          leading: IconButton(
-              tooltip: 'Opslaan en sluiten',
-              icon: const Icon(Icons.arrow_back),
-              onPressed: _save),
-          titleSpacing: 0,
-          title: ValueListenableBuilder(
-            valueListenable: _status,
-            builder: (context, v, _) => Row(children: [
-              if (v == true) ...const [
-                Icon(Icons.check, size: 16, color: Color(0xFF4CAF7A)),
-                SizedBox(width: 4),
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _save();
+        },
+        child: FileTarget(
+          label: 'Loslaten om in de notitie te zetten',
+          onFiles: (files) async {
+            final images = files.where((f) => isImageFile(f.$1)).toList();
+            if (images.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                  content: Text('In een notitie passen alleen afbeeldingen.')));
+              return;
+            }
+            for (final (_, bytes) in withinLimit(context, images, 15)) {
+              await store.addPhoto('note:$_id', bytes);
+            }
+            if (mounted) setState(() {});
+          },
+          child: Scaffold(
+            backgroundColor: _cardColor,
+            appBar: AppBar(
+              backgroundColor: _cardColor,
+              leading: IconButton(
+                  tooltip: 'Opslaan en sluiten',
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: _save),
+              titleSpacing: 0,
+              title: ValueListenableBuilder(
+                valueListenable: _status,
+                builder: (context, v, _) => Row(children: [
+                  if (v == true) ...const [
+                    Icon(Icons.check, size: 16, color: Color(0xFF4CAF7A)),
+                    SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                        switch (v) {
+                          true => 'Opgeslagen',
+                          false => 'Bezig…',
+                          null => updated == null
+                              ? ''
+                              : sameDay(updated, DateTime.now())
+                                  ? 'Bewerkt ${hm(updated)}'
+                                  : 'Bewerkt ${dateShort(updated)}',
+                        },
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 13,
+                            color:
+                                v == true ? const Color(0xFF4CAF7A) : muted)),
+                  ),
+                ]),
+              ),
+              actions: [
+                IconButton(
+                  tooltip: _pinned ? 'Losmaken' : 'Vastzetten',
+                  icon:
+                      Icon(_pinned ? Icons.push_pin : Icons.push_pin_outlined),
+                  onPressed: () => setState(() {
+                    _pinned = !_pinned;
+                    if (_pinned) _archived = false;
+                  }),
+                ),
+                IconButton(
+                  tooltip: 'Herinnering',
+                  icon: Icon(
+                      remind == null
+                          ? Icons.notification_add_outlined
+                          : Icons.notifications_active,
+                      color: remind == null ? null : primary),
+                  onPressed: _pickReminder,
+                ),
+                IconButton(
+                  tooltip: _archived ? 'Uit archief halen' : 'Archiveren',
+                  icon: Icon(_archived
+                      ? Icons.unarchive_outlined
+                      : Icons.archive_outlined),
+                  onPressed: () {
+                    final was = _archived;
+                    setState(() {
+                      _archived = !_archived;
+                      if (_archived) _pinned = false;
+                    });
+                    _save(
+                        after: SnackBar(
+                            content: Text(was
+                                ? 'Notitie uit archief gehaald'
+                                : 'Notitie gearchiveerd')));
+                  },
+                ),
               ],
-              Flexible(
-                child: Text(
-                    switch (v) {
-                      true => 'Opgeslagen',
-                      false => 'Bezig…',
-                      null => updated == null
-                          ? ''
-                          : sameDay(updated, DateTime.now())
-                              ? 'Bewerkt ${hm(updated)}'
-                              : 'Bewerkt ${dateShort(updated)}',
-                    },
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 13,
-                        color: v == true ? const Color(0xFF4CAF7A) : muted)),
+            ),
+            body: Column(children: [
+              Expanded(
+                child: ListView(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  children: [
+                    if (images.isNotEmpty) ...[
+                      _ImageStrip(
+                          images: images, onChanged: () => setState(() {})),
+                      const SizedBox(height: 8),
+                    ],
+                    TextField(
+                      controller: _title,
+                      textCapitalization: TextCapitalization.sentences,
+                      style: const TextStyle(
+                          fontSize: 22, fontWeight: FontWeight.w600),
+                      decoration: const InputDecoration(
+                        hintText: 'Titel',
+                        filled: false,
+                        border: InputBorder.none,
+                      ),
+                    ),
+                    Builder(
+                        builder: (context) => QuillEditor(
+                              controller: _quill,
+                              focusNode: _focus,
+                              scrollController: _editorScroll,
+                              config: QuillEditorConfig(
+                                // Checklist: sleepicoon + vinkje vóór elk item (zoals Keep).
+                                customStyles: _editorStyles ??= DefaultStyles(
+                                  lists: DefaultStyles.getInstance(context)
+                                      .lists!
+                                      .copyWith(
+                                          indentWidthBuilder: _indentWidth),
+                                ),
+                                // ignore: experimental_member_use
+                                customLeadingBlockBuilder: _leading,
+                                autoFocus: widget.note == null && !widget.photo,
+                                scrollable: false,
+                                expands: false,
+                                padding: EdgeInsets.zero,
+                                minHeight: 160,
+                              ),
+                            )),
+                    if (_checked.isNotEmpty) ...[
+                      const Divider(color: _line, height: 20),
+                      InkWell(
+                        onTap: () =>
+                            setState(() => _showChecked = !_showChecked),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(children: [
+                            Icon(_showChecked
+                                ? Icons.expand_less
+                                : Icons.expand_more),
+                            const SizedBox(width: 6),
+                            Text(
+                                _checked.length == 1
+                                    ? '1 afgevinkt item'
+                                    : '${_checked.length} afgevinkte items',
+                                style: const TextStyle(color: muted)),
+                          ]),
+                        ),
+                      ),
+                      if (_showChecked) ...[
+                        for (var i = 0; i < _checked.length; i++)
+                          Row(children: [
+                            SizedBox(width: 24.0 * _checked[i].indent),
+                            Checkbox(
+                              value: true,
+                              visualDensity: VisualDensity.compact,
+                              onChanged: (_) => _uncheck(i),
+                            ),
+                            Expanded(
+                              child: Text(_checked[i].plain,
+                                  style: const TextStyle(
+                                      color: muted,
+                                      decoration: TextDecoration.lineThrough)),
+                            ),
+                          ]),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: _deleteChecked,
+                            icon: const Icon(Icons.delete_sweep_outlined,
+                                size: 18),
+                            label: const Text('Afgevinkte items verwijderen'),
+                          ),
+                        ),
+                      ],
+                    ],
+                    const SizedBox(height: 12),
+                    Wrap(spacing: 6, runSpacing: 6, children: [
+                      if (remind != null)
+                        InputChip(
+                          avatar: Icon(Icons.notifications_active_outlined,
+                              size: 16,
+                              color: remind.isAfter(DateTime.now())
+                                  ? primary
+                                  : muted),
+                          label: Text(remind.isAfter(DateTime.now())
+                              ? reminderText(remind)
+                              : 'was ${reminderText(remind)}'),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _pickReminder,
+                          onDeleted: () async {
+                            await store.setReminder(_id, null);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                      if (job != null && !isNoteFriend)
+                        ActionChip(
+                          avatar:
+                              Icon(Icons.event_note, size: 16, color: primary),
+                          label:
+                              Text('${store.clientName(job)} · ${job.title}'),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => openJob(context, job.key),
+                        )
+                      else if (_jobKey != null && _jobTitle != null)
+                        // NoteFriend: alleen de klusnaam, de klus staat in EventFriend.
+                        ActionChip(
+                          tooltip: 'Openen in EventFriend',
+                          onPressed: () => openInEventFriend(context, _jobKey!),
+                          avatar:
+                              Icon(Icons.event_note, size: 16, color: primary),
+                          label: Text(_jobTitle!),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      if (_jobKey == null && store.notesSpace == 'all')
+                        Chip(
+                          label: Text(store.spaceName(_space)),
+                          visualDensity: VisualDensity.compact,
+                          side: BorderSide(color: spaceColor(_space)),
+                        ),
+                      for (final t in _tags)
+                        InputChip(
+                          label: Text(t),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _editTags,
+                          onDeleted: () => setState(() => _tags.remove(t)),
+                        ),
+                    ]),
+                  ],
+                ),
+              ),
+              if (_format)
+                QuillSimpleToolbar(
+                  controller: _quill,
+                  config: const QuillSimpleToolbarConfig(
+                    multiRowsDisplay: false,
+                    showDividers: false,
+                    showFontFamily: false,
+                    showFontSize: false,
+                    showSmallButton: false,
+                    showStrikeThrough: false,
+                    showInlineCode: false,
+                    showColorButton: false,
+                    showBackgroundColorButton: false,
+                    showClearFormat: false,
+                    showAlignmentButtons: false,
+                    showHeaderStyle: false,
+                    showCodeBlock: false,
+                    showQuote: false,
+                    showIndent: false,
+                    showLink: false,
+                    showSearchButton: false,
+                    showSubscript: false,
+                    showSuperscript: false,
+                    showUndo: false,
+                    showRedo: false,
+                  ),
+                ),
+              SafeArea(
+                top: false,
+                child: Container(
+                  decoration: const BoxDecoration(
+                      border: Border(top: BorderSide(color: _line))),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: IconButtonTheme(
+                    data: const IconButtonThemeData(
+                        style:
+                            ButtonStyle(visualDensity: VisualDensity.compact)),
+                    child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          IconButton(
+                              tooltip: 'Afbeelding toevoegen',
+                              icon: const Icon(Icons.add_box_outlined),
+                              onPressed: _addImage),
+                          IconButton(
+                              tooltip: 'Opmaak',
+                              isSelected: _format,
+                              icon: const Icon(Icons.text_format),
+                              onPressed: () =>
+                                  setState(() => _format = !_format)),
+                          IconButton(
+                              tooltip: 'Inspringen (sub-item)',
+                              icon: const Icon(Icons.format_indent_increase),
+                              onPressed: () => _quill.indentSelection(true)),
+                          IconButton(
+                              tooltip: 'Terug inspringen',
+                              icon: const Icon(Icons.format_indent_decrease),
+                              onPressed: () => _quill.indentSelection(false)),
+                          IconButton(
+                              tooltip: 'Checklist',
+                              icon: const Icon(Icons.check_box_outlined),
+                              onPressed: () {
+                                final isList = _quill
+                                        .getSelectionStyle()
+                                        .attributes['list']
+                                        ?.value !=
+                                    null;
+                                _quill.formatSelection(isList
+                                    ? Attribute.clone(Attribute.unchecked, null)
+                                    : Attribute.unchecked);
+                              }),
+                          ListenableBuilder(
+                            listenable: _quill,
+                            builder: (_, __) => Row(children: [
+                              IconButton(
+                                  tooltip: 'Ongedaan maken',
+                                  icon: const Icon(Icons.undo),
+                                  onPressed:
+                                      _quill.hasUndo ? _quill.undo : null),
+                              IconButton(
+                                  tooltip: 'Opnieuw',
+                                  icon: const Icon(Icons.redo),
+                                  onPressed:
+                                      _quill.hasRedo ? _quill.redo : null),
+                            ]),
+                          ),
+                          IconButton(
+                              tooltip: 'Meer',
+                              icon: const Icon(Icons.more_vert),
+                              onPressed: _more),
+                        ]),
+                  ),
+                ),
               ),
             ]),
           ),
-          actions: [
-            IconButton(
-              tooltip: _pinned ? 'Losmaken' : 'Vastzetten',
-              icon: Icon(_pinned ? Icons.push_pin : Icons.push_pin_outlined),
-              onPressed: () => setState(() {
-                _pinned = !_pinned;
-                if (_pinned) _archived = false;
-              }),
-            ),
-            IconButton(
-              tooltip: 'Herinnering',
-              icon: Icon(
-                  remind == null
-                      ? Icons.notification_add_outlined
-                      : Icons.notifications_active,
-                  color: remind == null ? null : primary),
-              onPressed: _pickReminder,
-            ),
-            IconButton(
-              tooltip: _archived ? 'Uit archief halen' : 'Archiveren',
-              icon: Icon(_archived
-                  ? Icons.unarchive_outlined
-                  : Icons.archive_outlined),
-              onPressed: () {
-                final was = _archived;
-                setState(() {
-                  _archived = !_archived;
-                  if (_archived) _pinned = false;
-                });
-                _save(
-                    after: SnackBar(
-                        content: Text(was
-                            ? 'Notitie uit archief gehaald'
-                            : 'Notitie gearchiveerd')));
-              },
-            ),
-          ],
-        ),
-        body: Column(children: [
-          Expanded(
-            child: ListView(
-              controller: _scroll,
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              children: [
-                if (images.isNotEmpty) ...[
-                  _ImageStrip(images: images, onChanged: () => setState(() {})),
-                  const SizedBox(height: 8),
-                ],
-                TextField(
-                  controller: _title,
-                  textCapitalization: TextCapitalization.sentences,
-                  style: const TextStyle(
-                      fontSize: 22, fontWeight: FontWeight.w600),
-                  decoration: const InputDecoration(
-                    hintText: 'Titel',
-                    filled: false,
-                    border: InputBorder.none,
-                  ),
-                ),
-                Builder(
-                    builder: (context) => QuillEditor(
-                          controller: _quill,
-                          focusNode: _focus,
-                          scrollController: _editorScroll,
-                          config: QuillEditorConfig(
-                            // Checklist: sleepicoon + vinkje vóór elk item (zoals Keep).
-                            customStyles: _editorStyles ??= DefaultStyles(
-                              lists: DefaultStyles.getInstance(context)
-                                  .lists!
-                                  .copyWith(indentWidthBuilder: _indentWidth),
-                            ),
-                            // ignore: experimental_member_use
-                            customLeadingBlockBuilder: _leading,
-                            autoFocus: widget.note == null && !widget.photo,
-                            scrollable: false,
-                            expands: false,
-                            padding: EdgeInsets.zero,
-                            minHeight: 160,
-                          ),
-                        )),
-                if (_checked.isNotEmpty) ...[
-                  const Divider(color: _line, height: 20),
-                  InkWell(
-                    onTap: () => setState(() => _showChecked = !_showChecked),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(children: [
-                        Icon(_showChecked
-                            ? Icons.expand_less
-                            : Icons.expand_more),
-                        const SizedBox(width: 6),
-                        Text(
-                            _checked.length == 1
-                                ? '1 afgevinkt item'
-                                : '${_checked.length} afgevinkte items',
-                            style: const TextStyle(color: muted)),
-                      ]),
-                    ),
-                  ),
-                  if (_showChecked) ...[
-                    for (var i = 0; i < _checked.length; i++)
-                      Row(children: [
-                        SizedBox(width: 24.0 * _checked[i].indent),
-                        Checkbox(
-                          value: true,
-                          visualDensity: VisualDensity.compact,
-                          onChanged: (_) => _uncheck(i),
-                        ),
-                        Expanded(
-                          child: Text(_checked[i].plain,
-                              style: const TextStyle(
-                                  color: muted,
-                                  decoration: TextDecoration.lineThrough)),
-                        ),
-                      ]),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        onPressed: _deleteChecked,
-                        icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-                        label: const Text('Afgevinkte items verwijderen'),
-                      ),
-                    ),
-                  ],
-                ],
-                const SizedBox(height: 12),
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  if (remind != null)
-                    InputChip(
-                      avatar: Icon(Icons.notifications_active_outlined,
-                          size: 16,
-                          color:
-                              remind.isAfter(DateTime.now()) ? primary : muted),
-                      label: Text(remind.isAfter(DateTime.now())
-                          ? reminderText(remind)
-                          : 'was ${reminderText(remind)}'),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: _pickReminder,
-                      onDeleted: () async {
-                        await store.setReminder(_id, null);
-                        if (mounted) setState(() {});
-                      },
-                    ),
-                  if (job != null && !isNoteFriend)
-                    ActionChip(
-                      avatar: Icon(Icons.event_note, size: 16, color: primary),
-                      label: Text('${store.clientName(job)} · ${job.title}'),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => openJob(context, job.key),
-                    )
-                  else if (_jobKey != null && _jobTitle != null)
-                    // NoteFriend: alleen de klusnaam, de klus staat in EventFriend.
-                    ActionChip(
-                      tooltip: 'Openen in EventFriend',
-                      onPressed: () => openInEventFriend(context, _jobKey!),
-                      avatar: Icon(Icons.event_note, size: 16, color: primary),
-                      label: Text(_jobTitle!),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  if (_jobKey == null && store.notesSpace == 'all')
-                    Chip(
-                      label: Text(store.spaceName(_space)),
-                      visualDensity: VisualDensity.compact,
-                      side: BorderSide(color: spaceColor(_space)),
-                    ),
-                  for (final t in _tags)
-                    InputChip(
-                      label: Text(t),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: _editTags,
-                      onDeleted: () => setState(() => _tags.remove(t)),
-                    ),
-                ]),
-              ],
-            ),
-          ),
-          if (_format)
-            QuillSimpleToolbar(
-              controller: _quill,
-              config: const QuillSimpleToolbarConfig(
-                multiRowsDisplay: false,
-                showDividers: false,
-                showFontFamily: false,
-                showFontSize: false,
-                showSmallButton: false,
-                showStrikeThrough: false,
-                showInlineCode: false,
-                showColorButton: false,
-                showBackgroundColorButton: false,
-                showClearFormat: false,
-                showAlignmentButtons: false,
-                showHeaderStyle: false,
-                showCodeBlock: false,
-                showQuote: false,
-                showIndent: false,
-                showLink: false,
-                showSearchButton: false,
-                showSubscript: false,
-                showSuperscript: false,
-                showUndo: false,
-                showRedo: false,
-              ),
-            ),
-          SafeArea(
-            top: false,
-            child: Container(
-              decoration: const BoxDecoration(
-                  border: Border(top: BorderSide(color: _line))),
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: IconButtonTheme(
-                data: const IconButtonThemeData(
-                    style: ButtonStyle(visualDensity: VisualDensity.compact)),
-                child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      IconButton(
-                          tooltip: 'Afbeelding toevoegen',
-                          icon: const Icon(Icons.add_box_outlined),
-                          onPressed: _addImage),
-                      IconButton(
-                          tooltip: 'Opmaak',
-                          isSelected: _format,
-                          icon: const Icon(Icons.text_format),
-                          onPressed: () => setState(() => _format = !_format)),
-                      IconButton(
-                          tooltip: 'Inspringen (sub-item)',
-                          icon: const Icon(Icons.format_indent_increase),
-                          onPressed: () => _quill.indentSelection(true)),
-                      IconButton(
-                          tooltip: 'Terug inspringen',
-                          icon: const Icon(Icons.format_indent_decrease),
-                          onPressed: () => _quill.indentSelection(false)),
-                      IconButton(
-                          tooltip: 'Checklist',
-                          icon: const Icon(Icons.check_box_outlined),
-                          onPressed: () {
-                            final isList = _quill
-                                    .getSelectionStyle()
-                                    .attributes['list']
-                                    ?.value !=
-                                null;
-                            _quill.formatSelection(isList
-                                ? Attribute.clone(Attribute.unchecked, null)
-                                : Attribute.unchecked);
-                          }),
-                      ListenableBuilder(
-                        listenable: _quill,
-                        builder: (_, __) => Row(children: [
-                          IconButton(
-                              tooltip: 'Ongedaan maken',
-                              icon: const Icon(Icons.undo),
-                              onPressed: _quill.hasUndo ? _quill.undo : null),
-                          IconButton(
-                              tooltip: 'Opnieuw',
-                              icon: const Icon(Icons.redo),
-                              onPressed: _quill.hasRedo ? _quill.redo : null),
-                        ]),
-                      ),
-                      IconButton(
-                          tooltip: 'Meer',
-                          icon: const Icon(Icons.more_vert),
-                          onPressed: _more),
-                    ]),
-              ),
-            ),
-          ),
-        ]),
-      ),
-    );
+        ));
   }
 }
 
@@ -1549,6 +1601,7 @@ class NotesScreen extends StatefulWidget {
 class _NotesScreenState extends State<NotesScreen> {
   final _scaffold = GlobalKey<ScaffoldState>();
   final _search = TextEditingController();
+  final _searchFocus = FocusNode();
   late final AppLifecycleListener _life;
   String _q = '';
   String _view = 'notes';
@@ -1578,6 +1631,7 @@ class _NotesScreenState extends State<NotesScreen> {
     device.setPrivate(this, false);
     tabBack.remove('notes');
     _search.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -1887,18 +1941,28 @@ class _NotesScreenState extends State<NotesScreen> {
           _view != 'archive' &&
           !_selecting &&
           _space != 'jobs'; // klusnotities maak je bij de klus
-      return Scaffold(
-        key: _scaffold,
-        drawer: wide ? null : Drawer(backgroundColor: _cardColor, child: menu),
-        bottomNavigationBar:
-            !wide && canCreate ? _CreateBar(onTap: _new, bottom: true) : null,
-        body: SafeArea(
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (wide) SizedBox(width: 260, child: menu),
-            Expanded(child: _content(wide, canCreate)),
-          ]),
-        ),
-      );
+      return PlainShortcuts(
+          keys: {
+            if (visible) ...{
+              LogicalKeyboardKey.slash: _searchFocus.requestFocus,
+              if (canCreate) LogicalKeyboardKey.keyN: _new,
+            },
+          },
+          child: Scaffold(
+            key: _scaffold,
+            drawer:
+                wide ? null : Drawer(backgroundColor: _cardColor, child: menu),
+            bottomNavigationBar: !wide && canCreate
+                ? _CreateBar(onTap: _new, bottom: true)
+                : null,
+            body: SafeArea(
+              child:
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (wide) SizedBox(width: 260, child: menu),
+                Expanded(child: _content(wide, canCreate)),
+              ]),
+            ),
+          ));
     });
   }
 
@@ -1948,6 +2012,8 @@ class _NotesScreenState extends State<NotesScreen> {
             padding: const EdgeInsets.only(bottom: 24),
             children: [
               _topBar(wide),
+              if (isNoteFriend)
+                const UpdateCard(padding: EdgeInsets.fromLTRB(12, 4, 12, 4)),
               if (wide && canCreate)
                 Center(
                   child: ConstrainedBox(
@@ -2105,6 +2171,7 @@ class _NotesScreenState extends State<NotesScreen> {
             Expanded(
               child: TextField(
                 controller: _search,
+                focusNode: _searchFocus,
                 decoration: InputDecoration(
                   hintText: _view == 'notes'
                       ? 'Zoeken in alle notities'

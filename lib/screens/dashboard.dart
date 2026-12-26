@@ -23,6 +23,7 @@ import 'places.dart';
 import 'overview.dart';
 import 'search.dart';
 import 'tools.dart';
+import 'update_card.dart';
 
 /// Een blok op het dashboard.
 class DashItem {
@@ -290,6 +291,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           '${dateLong(DateTime.now())} · week ${isoWeek(DateTime.now())}',
                           style: const TextStyle(color: muted)),
                     ),
+                    const UpdateCard(),
                     const ChangesCard(),
                     if (store.calendars.isEmpty)
                       Padding(

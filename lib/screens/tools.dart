@@ -10,8 +10,11 @@ import '../store.dart';
 import 'apps.dart';
 import 'clock.dart';
 import 'common.dart';
+import 'contacts.dart';
 import 'docs.dart';
 import 'power_sheet.dart';
+import 'search.dart';
+import 'year.dart';
 
 class ToolsScreen extends StatelessWidget {
   const ToolsScreen({super.key});
@@ -31,6 +34,7 @@ class ToolsScreen extends StatelessWidget {
           icon: const Icon(Icons.add_to_home_screen),
           onPressed: () => addAppOrLink(context),
         ),
+        const SearchAction(),
         const SettingsAction(),
       ]),
       body: StoreBuilder(builder: (context) {
@@ -69,6 +73,26 @@ class ToolsScreen extends StatelessWidget {
                       label: 'ShowFriend',
                       onTap: () => launchUrl(showFriendUrl(web: kIsWeb),
                           mode: LaunchMode.externalApplication),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                    child: _BigTile(
+                      icon: Icons.people_outline,
+                      label: 'Contacten',
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const ContactsScreen())),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _BigTile(
+                      icon: Icons.bar_chart,
+                      label: 'Jaaroverzicht',
+                      onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const YearScreen())),
                     ),
                   ),
                 ]),

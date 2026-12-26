@@ -2,12 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:eventfriend/background.dart';
+import 'package:eventfriend/calc/defs.dart';
 import 'package:eventfriend/contacts.dart';
 import 'package:eventfriend/route.dart';
 import 'package:eventfriend/screens/notes.dart' show privateUnlocked;
 import 'package:eventfriend/screens/search.dart';
 import 'package:eventfriend/store.dart';
 import 'package:eventfriend/travel.dart';
+import 'package:eventfriend/updates.dart';
+import 'package:eventfriend/year.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
@@ -172,6 +175,99 @@ void main() {
       // Andere plek gekozen: oude reistijd telt niet meer.
       await store.setPlace('Kromhouthal', const Place('K2', 51.4, 5.4));
       expect(departureFor(j), isNull);
+    });
+  });
+
+  group('jaaroverzicht', () {
+    test('geklokt gaat voor gepland, per maand en opdrachtgever', () async {
+      await calendar('1', 'LichtWerk');
+      await calendar('2', 'Podium');
+      final a = await job('1|a', 'A'), b = await job('2|b', 'B & <C>', day: 2);
+      await store.saveEntry(TimeEntry(
+          id: 'u',
+          start: a.start,
+          end: a.start.add(const Duration(hours: 10)),
+          pauseMin: 30,
+          jobKey: a.key));
+      await store.saveEntry(TimeEntry(
+          id: 'los',
+          start: DateTime(2026, 3, 1, 9),
+          end: DateTime(2026, 3, 1, 11)));
+      await store.saveMeta(JobMeta(id: b.key, km: 84.5, parking: 24, costs: 6));
+      final y = yearOverview(2026);
+      expect(y.total.jobs, 2);
+      expect(y.total.hours, const Duration(hours: 17, minutes: 30));
+      expect(y.total.planned, const Duration(hours: 8));
+      expect(y.loose, const Duration(hours: 2));
+      expect(y.months[4].jobs, 2);
+      expect([y.clients['Podium']!.km, y.clients['Podium']!.costs], [84.5, 30]);
+      expect(y.clients.keys.first, 'LichtWerk', reason: 'meeste uren eerst');
+      expect(yearOverview(2025).total.jobs, 0);
+      final out = Platform.environment['XLSX_UIT'];
+      if (out != null) File(out).writeAsBytesSync(yearXlsx(y));
+      expect(yearXlsx(y).length, greaterThan(1000));
+    });
+  });
+
+  group('nieuwe versie', () {
+    Map rel(String tag, {bool apk = true, bool draft = false}) => {
+          'tag_name': tag,
+          'draft': draft,
+          'assets': [
+            {'name': apk ? 'EventFriend.apk' : 'iets.txt'}
+          ]
+        };
+    test('alleen melden wat nieuwer en compleet is', () {
+      expect(parseRelease(rel('v0.1.26'), '0.1.25')!.version, '0.1.26');
+      expect(parseRelease(rel('v0.1.100'), '0.1.99'), isNotNull);
+      expect(parseRelease(rel('v0.1.25'), '0.1.25'), isNull);
+      expect(parseRelease(rel('v0.1.24'), '0.1.25'), isNull);
+      expect(parseRelease(rel('v0.1.26', apk: false), '0.1.25'), isNull);
+      expect(parseRelease(rel('v0.1.26', draft: true), '0.1.25'), isNull);
+      expect(parseRelease(rel('v0.1.26'), 'ontwikkelversie'), isNull);
+      expect(parseRelease({'message': 'rate limit'}, '0.1.25'), isNull);
+    });
+  });
+
+  group('nieuwe rekentools', () {
+    Map<String, String> run(String id, Map<String, double> n,
+        [Map<String, String> c = const {}]) {
+      final o = calculators.firstWhere((x) => x.id == id).computeWith(n, c);
+      return o.error != null
+          ? {'fout': o.error!}
+          : {for (final r in o.results) r.label: r.value};
+    }
+
+    test('LED-poorten', () {
+      // 192 x 192 = 36.864 px; 650.000 / 36.864 = 17 panelen; 5 kolommen van 3.
+      var r = run('ledports', {});
+      expect([r['Poorten nodig'], r['Panelen per poort']],
+          ['2', '15 (5 kolommen)']);
+      r = run('ledports', {}, {'run': 'free'});
+      expect(r['Poorten nodig'], '2');
+      // 10 bit, 120 Hz: 260.000 px, 7 panelen, 2 kolommen.
+      r = run('ledports', {'hz': 120}, {'bits': '10'});
+      expect([r['Poorten nodig'], r['Panelen per poort']],
+          ['3', '6 (2 kolommen)']);
+      // Hele kolom past niet: losse verdeling.
+      r = run('ledports', {'rows': 20});
+      expect(r['Poorten nodig'], '8'); // 120 / 17
+      expect(run('ledports', {'pxw': 2000, 'pxh': 2000})['fout'], isNotNull);
+    });
+
+    test('stroomgroepen', () {
+      // 180 / (230 x 0,95) = 0,824 A; 12,8 A per groep = 15 apparaten.
+      final r = run('groups', {});
+      expect([r['Groepen nodig'], r['Per groep']], ['2', '9']);
+      expect(r['Fase L3'], '0,0 A');
+      final one = run('groups', {'n': 45, 'w': 1000, 'pf': 1}, {'ph': '3'});
+      expect(one['Groepen nodig'], '23'); // 4,35 A, 2 per groep
+      // 23 hele groepen over drie fasen: 16, 15 en 14 apparaten.
+      expect([one['Fase L1'], one['Fase L2'], one['Fase L3']],
+          ['69,6 A', '65,2 A', '60,9 A']);
+      expect(run('groups', {'w': 4000})['fout'], contains('per groep'));
+      expect(run('groups', {'n': 1, 'w': 2300, 'pf': 1, 'a': 10, 'pct': 100})[
+          'Groepen nodig'], '1', reason: 'precies vol mag');
     });
   });
 
