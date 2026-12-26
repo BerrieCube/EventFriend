@@ -1,4 +1,4 @@
-import { act, change, clockText, current, durText, face, newId, newShow, newTimer, parseDur, plan, running, settle } from './core.js';
+import { act, change, clockText, cornerText, current, durText, face, newId, newShow, newTimer, parseDur, plan, running, settle } from './core.js';
 import { live } from './config.js';
 import { newKeys, packKeys, Room, unpackKeys } from './net.js';
 import { qrSvg } from './qr.js';
@@ -109,7 +109,7 @@ function faceView() {
       ms.hidden = !m;
       if (m) { text(ms, m.text); ms.classList.toggle('flash', !!m.flash); ms.classList.toggle('long', m.text.length > 40); }
       tod.hidden = !s.clock || f.tone === 'black' || f.tone === 'clock';
-      text(tod, clockText(now));
+      text(tod, cornerText(s, now));
       bar.hidden = f.part == null;
       if (f.part != null) i.style.width = `${Math.min(100, Math.max(0, f.part * 100))}%`;
     },
@@ -338,15 +338,19 @@ function control(id) {
 
   function settings() {
     const err = h('p', { className: 'err small', role: 'alert' }), n = h('input', { value: s.name, maxLength: 80 }), b = h('input', { type: 'time', value: s.begin }),
-      warn = h('input', { value: durText(s.warn) }), crit = h('input', { value: durText(s.crit) }), [clock, clockL] = check('Kleine klok met de huidige tijd in beeld', s.clock);
+      warn = h('input', { value: durText(s.warn) }), crit = h('input', { value: durText(s.crit) }), 
+      pick = (value, options) => h('select', {}, options.map(([v, l]) => h('option', { value: v, selected: v === value }, l))),
+      big = pick(s.big ?? 'hms', [['hms', '14:30:05 (met seconden)'], ['hm', '14:30 (zonder seconden)']]),
+      corner = pick(s.clock === true ? 'hm' : s.clock || '', [['', 'Niet tonen'], ['hm', '14:30'], ['hms', '14:30:05']]);
     const save = () => {
       const w = parseDur(warn.value), k = parseDur(crit.value);
       if (w == null || k == null) { err.textContent = 'Vul tijden in als 2 of 0:30.'; return; }
-      apply((c) => { c.name = n.value.trim() || c.name; c.begin = b.value; c.warn = w; c.crit = k; c.clock = clock.checked; });
+      apply((c) => { c.name = n.value.trim() || c.name; c.begin = b.value; c.warn = w; c.crit = k; c.big = big.value; c.clock = corner.value; });
       d.close();
     };
-    const d = dialog('Instellingen van de show', h('form', { onsubmit: (e) => { e.preventDefault(); save(); } }, field('Naam', n), field('Geplande begintijd (voor het draaiboek)', b),
-      h('div', { className: 'two' }, field('Oranje vanaf (min:sec)', warn), field('Rood vanaf (min:sec)', crit)), clockL, err, h('button', { type: 'submit', hidden: true })),
+    const d = dialog('Instellingen van de show', h('form', { onsubmit: (e) => { e.preventDefault(); save(); } }, field('Naam', n), field('Geplande begintijd (dan zie je ook of je uitloopt)', b),
+      field('Knop "Huidige tijd" toont', big), field('Kleine klok in de hoek', corner),
+      h('div', { className: 'two' }, field('Oranje vanaf (min:sec)', warn), field('Rood vanaf (min:sec)', crit)), err, h('button', { type: 'submit', hidden: true })),
     (close) => [btn('Annuleren', close), btn('Opslaan', save, { cls: 'main' })]);
     d.dataset.form = '1';
   }
