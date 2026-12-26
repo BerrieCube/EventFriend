@@ -51,7 +51,10 @@ class JobChange {
     if (t == null) return 'Stond op ${span(from.start, from.end)}';
     final time = t.start != from.start || t.end != from.end;
     return [
-      if (time) '${span(from.start, from.end)} → ${span(t.start, t.end)}',
+      if (time)
+        sameDay(from.start, t.start) && sameDay(t.start, t.end)
+            ? '${span(from.start, from.end)} → ${hm(t.start)}–${hm(t.end)}'
+            : '${span(from.start, from.end)} → ${span(t.start, t.end)}',
       if (t.location.trim() != from.location.trim())
         'Locatie: ${from.location.trim().isEmpty ? 'geen' : from.location.trim()} → '
             '${t.location.trim().isEmpty ? 'geen' : t.location.trim()}',
