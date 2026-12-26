@@ -6,7 +6,7 @@
     "scope": ".",
     "display": "standalone",
     "background_color": "#0F1012",
-    "theme_color": "#EF9F27",
+    "theme_color": "#0F1012",
     "description": "NoteFriend - je notities van EventFriend als losse app.",
     "prefer_related_applications": false,
     "icons": [
