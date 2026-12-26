@@ -52,8 +52,7 @@ class _HoursScreenState extends State<HoursScreen> {
       body: StoreBuilder(builder: (context) {
         final entries = store.hours;
         final clock = ClockCard(
-            running: store.running,
-            todayJob: store.jobsOn(DateTime.now()).firstOrNull);
+            running: store.running);
         // Groeperen per week (maandag als start).
         final weeks = <DateTime, List<TimeEntry>>{};
         for (final e in entries) {
@@ -144,6 +143,25 @@ Future<void> editEntry(BuildContext context, {TimeEntry? entry}) async {
   final title = TextEditingController(text: e.jobTitle);
   final note = TextEditingController(text: e.note);
   String? error;
+  var overlapOk = false;
+  var jobKey = e.jobKey;
+
+  /// Klussen rond deze datum om uit te kiezen.
+  List<Job> choices() {
+    final l = store.billableJobs
+        .where((j) =>
+            j.start.isBefore(start.add(const Duration(days: 14))) &&
+            j.end.isAfter(start.subtract(const Duration(days: 31))))
+        .toList()
+      ..sort((a, b) => a.start
+          .difference(start)
+          .abs()
+          .compareTo(b.start.difference(start).abs()));
+    final cur = store.job(jobKey);
+    if (cur != null && !l.any((j) => j.key == cur.key)) l.insert(0, cur);
+    return l;
+  }
+
 
   Future<DateTime?> pick(BuildContext c, DateTime base) async {
     final d = await showDatePicker(
@@ -186,9 +204,36 @@ Future<void> editEntry(BuildContext context, {TimeEntry? entry}) async {
                 if (d != null) setS(() => end = d);
               },
             ),
-            TextField(
-                controller: title,
-                decoration: const InputDecoration(labelText: 'Klus')),
+            DropdownButtonFormField<String?>(
+              // Nieuwe keuzes als de datum verandert.
+              key: ValueKey(start),
+              initialValue: store.job(jobKey) == null ? null : jobKey,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Klus'),
+              items: [
+                const DropdownMenuItem(
+                    value: null, child: Text('Anders, zelf invullen')),
+                for (final j in choices())
+                  DropdownMenuItem(
+                      value: j.key,
+                      child: Text(
+                          '${dateShort(j.start)} · ${store.clientName(j)} · ${j.title}',
+                          overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (v) => setS(() {
+                // Van een klus naar "anders": naam niet laten staan.
+                if (v == null && title.text == store.job(jobKey)?.title) {
+                  title.clear();
+                }
+                jobKey = v;
+              }),
+            ),
+            if (store.job(jobKey) == null) ...[
+              const SizedBox(height: 8),
+              TextField(
+                  controller: title,
+                  decoration: const InputDecoration(labelText: 'Omschrijving')),
+            ],
             const SizedBox(height: 8),
             Row(children: [
               Expanded(
@@ -223,8 +268,16 @@ Future<void> editEntry(BuildContext context, {TimeEntry? entry}) async {
           if (entry != null)
             TextButton(
               onPressed: () {
+                final messenger = ScaffoldMessenger.of(context);
+                final old = TimeEntry.fromMap(entry.toMap());
                 store.deleteEntry(e.id);
                 Navigator.pop(c);
+                messenger.showSnackBar(SnackBar(
+                  persist: false,
+                  content: const Text('Uren verwijderd'),
+                  action: SnackBarAction(
+                      label: 'Ongedaan', onPressed: () => store.saveEntry(old)),
+                ));
               },
               child: const Text('Verwijderen'),
             ),
@@ -237,11 +290,30 @@ Future<void> editEntry(BuildContext context, {TimeEntry? entry}) async {
                 setS(() => error = 'Het einde moet na de start liggen.');
                 return;
               }
+              final p = parseAmount(pause.text), k = parseAmount(km.text);
+              if (p == null || k == null) {
+                setS(() => error = 'Vul bij pauze en kilometers een getal in.');
+                return;
+              }
+              final clash = store.overlapping(
+                  TimeEntry(id: e.id, start: start, end: end));
+              if (clash.isNotEmpty && !overlapOk) {
+                final o = clash.first;
+                overlapOk = true;
+                setS(() => error =
+                    'Je hebt al uren van ${dateShort(o.start)} ${hm(o.start)} tot '
+                        '${o.end == null ? 'nu' : hm(o.end!)}. Tik nog een keer op '
+                        'Opslaan als dit klopt.');
+                return;
+              }
+              final j = store.job(jobKey);
               e.start = start;
               e.end = end;
-              e.pauseMin = int.tryParse(pause.text.trim()) ?? 0;
-              e.km = parseNum(km.text) ?? 0;
-              e.jobTitle = title.text.trim();
+              e.pauseMin = p.round();
+              e.km = k;
+              // Klus niet (meer) op dit apparaat: koppeling laten staan.
+              e.jobKey = jobKey;
+              e.jobTitle = j?.title ?? title.text.trim();
               e.note = note.text.trim();
               store.saveEntry(e);
               Navigator.pop(c);
@@ -256,8 +328,7 @@ Future<void> editEntry(BuildContext context, {TimeEntry? entry}) async {
 
 class ClockCard extends StatelessWidget {
   final TimeEntry? running;
-  final Job? todayJob;
-  const ClockCard({required this.running, required this.todayJob});
+  const ClockCard({super.key, required this.running});
 
   @override
   Widget build(BuildContext context) {
@@ -266,7 +337,7 @@ class ClockCard extends StatelessWidget {
       return SizedBox(
         height: 56,
         child: FilledButton.icon(
-          onPressed: () => store.clockIn(job: todayJob),
+          onPressed: () => clockInFlow(context),
           icon: const Icon(Icons.login),
           label: const Text('Inklokken',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),

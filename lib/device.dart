@@ -78,9 +78,14 @@ class DeviceIntegration {
   /// Vraagt toestemming voor meldingen (Android 13+). Geeft false bij weigering.
   Future<bool> requestPermission() async {
     if (!supported) return false;
-    final android = _notifications.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
-    return await android?.requestNotificationsPermission() ?? true;
+    try {
+      final android = _notifications.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      return await android?.requestNotificationsPermission() ?? true;
+    } catch (e) {
+      debugPrint('Toestemming vragen mislukt: $e');
+      return false;
+    }
   }
 
   Future<void>? _refreshing;
@@ -107,6 +112,8 @@ class DeviceIntegration {
     final notes = await handlesNotes();
     await _refreshLockscreen(notes);
     if (!isNoteFriend) await _refreshReminders();
+    await _refreshNoteReminders(notes);
+    if (!isNoteFriend) await _refreshJobChanges();
     await _refreshWidgets(notes);
   }
 
@@ -277,6 +284,138 @@ class DeviceIntegration {
         await schedule(AndroidScheduleMode.inexactAllowWhileIdle);
       }
     }
+  }
+
+  /// Titel en tekst van een herinnering; privé achter pincode blijft geheim.
+  (String, String) _reminderText(Note n) {
+    if (n.space == 'private' && store.privatePin != null) {
+      return ('Herinnering', 'Notitie in ${store.spaceName('private')}');
+    }
+    final body = withoutChecked(n.text).trim();
+    final title = n.heading;
+    return (
+      title,
+      body == title
+          ? 'Herinnering'
+          : body.length > 500
+              ? '${body.substring(0, 500)}…'
+              : body
+    );
+  }
+
+  /// Herinneringen bij notities. [mine]: deze app verzorgt de notities.
+  Future<void> _refreshNoteReminders(bool mine) async {
+    if (!_ready) return;
+    NotificationDetails details(String body) => NotificationDetails(
+          android: AndroidNotificationDetails(
+            'note_reminder',
+            'Herinneringen bij notities',
+            channelDescription:
+                'Op het tijdstip dat je bij een notitie instelt',
+            importance: Importance.high,
+            priority: Priority.high,
+            category: AndroidNotificationCategory.reminder,
+            styleInformation: BigTextStyleInformation(body),
+          ),
+        );
+    final now = DateTime.now();
+    final due = <(Note, DateTime)>[
+      if (mine)
+        for (final n in store.notes)
+          if (store.reminderFor(n.id) case final DateTime at) (n, at)
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
+    final planned = store.plannedReminders;
+    String key(Note n, DateTime at) =>
+        '${n.id}|${at.toUtc().toIso8601String()}';
+
+    // Net gemist (bijvoorbeeld op de computer ingesteld en te laat
+    // binnengekomen): alsnog tonen, één keer.
+    final keep = <String>{};
+    for (final (n, at) in due.where((d) => !d.$2.isAfter(now))) {
+      final k = key(n, at);
+      keep.add(k);
+      if (planned.contains(k) ||
+          now.difference(at) > const Duration(hours: 12)) {
+        continue;
+      }
+      final (title, body) = _reminderText(n);
+      await _notifications.show(
+          id: stableId('nrem|$k'),
+          title: title,
+          body: body,
+          payload: 'note:${n.id}',
+          notificationDetails: details(body));
+    }
+
+    final want = {
+      for (final (n, at) in due.where((d) => d.$2.isAfter(now)).take(50))
+        stableId('nrem|${key(n, at)}'): (n, at)
+    };
+    final pending = {
+      for (final p in await _notifications.pendingNotificationRequests())
+        if ((p.payload ?? '').startsWith('note:')) p.id: p
+    };
+    for (final id in pending.keys) {
+      if (!want.containsKey(id)) await _notifications.cancel(id: id);
+    }
+    for (final e in want.entries) {
+      final (n, at) = e.value;
+      final (title, body) = _reminderText(n);
+      keep.add(key(n, at));
+      final p = pending[e.key];
+      if (p != null && p.title == title && p.body == body) continue;
+      Future<void> schedule(AndroidScheduleMode mode) =>
+          _notifications.zonedSchedule(
+              id: e.key,
+              title: title,
+              body: body,
+              payload: 'note:${n.id}',
+              scheduledDate: tz.TZDateTime.from(at, tz.UTC),
+              androidScheduleMode: mode,
+              notificationDetails: details(body));
+      try {
+        await schedule(AndroidScheduleMode.exactAllowWhileIdle);
+      } catch (_) {
+        await schedule(AndroidScheduleMode.inexactAllowWhileIdle);
+      }
+    }
+    if (keep.length != planned.length || !planned.containsAll(keep)) {
+      await store.setPlannedReminders(keep);
+    }
+  }
+
+  /// Eén melding per gewijzigde of vervallen klus.
+  Future<void> _refreshJobChanges() async {
+    if (!_ready) return;
+    final open = store.jobChanges.where((c) => !c.notified).toList();
+    if (open.isEmpty) return;
+    if (store.notifyChanges) {
+      for (final c in open) {
+        final body = [
+          if (store.calendar(c.calId) case final cal?) cal.name,
+          c.text
+        ].join('\n');
+        await _notifications.show(
+          id: stableId('chg|${c.jobKey}'),
+          title: c.heading,
+          body: body,
+          payload: c.cancelled ? 'changes' : 'job:${c.jobKey}',
+          notificationDetails: NotificationDetails(
+            android: AndroidNotificationDetails(
+              'job_changes',
+              'Wijzigingen in klussen',
+              channelDescription:
+                  'Als een tijd of locatie verandert, of een klus vervalt',
+              importance: Importance.high,
+              priority: Priority.high,
+              category: AndroidNotificationCategory.event,
+              styleInformation: BigTextStyleInformation(body),
+            ),
+          ),
+        );
+      }
+    }
+    await store.markNotified(open);
   }
 
   Future<void> _refreshWidgets(bool mine) async {

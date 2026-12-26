@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../pdf_theme.dart' show splitLinks;
+import '../contacts.dart';
+import '../format.dart';
 import 'places.dart' show resolvePlace;
 import '../app_mode.dart';
 import '../store.dart';
@@ -115,6 +117,73 @@ Future<void> _openWaze(String location) async {
   }
   await launchUrl(Uri.parse('https://waze.com/ul?$params'),
       mode: LaunchMode.externalApplication);
+}
+
+/// Belt de contactpersoon van een klus; bij meer nummers kies je eerst wie.
+Future<void> callJob(BuildContext context, Job job) async {
+  final contacts = job.contacts;
+  if (contacts.isEmpty) return;
+  if (contacts.length == 1) return callNumber(contacts.first.number);
+  final c = await showModalBottomSheet<Contact>(
+    context: context,
+    showDragHandle: true,
+    builder: (c) => SafeArea(
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final p in contacts)
+            ListTile(
+              leading: const Icon(Icons.phone_outlined),
+              title: Text(p.name.isEmpty ? p.number : p.name),
+              subtitle: p.name.isEmpty ? null : Text(p.number),
+              onTap: () => Navigator.pop(c, p),
+            ),
+        ]),
+      ),
+    ),
+  );
+  if (c != null) await callNumber(c.number);
+}
+
+/// Inklokken. Staan er vandaag meer klussen, dan kies je eerst welke.
+Future<bool> clockInFlow(BuildContext context) async {
+  final jobs =
+      store.jobsOn(DateTime.now()).where((j) => !store.isPersonal(j)).toList();
+  if (jobs.length < 2) {
+    await store.clockIn(job: jobs.firstOrNull);
+    return true;
+  }
+  final r = await showModalBottomSheet<(Job?,)>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (c) => SafeArea(
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('Voor welke klus klok je in?',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          ),
+          for (final j in jobs)
+            ListTile(
+              leading: const Icon(Icons.play_circle_outline),
+              title: Text(j.title),
+              subtitle: Text(
+                  '${store.clientName(j)} · ${hm(j.start)}–${hm(j.end)}'),
+              onTap: () => Navigator.pop(c, (j,)),
+            ),
+          ListTile(
+            leading: const Icon(Icons.schedule),
+            title: const Text('Zonder klus'),
+            onTap: () => Navigator.pop(c, (null,)),
+          ),
+        ]),
+      ),
+    ),
+  );
+  if (r == null) return false;
+  await store.clockIn(job: r.$1);
+  return true;
 }
 
 Future<void> callNumber(String number) =>

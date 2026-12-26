@@ -9,6 +9,7 @@ import '../format.dart';
 import '../note_text.dart';
 import '../store.dart';
 import 'apps.dart';
+import 'changes.dart';
 import 'clock.dart';
 import 'common.dart';
 import 'docs.dart';
@@ -273,6 +274,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           icon: const Icon(Icons.edit_outlined),
                           label: const Text('Bewerken')),
                     ),
+                  if (!_editing) const ChangesCard(),
                   Wrap(spacing: gap, runSpacing: gap, children: [
                     for (var i = 0; i < items.length; i++)
                       SizedBox(
@@ -658,7 +660,7 @@ class _JobBlock extends StatelessWidget {
       );
     }
     final docs = store.docsFor(j.key);
-    final phones = j.phoneNumbers;
+    final phones = j.contacts;
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
@@ -705,7 +707,7 @@ class _JobBlock extends StatelessWidget {
                               avatar:
                                   const Icon(Icons.phone_outlined, size: 16),
                               label: const Text('Bellen'),
-                              onPressed: () => callNumber(phones.first),
+                              onPressed: () => callJob(context, j),
                             ),
                         ]),
                       ),
@@ -758,15 +760,21 @@ class _ClockInBlockState extends State<_ClockInBlock> {
     final r = store.running;
     final primary = Theme.of(context).colorScheme.primary;
     if (r == null) {
-      final job = store.jobsOn(DateTime.now()).firstOrNull;
+      final jobs = store
+          .jobsOn(DateTime.now())
+          .where((j) => !store.isPersonal(j))
+          .toList();
       return _Tile(
         icon: Icons.play_circle_outline,
         title: 'Inklokken',
-        subtitle: job?.title ?? 'Zonder klus',
+        subtitle: switch (jobs) {
+          [] => 'Zonder klus',
+          [final j] => j.title,
+          _ => 'Kies uit ${jobs.length} klussen',
+        },
         color: primary.withValues(alpha: 0.16),
         onTap: () async {
-          await store.clockIn(job: job);
-          if (context.mounted) {
+          if (await clockInFlow(context) && context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text('Ingeklokt om ${hm(DateTime.now())}')));
           }

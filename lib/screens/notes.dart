@@ -16,6 +16,7 @@ import '../note_text.dart';
 import '../store.dart';
 import 'common.dart';
 import 'job_detail.dart';
+import 'reminders.dart';
 
 const _cardColor = Color(0xFF1B1C1F);
 const _line = Color(0xFF2E2F33);
@@ -614,6 +615,10 @@ class _NoteEditorState extends State<_NoteEditor> {
         _title.text.trim().isEmpty &&
         store.noteImages(_id).isEmpty) {
       final cur = store.note(_id);
+      // Wel een herinnering gekozen, maar niets getypt: ook die vervalt.
+      if (cur == null && store.reminderFor(_id) != null) {
+        await store.setReminder(_id, null);
+      }
       if (_opened != null &&
           cur != null &&
           (content != _openedContent || cur.title.trim().isNotEmpty)) {
@@ -661,6 +666,11 @@ class _NoteEditorState extends State<_NoteEditor> {
     } finally {
       _picking = false;
     }
+  }
+
+  Future<void> _pickReminder() async {
+    await pickReminder(context, _id, job: store.job(_jobKey));
+    if (mounted) setState(() {});
   }
 
   Future<void> _more() async {
@@ -848,6 +858,7 @@ class _NoteEditorState extends State<_NoteEditor> {
     final job = store.job(_jobKey);
     final images = store.noteImages(_id);
     final updated = widget.note?.updated;
+    final remind = store.reminderFor(_id);
     final primary = Theme.of(context).colorScheme.primary;
     if (_locked) {
       return Scaffold(
@@ -885,6 +896,15 @@ class _NoteEditorState extends State<_NoteEditor> {
                 _pinned = !_pinned;
                 if (_pinned) _archived = false;
               }),
+            ),
+            IconButton(
+              tooltip: 'Herinnering',
+              icon: Icon(
+                  remind == null
+                      ? Icons.notification_add_outlined
+                      : Icons.notifications_active,
+                  color: remind == null ? null : primary),
+              onPressed: _pickReminder,
             ),
             if (device.supported)
               IconButton(
@@ -1007,6 +1027,23 @@ class _NoteEditorState extends State<_NoteEditor> {
                 ],
                 const SizedBox(height: 12),
                 Wrap(spacing: 6, runSpacing: 6, children: [
+                  if (remind != null)
+                    InputChip(
+                      avatar: Icon(Icons.notifications_active_outlined,
+                          size: 16,
+                          color: remind.isAfter(DateTime.now())
+                              ? primary
+                              : muted),
+                      label: Text(remind.isAfter(DateTime.now())
+                          ? reminderText(remind)
+                          : 'was ${reminderText(remind)}'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _pickReminder,
+                      onDeleted: () async {
+                        await store.setReminder(_id, null);
+                        if (mounted) setState(() {});
+                      },
+                    ),
                   if (job != null && !isNoteFriend)
                     ActionChip(
                       avatar: Icon(Icons.event_note, size: 16, color: primary),
@@ -1433,6 +1470,7 @@ class _NotesScreenState extends State<NotesScreen> {
       'archive' => n.archived,
       'notes' => !n.archived,
       'loose' => !n.archived && n.jobKey == null,
+      'remind' => store.reminderFor(n.id) != null,
       'jobs' => !n.archived &&
           (j != null ? !j.end.isBefore(now) : n.jobKey != null && isNoteFriend),
       'past' => !n.archived && j != null && j.end.isBefore(now),
@@ -1449,6 +1487,7 @@ class _NotesScreenState extends State<NotesScreen> {
         'jobs' => 'Bij klussen',
         'past' => 'Afgelopen klussen',
         'loose' => 'Losse notities',
+        'remind' => 'Herinneringen',
         'archive' => 'Archief',
         'trash' => 'Prullenbak',
         _ => _view.substring(1),
@@ -1474,6 +1513,7 @@ class _NotesScreenState extends State<NotesScreen> {
 
   Future<void> _archiveSelected(bool archive) async {
     final notes = _selectedNotes;
+    final pinned = {for (final n in notes) if (n.pinned) n.id};
     for (final n in notes) {
       n.archived = archive;
       if (archive) n.pinned = false;
@@ -1492,6 +1532,7 @@ class _NotesScreenState extends State<NotesScreen> {
               for (final o in notes) {
                 final n = store.note(o.id) ?? o;
                 n.archived = !archive;
+                if (archive) n.pinned = pinned.contains(n.id);
                 await store.saveNote(n, touch: false);
               }
             }),
@@ -2105,6 +2146,7 @@ class _Menu extends StatelessWidget {
           item(Icons.history, 'Afgelopen klussen', 'past'),
         ],
         if (space == 'all') item(Icons.notes, 'Losse notities', 'loose'),
+        item(Icons.notifications_none, 'Herinneringen', 'remind'),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 16, 12, 4),
           child: Row(children: [
@@ -2222,6 +2264,7 @@ class NoteCard extends StatelessWidget {
     final primary = Theme.of(context).colorScheme.primary;
     final job = store.job(n.jobKey);
     final jobTitle = job?.title ?? (n.jobKey != null ? n.jobTitle : null);
+    final remind = store.reminderFor(n.id);
     final images = store.noteImages(n.id);
     final (open, checkedCount) =
         n.text.trim().isEmpty ? (<String>[], 0) : openPlainLines(n.text.trim());
@@ -2321,10 +2364,17 @@ class NoteCard extends StatelessWidget {
                           : '+ $checkedCount afgevinkte items',
                       style: const TextStyle(color: muted, fontSize: 12)),
                 ),
-              if (jobTitle != null || n.tags.isNotEmpty || showSpace)
+              if (jobTitle != null ||
+                  n.tags.isNotEmpty ||
+                  showSpace ||
+                  remind != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Wrap(spacing: 4, runSpacing: 4, children: [
+                    if (remind != null)
+                      _Tag(reminderText(remind),
+                          remind.isAfter(DateTime.now()) ? primary : null,
+                          icon: Icons.notifications_none),
                     if (showSpace && jobTitle == null)
                       _Tag(store.spaceName(n.space), spaceColor(n.space)),
                     if (jobTitle != null)

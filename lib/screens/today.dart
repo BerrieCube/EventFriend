@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../format.dart';
 import '../store.dart';
 import 'calendars.dart';
+import 'changes.dart';
 import 'common.dart';
 import 'job_detail.dart';
 
@@ -64,6 +65,7 @@ class _TodayScreenState extends State<TodayScreen> {
             children: [
               Text(dateLong(now), style: const TextStyle(color: muted)),
               const SizedBox(height: 8),
+              const ChangesCard(),
               if (store.calendars.isEmpty)
                 Card(
                   child: EmptyHint(
@@ -136,7 +138,7 @@ class _TodayJob extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final amber = Theme.of(context).colorScheme.primary;
-    final phones = job.phoneNumbers;
+    final phones = job.contacts;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Card(
         child: InkWell(
@@ -219,7 +221,7 @@ class _TodayJob extends StatelessWidget {
             child: _BigButton(
                 icon: Icons.phone_outlined,
                 label: 'Bellen',
-                onTap: () => callNumber(phones.first)),
+                onTap: () => callJob(context, job)),
           ),
       ]),
     ]);

@@ -402,6 +402,14 @@ class SyncService extends ChangeNotifier {
     var hold = false; // iets kon nu niet worden opgehaald
     var since = store.lastPull;
     String? seen; // tot hier is alles binnen
+    if (since != null) {
+      // Twee wijzigingen die bijna tegelijk zijn opgeslagen kunnen in een
+      // andere volgorde zichtbaar worden: een klein stukje terugkijken.
+      since = DateTime.parse(since)
+          .toUtc()
+          .subtract(const Duration(seconds: 10))
+          .toIso8601String();
+    }
 
     while (true) {
       var q = _db.from('records').select();
@@ -419,7 +427,11 @@ class SyncService extends ChangeNotifier {
         since = r['server_updated_at'] as String;
         if (!hold) seen = since;
       }
-      if (seen != null) await store.setLastPull(seen);
+      final last = store.lastPull;
+      if (seen != null &&
+          (last == null || DateTime.parse(seen).isAfter(DateTime.parse(last)))) {
+        await store.setLastPull(seen);
+      }
       _check();
       if (rows.length < _pageSize) return newCalendars;
     }
@@ -434,6 +446,11 @@ class SyncService extends ChangeNotifier {
         ? null
         : Map<String, dynamic>.from(r['data'] as Map);
     if (kind == 'photo' || kind == 'doc') await store.ensureMedia();
+    if (store.hasLocal(kind, id)
+        ? data != null && sameJson(store.localRecord(kind, id), data)
+        : data == null) {
+      return true; // staat hier al precies zo
+    }
     Uint8List? bytes;
     try {
       if (kind == 'photo' && data != null && store.photoBytes(id) == null) {
