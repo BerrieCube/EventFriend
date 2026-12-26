@@ -48,11 +48,22 @@ android {
         }
     }
 
+    // Vaste sleutel voor beide apps (in CI gezet). Zonder die sleutel, zoals
+    // lokaal, wordt de gewone testsleutel gebruikt.
+    val keystorePath = System.getenv("EF_KEYSTORE_FILE")
+    if (!keystorePath.isNullOrEmpty()) {
+        signingConfigs.create("fixed") {
+            storeFile = file(keystorePath)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("fixed")
+                ?: signingConfigs.getByName("debug")
         }
     }
 }
