@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EventFriend: je klussen, uren en rekentools bij elkaar, voor freelance technici in de evenementen</title>
+<meta name="description" content="Je klussen, uren en rekentools bij elkaar, voor freelance technici in de evenementen.">
+<meta name="theme-color" content="#24314c">
+<link rel="icon" href="../img/event.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+<script type="module" src="../keuze.js"></script>
+</head>
+<body data-app="event">
+<nav class="top w" aria-label="Pagina's"><a href="../">Alle apps</a><a href="../event/" aria-current="page">EventFriend</a><a href="../note/">NoteFriend</a><a href="../show/">ShowFriend</a></nav>
+<main class="w">
+<header class="held">
+<div class="kop"><img src="../img/event.svg" alt="" width="132" height="132"><h1>EventFriend</h1></div>
+<p class="zin">Je klussen, uren en rekentools bij elkaar, voor freelance technici in de evenementen.</p>
+<div class="knoppen"><button type="button" class="knop vol" data-gebruik>EventFriend gebruiken</button><a class="knop" data-android>Download voor Android</a></div>
+<p class="status" id="status" hidden><span></span><button type="button" class="tekstknop" id="wijzig">Keuze wijzigen</button></p>
+<p class="gratis">Gratis en zonder reclame.</p>
+<div class="schermen"><img src="../img/event-wide-0.webp" alt="EventFriend op een laptop: de klus van vandaag met tijden en route, en de klussen die eraan komen" width="2360" height="1120" fetchpriority="high"></div>
+</header>
+<section class="kan" aria-label="Wat kan EventFriend">
+<div><h2>Al je klussen op één plek</h2><p>Koppel je agenda’s uit Rentman, van elke opdrachtgever één. Je ziet wat er vandaag is, hoe laat je begint en waar je moet zijn.</p></div>
+<div><h2>Uren en kilometers</h2><p>Klok in en uit, of vul je uren later in. Per week zie je wat je hebt gewerkt en gereden.</p></div>
+<div><h2>Rekentools die offline werken</h2><p>LED-wall, projectie, stroom, spanningsval, truss, delay en DMX. Bij elke uitkomst staat hoe die is berekend.</p></div>
+<div><h2>Notities en foto’s per klus</h2><p>Leg vast wat je op locatie tegenkomt en maak er een pdf van voor je opdrachtgever.</p></div>
+</section>
+<div class="rij" tabindex="0" role="region" aria-label="Schermen van de app">
+<figure><img src="../img/event-phone-1.webp" alt="" width="780" height="1600" loading="lazy"><figcaption>Klussen van al je opdrachtgevers</figcaption></figure>
+<figure><img src="../img/event-phone-2.webp" alt="" width="780" height="1600" loading="lazy"><figcaption>Uren en kilometers per week</figcaption></figure>
+<figure><img src="../img/event-phone-4.webp" alt="" width="780" height="1600" loading="lazy"><figcaption>Rekentools</figcaption></figure>
+<figure><img src="../img/event-phone-0.webp" alt="" width="780" height="1600" loading="lazy"><figcaption>Vandaag, op je telefoon</figcaption></figure>
+</div>
+<section class="deel"><h2>Offline of met je eigen database</h2>
+<div class="twee">
+<div><h3>Offline</h3><p>Je kunt meteen beginnen, zonder account. Alles staat alleen op dit apparaat. Maak daarom af en toe een reservekopie via de instellingen.</p><p>Agenda’s uit Rentman ophalen werkt zonder database alleen in de Android-app, niet in de browser.</p></div>
+<div><h3>Je eigen database</h3><p>Je telefoon en laptop houden dezelfde gegevens. Die staan in een database van jezelf, bijvoorbeeld gratis bij Supabase. Jij beheert hem zelf.</p><p><a href="../database/">Zo maak je een eigen database</a></p></div>
+</div>
+<div class="knoppen"><button type="button" class="knop vol" data-gebruik>EventFriend gebruiken</button></div>
+</section>
+<section class="deel"><h2>Op je Android-telefoon zetten</h2>
+<ol class="stappen"><li>Tik op Download voor Android en open het bestand.</li><li>Vraagt je telefoon of je apps uit deze bron wilt toestaan? Dat is omdat EventFriend niet in de Play Store staat. Sta het toe en ga terug.</li><li>Tik op Installeren.</li></ol>
+<div class="knoppen"><a class="knop" data-android>Download voor Android</a></div></section>
+</main>
+<dialog id="keuze" closedby="any" aria-labelledby="keuze-titel">
+<h1 id="keuze-titel">Hoe wil je EventFriend gebruiken?</h1>
+<p>We onthouden je keuze. Je kunt later altijd wisselen.</p>
+<a class="keus vol" data-keuze="offline"><b>Offline gebruiken</b>Alles blijft op dit apparaat. Je kunt meteen beginnen.</a>
+<a class="keus" data-keuze="database"><b>Eigen database toevoegen</b>Dezelfde gegevens op je telefoon en laptop, in je eigen Supabase.</a>
+<button type="button" class="tekstknop" id="sluit">Sluiten</button>
+</dialog>
+<footer><div class="w">Gratis en open source. Je krijgt de apps zoals ze zijn, zonder persoonlijke hulp. <a data-code>Bekijk de code op GitHub</a></div></footer>
+</body>
+</html>

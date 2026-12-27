@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Je eigen database koppelen</title>
+<meta name="description" content="Stap voor stap een gratis Supabase aanmaken en koppelen aan EventFriend, NoteFriend en ShowFriend.">
+<meta name="theme-color" content="#24314c">
+<link rel="icon" href="../img/event.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+<script type="module" src="../keuze.js"></script>
+<script type="module" src="../kopieer.js"></script>
+</head>
+<body data-pagina="database">
+<nav class="top w" aria-label="Pagina's"><a href="../">Alle apps</a><a href="../event/">EventFriend</a><a href="../note/">NoteFriend</a><a href="../show/">ShowFriend</a></nav>
+<main class="w gids">
+<header>
+<h1>Je eigen database koppelen</h1>
+<p class="zin">Je maakt een gratis database bij Supabase en koppelt die aan de apps. Reken op een kwartier. Doe het op een computer, dat gaat het makkelijkst.</p>
+<p class="mut">Gebruik je alleen ShowFriend? Dan heb je genoeg aan stap 1 en stap 4.</p>
+</header>
+
+<ol class="gidsstappen">
+<li id="project">
+<h2>Maak een gratis project</h2>
+<ol class="stappen">
+<li>Ga naar Supabase en maak een account.</li>
+<li>Maak een nieuw project. De naam mag je zelf kiezen.</li>
+<li>Kies een sterk wachtwoord voor de database en bewaar het. De apps vragen er niet om.</li>
+<li>Kies een regio in Europa en laat de rest staan zoals het staat.</li>
+</ol>
+<div class="knoppen"><a class="knop" href="https://database.new" target="_blank" rel="noopener">Nieuw project maken</a></div>
+<p class="mut">Het duurt even voordat het project klaarstaat.</p>
+</li>
+
+<li id="klaarmaken">
+<h2>Maak de database klaar</h2>
+<ol class="stappen">
+<li>Kopieer het bestand met de knop hieronder.</li>
+<li>Open de SQL Editor en kies je project.</li>
+<li>Plak alles in het lege vak en klik op <b>Run</b>.</li>
+</ol>
+<div class="knoppen"><button type="button" class="knop vol" data-kopieer="installatie.sql">Bestand kopiëren</button><a class="knop" href="https://supabase.com/dashboard/project/_/sql/new" target="_blank" rel="noopener">SQL Editor openen</a></div>
+<p class="mut">Staat er <b>Success</b>, dan is het gelukt. Je kunt het bestand gerust nog een keer uitvoeren: het wist niets. <a href="installatie.sql" target="_blank">Bekijk wat erin staat</a></p>
+</li>
+
+<li id="account">
+<h2>Maak je account</h2>
+<ol class="stappen">
+<li>Open de gebruikers van je project en klik op <b>Add user</b>, en dan op <b>Create new user</b>.</li>
+<li>Vul je e-mailadres in en bedenk een wachtwoord. Hiermee log je straks in de app in.</li>
+<li>Laat <b>Auto confirm user?</b> aangevinkt staan.</li>
+<li>Open daarna de inloginstellingen, zet <b>Allow new users to sign up</b> uit en sla dat op. Dan kan niemand anders een account in jouw database maken.</li>
+</ol>
+<div class="knoppen"><a class="knop" href="https://supabase.com/dashboard/project/_/auth/users" target="_blank" rel="noopener">Gebruikers openen</a><a class="knop" href="https://supabase.com/dashboard/project/_/auth/providers" target="_blank" rel="noopener">Inloginstellingen openen</a></div>
+</li>
+
+<li id="koppelen">
+<h2>Koppel de app</h2>
+<ol class="stappen">
+<li>Open het venster <b>Connect</b> van je project. Daar staan het adres en de openbare sleutel.</li>
+<li>Het adres ziet eruit als <code>https://….supabase.co</code>. De openbare sleutel begint met <code>sb_publishable_</code>.</li>
+<li>Vul ze in de app in, samen met het e-mailadres en wachtwoord uit stap 3. ShowFriend vraagt alleen het adres en de sleutel.</li>
+</ol>
+<p class="let"><b>Gebruik nooit de geheime sleutel.</b> Die begint met <code>sb_secret_</code> en geeft toegang tot alles in je database. Deel hem met niemand.</p>
+<div class="knoppen"><a class="knop" href="https://supabase.com/dashboard/project/_?showConnect=true" target="_blank" rel="noopener">Adres en sleutel bekijken</a></div>
+<div class="knoppen"><a class="knop vol event" data-koppel="event">EventFriend koppelen</a><a class="knop vol note" data-koppel="note">NoteFriend koppelen</a><a class="knop vol show" data-koppel="show">ShowFriend koppelen</a></div>
+<p class="mut">Op je telefoon doe je dit in de app zelf: tik op het tandwiel en dan op Database. Had je al gegevens op dat apparaat, dan gaan die mee naar je database.</p>
+</li>
+
+<li id="agenda">
+<h2>Rentman-agenda’s in de browser</h2>
+<p>Deze stap is alleen nodig als je EventFriend in de browser gebruikt en daar je agenda’s wilt zien. De Android-app kan het zonder.</p>
+<ol class="stappen">
+<li>Kopieer de code met de knop hieronder.</li>
+<li>Open Edge Functions, klik op <b>Deploy a new function</b> en kies <b>Via Editor</b>.</li>
+<li>Haal weg wat er in het vak staat en plak de code.</li>
+<li>Geef de functie precies deze naam: <code>ical</code>. Klik daarna op <b>Deploy function</b>.</li>
+</ol>
+<div class="knoppen"><button type="button" class="knop vol" data-kopieer="ical.txt">Code kopiëren</button><a class="knop" href="https://supabase.com/dashboard/project/_/functions" target="_blank" rel="noopener">Edge Functions openen</a></div>
+</li>
+</ol>
+
+<section class="deel">
+<h2>Goed om te weten</h2>
+<div class="twee">
+<div><h3>Gebruik je hem een week bijna niet?</h3><p>Dan zet Supabase een gratis project op pauze. Je krijgt daar eerst een mail over. In het dashboard zet je het weer aan. Ondertussen werken de apps door met wat er op je apparaat staat.</p></div>
+<div><h3>Wat is er gratis?</h3><p>Je kunt twee gratis projecten hebben. Voor foto’s en documenten is er samen 1 GB ruimte. Eén project is genoeg voor alle drie de apps.</p></div>
+<div><h3>Jij beheert je gegevens</h3><p>Ze staan in jouw project en de maker van de apps kan er niet bij. Maak wel af en toe een reservekopie, via het tandwiel in EventFriend of NoteFriend.</p></div>
+<div><h3>Lukt inloggen niet?</h3><p>Controleer of je het wachtwoord uit stap 3 gebruikt, en niet dat van de database uit stap 1. Zegt de app dat de tabel ontbreekt, doe dan stap 2 opnieuw.</p></div>
+</div>
+</section>
+</main>
+<footer><div class="w">Gratis en open source. Je krijgt de apps zoals ze zijn, zonder persoonlijke hulp. <a data-code>Bekijk de code op GitHub</a></div></footer>
+</body>
+</html>

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShowFriend: klok, timers en draaiboek</title>
+<meta name="description" content="Klok, timers en draaiboek voor je show. Jij bedient, de spreker en de crew kijken mee.">
+<meta name="theme-color" content="#24314c">
+<link rel="icon" href="../img/show.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+<script type="module" src="../keuze.js"></script>
+</head>
+<body data-app="show">
+<nav class="top w" aria-label="Pagina's"><a href="../">Alle apps</a><a href="../event/">EventFriend</a><a href="../note/">NoteFriend</a><a href="../show/" aria-current="page">ShowFriend</a></nav>
+<main class="w">
+<header class="held">
+<div class="kop"><img src="../img/show.svg" alt="" width="132" height="132"><h1>ShowFriend</h1></div>
+<p class="zin">Klok, timers en draaiboek voor je show. Jij bedient, de spreker en de crew kijken mee.</p>
+<div class="knoppen"><button type="button" class="knop vol" data-gebruik>ShowFriend gebruiken</button></div>
+<p class="status" id="status" hidden><span></span><button type="button" class="tekstknop" id="wijzig">Keuze wijzigen</button></p>
+<p class="gratis">Gratis en zonder reclame.</p>
+<div class="schermen"><img src="../img/show-live.webp" alt="ShowFriend tijdens een show: een lopende timer, het draaiboek en berichten voor de spreker" width="2360" height="1240" fetchpriority="high"></div>
+</header>
+<section class="kan" aria-label="Wat kan ShowFriend">
+<div><h2>Klok voor de spreker</h2><p>Zet de timer groot op een tweede scherm en stuur een bericht als het tijd is om af te ronden.</p></div>
+<div><h2>Draaiboek uit Excel</h2><p>Lees je lijst in uit Excel of CSV. Tijdens de show zie je meteen of je uitloopt.</p></div>
+<div><h2>De crew kijkt mee</h2><p>Deel een link waarmee de crew het draaiboek volgt en punten afvinkt. Bedienen kunnen ze niet.</p></div>
+<div><h2>Ook zonder internet</h2><p>De bediening en het tweede scherm op je laptop blijven werken als de wifi wegvalt.</p></div>
+</section>
+<div class="rij een">
+<figure><img src="../img/show-prep.webp" alt="" width="2360" height="1240" loading="lazy"><figcaption>Voorbereiden: onderdelen, tijden en punten om af te vinken</figcaption></figure>
+</div>
+<section class="deel"><h2>Offline of met je eigen database</h2>
+<div class="twee">
+<div><h3>Offline</h3><p>Je kunt meteen beginnen, zonder account. Je shows staan op dit apparaat en je kunt een tweede scherm aan je laptop gebruiken.</p></div>
+<div><h3>Je eigen database</h3><p>Je kunt een show delen via een link, met de crew of met je eigen telefoon. De verbinding loopt via een database van jezelf, bijvoorbeeld gratis bij Supabase.</p><p><a href="../database/">Zo maak je een eigen database</a></p></div>
+</div>
+<div class="knoppen"><button type="button" class="knop vol" data-gebruik>ShowFriend gebruiken</button></div>
+</section>
+</main>
+<dialog id="keuze" closedby="any" aria-labelledby="keuze-titel">
+<h1 id="keuze-titel">Hoe wil je ShowFriend gebruiken?</h1>
+<p>We onthouden je keuze. Je kunt later altijd wisselen.</p>
+<a class="keus vol" data-keuze="offline"><b>Offline gebruiken</b>Op dit apparaat, met een tweede scherm. Je kunt meteen beginnen.</a>
+<a class="keus" data-keuze="database"><b>Eigen database toevoegen</b>Shows ook delen via een link, via je eigen Supabase.</a>
+<button type="button" class="tekstknop" id="sluit">Sluiten</button>
+</dialog>
+<footer><div class="w">Gratis en open source. Je krijgt de apps zoals ze zijn, zonder persoonlijke hulp. <a data-code>Bekijk de code op GitHub</a></div></footer>
+</body>
+</html>
