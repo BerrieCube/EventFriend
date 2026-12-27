@@ -1,0 +1,33 @@
+name: Feedback over EventFriend
+description: Mis je iets in EventFriend of werkt er iets niet? Laat het hier weten.
+title: "EventFriend: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fijn dat je meedenkt. **Wat je hier schrijft is openbaar.** Zet er dus geen namen, telefoonnummers, agendalinks, wachtwoorden of sleutels in. Controleer dat ook bij schermafbeeldingen.
+
+        EventFriend wordt in vrije tijd gemaakt. Alles wordt gelezen, maar een antwoord of aanpassing is niet beloofd.
+  - type: dropdown
+    id: soort
+    attributes:
+      label: Waar gaat het over?
+      options:
+        - Ik mis iets
+        - Er werkt iets niet
+        - Iets anders
+    validations:
+      required: true
+  - type: textarea
+    id: verhaal
+    attributes:
+      label: Vertel
+      description: Mis je iets? Schrijf dan waar je het voor zou gebruiken. Werkt er iets niet? Schrijf dan wat je deed en wat er gebeurde.
+    validations:
+      required: true
+  - type: input
+    id: apparaat
+    attributes:
+      label: Waar gebruik je EventFriend op?
+      description: Mag je leeg laten.
+      placeholder: "Bijvoorbeeld: Android-telefoon, of Chrome op een MacBook"

@@ -61,6 +61,10 @@ tool/build_web.sh                                        # alle webversies en pa
 
 De presentatiepagina's staan in `web_start/` (online onder `…/EventFriend/start/`), met alle adressen in `web_start/adressen.js`. De linten op de achtergrond komen uit `tool/linten.py`. Nieuwe schermbeelden maak je met `tool/schermbeelden.dart`: dat start de app met verzonnen gegevens.
 
+## Feedback
+
+Mis je iets of werkt er iets niet? Vul een [kort formulier](../../issues/new/choose) in. Dat is openbaar, dus zet er geen persoonlijke gegevens in. Een antwoord of aanpassing is niet beloofd.
+
 ## Licentie
 
 Copyright © 2026 BerrieCube. EventFriend, NoteFriend en ShowFriend zijn vrije software onder de [GNU Affero General Public License, versie 3](LICENSE). Je mag ze gratis gebruiken, aanpassen en verspreiden. Verspreid je een aangepaste versie of bied je die online aan, dan maak je de code daarvan ook beschikbaar, onder dezelfde licentie. Je krijgt de apps zoals ze zijn, zonder garantie.

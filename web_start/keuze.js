@@ -39,6 +39,7 @@ if (id) {
     a.addEventListener('click', () => bewaar(a.dataset.keuze));
   }
   for (const a of document.querySelectorAll('[data-android]')) a.href = app.android;
+  for (const a of document.querySelectorAll('[data-feedback]')) a.href = app.feedback;
   document.getElementById('sluit').addEventListener('click', () => dialoog.close());
   document.getElementById('wijzig').addEventListener('click', () => dialoog.showModal());
 
