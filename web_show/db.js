@@ -74,5 +74,37 @@ export function readChoice(raw, shows) {
   if (v === 'standaard' || v === 'offline') return v;
   return validDb(v) ?? (Object.values(shows).some((x) => x.db === undefined) ? 'standaard' : null);
 }
+/** Is dit dezelfde keuze? */
+export const sameChoice = (a, b) => (typeof a === 'string' || typeof b === 'string' ? a === b : a?.host === b?.host && a?.key === b?.key);
+
+/**
+ * Link vanuit EventFriend: #open=standaard of #open=host!sleutel, met
+ * eventueel &nieuw=naam van de show. Geeft { want, name }; want is de keuze die
+ * de link meegeeft. null = geen geldige link. Een link kan van iedereen komen:
+ * wat ermee mag, bepaalt mayUse.
+ */
+export function parseOpen(hash) {
+  if (!hash.startsWith('#open=')) return null;
+  try {
+    const f = new Map(hash.slice(1).split('&').map((x) => { const i = x.indexOf('='); return [x.slice(0, i), decodeURIComponent(x.slice(i + 1))]; }));
+    const open = f.get('open'), name = f.has('nieuw') ? f.get('nieuw').trim().slice(0, 80) : null;
+    if (open === 'standaard') return { want: open, name };
+    const want = unpackDb('x!' + open).rec.db;
+    return want ? { want, name } : null;
+  } catch { return null; }
+}
+
+/**
+ * Mag de verbinding uit de link? 'same': die is er al, 'yes': overnemen zonder
+ * vraag, 'ask': eerst vragen. [note] is het briefje dat EventFriend in dezelfde
+ * browser klaarlegt ({ host, key, at }); een andere website kan dat niet.
+ */
+export function mayUse(want, now, note, time) {
+  if (sameChoice(want, now)) return 'same';
+  if (now !== null) return 'ask';
+  if (want === 'standaard') return 'yes';
+  const age = time - note?.at;
+  return sameChoice(want, validDb(note)) && age >= 0 && age < 60_000 ? 'yes' : 'ask';
+}
 /** Het veld db voor een nieuwe show bij deze keuze. */
 export const dbFields = (choice) => (choice === 'standaard' ? {} : { db: validDb(choice) });

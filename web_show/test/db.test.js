@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { dbFields, isSecret, liveFor, packDb, parseHost, readChoice, unpackDb, validDb } from '../db.js';
+import { dbFields, isSecret, liveFor, mayUse, packDb, parseHost, parseOpen, readChoice, unpackDb, validDb } from '../db.js';
 
 const ref = 'abcdefghijklmnopqrst', host = ref + '.supabase.co', key = 'sb_publishable_0123456789abcdef';
 const standard = { url: 'wss://standaard/realtime', key: 'std' };
@@ -50,4 +50,26 @@ test('adres en sleutel herkennen', () => {
 test('offline: elk scriptbestand wordt bewaard', () => {
   const dir = new URL('..', import.meta.url), sw = readFileSync(new URL('offline_sw.js', dir), 'utf8');
   for (const f of readdirSync(dir)) if (f.endsWith('.js') && f !== 'offline_sw.js') assert.ok(sw.includes(`'${f}'`), f);
+});
+
+test('link vanuit EventFriend', () => {
+  assert.deepEqual(parseOpen('#open=standaard'), { want: 'standaard', name: null });
+  assert.deepEqual(parseOpen('#open=standaard&nieuw=' + encodeURIComponent('A & B = 50% #1')), { want: 'standaard', name: 'A & B = 50% #1' });
+  assert.deepEqual(parseOpen(`#open=${ref}!${key}&nieuw=X&later=iets`), { want: { host, key }, name: 'X' });
+  assert.deepEqual(parseOpen('#open=' + encodeURIComponent(`${host}!${key}`)), { want: { host, key }, name: null });
+  assert.equal(parseOpen('#open=standaard&nieuw=' + 'x'.repeat(200)).name.length, 80);
+  for (const t of ['#nieuw=X', '#open=', '#open=offline', '#open=!', '#open=%', `#open=evil.nl/pad!${key}`, `#open=${ref}!sb_secret_0123456789abcdef`, `#open=${ref}!${jwt('service_role')}`, '#open=__proto__']) assert.equal(parseOpen(t), null, t);
+});
+
+test('een link zet nooit ongemerkt een andere verbinding aan', () => {
+  const own = { host, key }, t = 1e6, note = { ...own, at: t - 1000 };
+  assert.equal(mayUse('standaard', 'standaard', null, t), 'same');
+  assert.equal(mayUse(own, { ...own }, null, t), 'same');
+  assert.equal(mayUse('standaard', null, null, t), 'yes');
+  assert.equal(mayUse(own, null, null, t), 'ask');
+  assert.equal(mayUse(own, null, note, t), 'yes');
+  for (const n of [{ ...note, at: t - 61_000 }, { ...note, at: t + 5000 }, { ...note, host: 'ander.nl' }, { ...own }, 'x']) assert.equal(mayUse(own, null, n, t), 'ask');
+  for (const now of ['offline', 'standaard', { host: 'ander.nl', key }]) assert.equal(mayUse(own, now, note, t), 'ask');
+  assert.equal(mayUse('standaard', 'offline', null, t), 'ask');
+  assert.equal(mayUse('standaard', own, null, t), 'ask');
 });
