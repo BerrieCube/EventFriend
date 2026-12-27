@@ -31,6 +31,7 @@ label.c{display:flex;gap:10px;align-items:center;margin-bottom:12px;min-height:3
 
 .keus{display:block;width:100%;margin-top:12px;padding:18px 20px;border-radius:16px;border-width:2px;text-align:left;white-space:normal;font-weight:400}.keus b{display:block;font-size:20px;margin-bottom:3px}
 
+button.al{display:flex;margin:10px auto 0;border:0;color:var(--amber)}button.al:hover{text-decoration:underline}
 .klaar{margin-top:22px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}.klaar .dot{margin-right:7px}
 
 /* bediening */

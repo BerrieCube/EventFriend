@@ -111,6 +111,7 @@ function loginForm(after) {
   const go1 = btn('Inloggen', () => save(), { cls: 'main' });
   d = dialog('Inloggen', h('form', { onsubmit: (e) => { e.preventDefault(); save(); } },
     h('p', { className: 'mut small', style: 'margin-bottom:14px' }, 'Met je EventFriend-account. Daarna kun je shows delen via een link. Je shows zelf blijven op dit apparaat.'),
+    h('p', { className: 'mut small', style: 'margin-bottom:14px' }, 'Heb je een eigen database? Kies dan "Eigen database toevoegen". Inloggen hoeft daar niet.'),
     field('E-mailadres', mail), field('Wachtwoord', word), err, h('button', { type: 'submit', hidden: true })),
   (close) => [btn('Annuleren', close), go1]);
   d.dataset.form = '1';
@@ -159,8 +160,8 @@ function dbForm(after) {
 const big = (title, text, fn, main) => h('button', { type: 'button', className: 'keus' + (main ? ' main' : ''), onclick: fn }, h('b', {}, title), h('span', {}, text));
 const options = (offline, login, own) => h('div', {},
   big('Offline gebruiken', 'Op dit apparaat, met een tweede scherm. Je kunt meteen beginnen.', offline, true),
-  login && big('Inloggen', 'Met je EventFriend-account. Shows ook delen via een link.', login),
-  big('Eigen database toevoegen', 'Shows ook delen via een link, via je eigen Supabase.', own));
+  big('Eigen database toevoegen', 'Shows ook delen via een link, via je eigen Supabase. Je hebt alleen het adres en de openbare sleutel nodig.', own),
+  login && btn('Ik heb al een account', login, { cls: 'al small' }));
 
 /** Tandwiel op het beginscherm: de keuze later wijzigen. */
 function dbSettings() {
@@ -982,8 +983,8 @@ function tick2(label, checked, fn) { const [i, l] = check(label, checked); i.onc
 async function share(id, rec) {
   if (rec.db === null) {
     const d = dialog('Link delen', h('p', { className: 'mut' }, 'Deze show staat alleen op dit apparaat. Een tweede scherm aan deze computer werkt gewoon. Voor een link naar een ander apparaat '
-      + (choice.get() === 'standaard' || validDb(choice.get()) ? 'zet je hier links aan voor deze show.' : 'log je in of koppel je een eigen database.')),
-      (close) => [btn('Sluiten', close), choice.get() !== 'standaard' && !validDb(choice.get()) && btn('Inloggen', () => {
+      + (choice.get() === 'standaard' || validDb(choice.get()) ? 'zet je hier links aan voor deze show.' : 'koppel je een eigen database, of log je in met je EventFriend-account.')),
+      (close) => [btn('Sluiten', close), choice.get() !== 'standaard' && !validDb(choice.get()) && btn('Ik heb al een account', () => {
         d.close();
         const on = () => { saved.set(id, { db: undefined }); route(); toast('Je kunt nu links delen'); };
         if (account.session()) { choice.set('standaard'); on(); } else loginForm(on);
