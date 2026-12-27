@@ -53,6 +53,11 @@ void main() {
     }
   });
 
+  test('lege titel maakt geen naamloze show', () {
+    expect(link(title: ' '), '$show#open=standaard');
+    expect(link(title: '', loggedIn: false), show);
+  });
+
   test('geheime sleutel of onleesbaar adres gaat nooit mee', () {
     for (final d in [
       const DatabaseLink('https://$host', 'sb_secret_0123456789abcdef'),
