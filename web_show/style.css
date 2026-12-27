@@ -62,7 +62,7 @@ form.say{display:flex;gap:8px;margin-bottom:14px}form.say button{padding:8px 13p
 button.ck{width:28px;height:28px;min-height:0;min-width:28px;padding:0;margin:0 8px 0 2px;border:2px solid #77756f;border-radius:8px;color:transparent;flex:none}button.ck.on{background:var(--green);border-color:var(--green);color:#06210f}button.ck svg{width:18px;height:18px;stroke-width:3}button.ck:disabled{opacity:.7}button.ck.busy{opacity:.5;border-style:dashed}
 .prep .row.done b,.crew .row.done b{text-decoration:line-through;text-decoration-thickness:1px}
 button.chip{min-height:34px;padding:4px 11px;font-size:13.5px;gap:5px;color:var(--mut);border-color:#3a3b40;flex:none}button.chip.on{color:var(--amber);border-color:#7a5a24;background:none}button.chip svg{width:16px;height:16px}
-.pinned{color:var(--amber);display:flex}.pinned svg{width:18px;height:18px}.row button.grip.pinned{border:0;min-height:0;background:none;color:var(--amber);cursor:pointer}.end{display:flex;flex-direction:column;align-items:flex-end;line-height:1.25}.end .at:empty{display:none}
+.row .grip.fixed{opacity:.25;cursor:default}button.pin{color:#8d8a83;min-width:38px;min-height:38px;padding:8px}button.pin svg{width:20px;height:20px}button.pin.on{color:var(--amber);background:#ef9f2726}button.pin.on svg{fill:currentColor}.view{margin-bottom:16px}.crew .row.sub1{margin-left:18px;padding:5px 10px}.end{display:flex;flex-direction:column;align-items:flex-end;line-height:1.25}.end .at:empty{display:none}
 .adder{display:flex;align-items:center;gap:6px;border:1px dashed #3a3b40;border-radius:10px;padding:0 6px 0 12px;color:var(--mut)}.adder:focus-within{border-color:var(--amber)}.adder input{background:none;border:0;outline:0;color:var(--text)}.adder svg{width:18px;height:18px}
 .hint{font-size:13px;color:var(--mut);margin:0 0 7px 14px;padding-left:10px;border-left:2px dashed #45464C}.hint.late{color:var(--red);border-color:var(--red)}
 .quick{display:flex;gap:7px;margin-bottom:10px}.quick .m{width:74px;flex:none}.quick button{padding:8px 13px}
@@ -71,7 +71,7 @@ button.chip{min-height:34px;padding:4px 11px;font-size:13.5px;gap:5px;color:var(
 .blk.drag,.row.drag{opacity:.92;position:relative;z-index:2}.blk.drag .row{background:#2a2b30;box-shadow:0 6px 20px #000a}.drop-line{position:absolute;height:3px;border-radius:2px;background:var(--amber);z-index:4;pointer-events:none}
 .dots{display:flex;flex-wrap:wrap;gap:10px;margin:4px 0 16px}.dots button{width:32px;height:32px;min-height:0;padding:0;border:2px solid transparent;border-radius:50%}.dots button.on{border-color:#fff}
 .prep .chip.sw svg{display:block}.clk{margin-bottom:12px}.clk label.c{display:inline-flex;margin-right:18px}
-@media(max-width:760px){.top{gap:6px}.top .name{max-width:36vw}.top button.txt{padding:8px 13px}.top .tod2{display:none}.top .tabs{order:5;flex:1 1 auto}.top .tabs button{flex:1}.top .net{order:6}.prep .chip svg{display:none}.prep .chip:not(.on) svg{display:block}.prep{padding:12px}.prep .chip span{display:none}.bar2 .spacer{display:none}}
+@media(max-width:760px){.top{gap:6px}.top .name{max-width:36vw}.top button.txt{padding:8px 13px}.top .tod2{display:none}.top .tabs{order:5;flex:1 1 auto}.top .tabs button{flex:1}.top .net{order:6}.prep .chip svg{display:none}.blk .row{gap:1px}button.pin{min-width:34px;padding:7px}.prep .chip:not(.on) svg{display:block}.prep{padding:12px}.prep .row .chip:not(.on) span{display:none}.bar2 .spacer{display:none}}
 
 /* vensters */
 dialog{background:#1f2024;color:var(--text);border:1px solid var(--line);border-radius:18px;padding:20px;width:min(480px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto}
@@ -129,3 +129,4 @@ button.plain{border:0;padding:4px 6px;min-height:32px;border-radius:6px;color:va
 .crew .row{padding:10px 12px;touch-action:auto}.crew .row .txt{flex:1;min-width:0;overflow-wrap:anywhere}.crew .row small{display:block;color:var(--mut);font-size:13.5px}.crew .row .note{white-space:pre-wrap;margin-top:3px}
 .flt{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}.crew section{margin-bottom:18px}
 @media(max-width:760px){.two2{display:block}.nu{position:static}.crew .pv{height:min(30vh,260px);aspect-ratio:auto}}
+#toast{width:max-content;max-width:calc(100vw - 24px)}.crew .row .pl{margin-right:8px}

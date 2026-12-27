@@ -1,7 +1,7 @@
 // ShowFriend: alle bestanden bewaren, zodat bediening en tweede scherm ook
 // zonder internet starten. Online wordt altijd eerst de nieuwste versie gehaald.
 'use strict';
-const CACHE = 'showfriend-v4';
+const CACHE = 'showfriend-v5';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'net.js', 'qr.js', 'import.js', 'config.js',
   'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png'];
 

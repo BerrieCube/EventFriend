@@ -324,3 +324,18 @@ test('timers per onderdeel aan en uit, tijden van de rest blijven staan', () => 
   assert.deepEqual(clocks(s).map((t) => t.dur / MIN), [10, 30]);
   assert.equal(current(s).title, 'Opening');
 });
+
+test('punaise op de geplande tijd: de rest schuift, deze niet', () => {
+  let s = change(newShow('x'), T, (c) => act.load(c, T, { begin: '13:00', rows: [newTimer({ id: 'a', dur: 10 * MIN }), newTimer({ id: 'p', dur: 30 * MIN }), newTimer({ id: 'z', dur: 5 * MIN })] }));
+  const at = (id) => clockText(plan(s, T).planned[id].s);
+  s = change(s, T, (c) => act.pin(c, T, 'p'));
+  assert.deepEqual([s.timers[1].pin, s.timers[1].at], [true, '13:10']);
+  s = change(s, T, (c) => { c.timers[0].dur = 25 * MIN; });
+  assert.deepEqual([at('p'), at('z'), plan(s, T).planned.p.over / MIN], ['13:10', '13:40', 15]);
+  s = change(s, T, (c) => act.pin(c, T, 'p'));
+  assert.deepEqual([at('p'), at('z'), 'pin' in s.timers[1]], ['13:25', '13:55', false]);
+  s = change(s, T, (c) => { act.pin(c, T, 'a'); act.pin(c, T, 'a'); });
+  assert.equal(at('a'), '13:00');
+  s = change(show({}), T, (c) => act.pin(c, T, 't0'));
+  assert.equal(s.timers[0].pin, undefined, 'zonder geplande tijd gebeurt er niets');
+});

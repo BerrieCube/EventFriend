@@ -241,6 +241,21 @@ export const act = {
     s.timers.splice(i, 1);
     delete s.hist[id];
   },
+  /** Punaise erop (op de geplande tijd) of eraf. */
+  pin(s, now, id) {
+    const t = clocks(s).find((x) => x.id === id);
+    if (!t) return;
+    if (t.pin) {
+      if (clocks(s)[0] === t) s.begin = t.at;
+      delete t.pin; delete t.at;
+      return;
+    }
+    const p = schedule(s, atTime(s.begin, s.begun ?? now))[id];
+    if (!p) return;
+    t.pin = true;
+    t.at = clockText(p.s);
+    delete t.gap;
+  },
   /** Afvinken. Zet een waarde in plaats van om te schakelen: twee keer mag. */
   tick(s, now, id, done) {
     const t = s.timers.find((x) => x.id === id);

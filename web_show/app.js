@@ -157,6 +157,22 @@ function tickBox(done, name, fn) {
 const roomHint = (p) => (p?.over ? h('p', { className: 'hint late' }, `${mins(Math.round(p.over / 60_000))} te veel, past niet voor de vaste tijd`)
   : p?.room ? h('p', { className: 'hint' }, `${mins(Math.round(p.room / 60_000))} ruimte`) : null);
 
+/**
+ * Keuze wat je ziet: alles, alleen de show (onderdelen met timers) of één
+ * onderdeel. Geeft de zichtbare groepen, de geldige keuze en de knoppen.
+ */
+function viewOf(s, value, onpick) {
+  const all = groups(s), live = all.filter((g) => g.rows.some((t) => !isTodo(t))), rest = all.filter((g) => !live.includes(g));
+  const items = [['', 'Alles'], ...(live.length && rest.length ? [['show', 'Show']] : []),
+    ...all.filter((g) => g.sec && (rest.includes(g) || live.length > 1 || !rest.length)).map((g) => [g.sec.id, g.sec.name])];
+  const use = items.some(([v]) => v === value) ? value : '';
+  return {
+    use, live, shown: !use ? all : use === 'show' ? live : all.filter((g) => g.sec?.id === use),
+    chips: all.length < 2 ? null : h('div', { className: 'flt view', role: 'group', 'aria-label': 'Wat wil je zien?' }, items.map(([v, l]) =>
+      h('button', { type: 'button', className: 'chip' + (v === use ? ' on' : ''), 'aria-pressed': String(v === use), title: v === 'show' ? 'Alleen de onderdelen met timers' : '', onclick: () => onpick(v) }, l))),
+  };
+}
+
 const countText = (s) => {
   const c = clocks(s).length, p = s.timers.length - c;
   return [(c || !p) && `${c} ${c === 1 ? 'timer' : 'timers'}`, p && `${p} ${p === 1 ? 'punt' : 'punten'}`].filter(Boolean).join(' · ');
@@ -204,6 +220,8 @@ function control(id) {
   // Voorbereiden of Live. Een show met onderdelen begint bij Voorbereiden.
   let tab = rec.tab ?? (s.secs?.length && !s.begun ? 'prep' : 'live');
   const shut = new Set(rec.shut ?? []);
+  let only = rec.only ?? ''; // wat je bij Voorbereiden ziet
+  const setOnly = (v) => { only = v; saved.put(id, { only }); };
   // Net binnen met een bedienlink: pas bedienen als de show er is.
   const wait = h('div', { className: 'wait', style: 'position:fixed;z-index:5' }, h('b', { className: 'brand' }, 'ShowFriend'), h('p', {}, 'Show ophalen…'),
     h('p', { className: 'mut small' }, 'Laat de show op je andere apparaat even open staan.'), btn('Alle shows', () => go('')));
@@ -329,13 +347,34 @@ function control(id) {
 
   const nameOf = (t) => t.title || (isTodo(t) ? 'Punt' : 'Timer');
   const tick1 = (t) => (done) => apply((c, now) => act.tick(c, now, t.id, done));
-  const grip = (t, start) => (t.pin && tab === 'live'
-    ? h('button', { type: 'button', className: 'grip pinned', title: 'Staat vast op zijn begintijd. Klik om te wijzigen.', onclick: () => edit(t) }, icon('pin'))
+  const grip = (t, start) => (t.pin
+    ? h('span', { className: 'grip fixed', title: 'Staat vast. Haal eerst de punaise eraf om te verslepen.', onclick: () => toast('Deze timer staat vast. Haal eerst de punaise eraf.') }, icon('grip'))
     : h('span', { className: 'grip', title: 'Versleep om te ordenen', onpointerdown: start }, icon('grip')));
+
+  /** Punaise: zet een timer vast op zijn geplande begintijd. */
+  function pinBtn(t, p) {
+    const at = t.pin ? t.at : p[t.id] && clockText(p[t.id].s);
+    return h('button', {
+      type: 'button', className: 'ic pin' + (t.pin ? ' on' : ''), 'aria-pressed': String(!!t.pin), 'aria-label': `${nameOf(t)} vastzetten`,
+      title: t.pin ? `Staat vast op ${at}. Klik om los te maken.` : at ? `Vastzetten op ${at}` : 'Vastzetten op een tijd',
+      onclick: () => {
+        if (!at) return edit(t, false, true);
+        const old = structuredClone(s);
+        apply((c, now) => act.pin(c, now, t.id));
+        toast(t.pin ? `${nameOf(t)} schuift weer mee` : `${nameOf(t)} staat vast op ${at}`, 'Ongedaan', () => apply((c) => {
+          c.begin = old.begin;
+          const o = old.timers.find((x) => x.id === t.id), n = c.timers.find((x) => x.id === t.id);
+          if (n) for (const k of ['pin', 'at', 'gap']) { if (o[k] == null) delete n[k]; else n[k] = o[k]; }
+        }));
+      },
+    }, icon('pin'));
+  }
 
   function prepRows(p) {
     const spots = [], out = [], timed = Object.keys(p).length > 0 || s.timers.some((t) => isTodo(t) && t.at);
-    for (const { sec, rows: list } of groups(s)) {
+    const view = viewOf(s, only, (v) => { setOnly(v); rows(); tick(); });
+    if (view.chips) out.push(view.chips);
+    for (const { sec, rows: list } of view.shown) {
       const sid = sec?.id ?? '', closed = shut.has(sid), els = [];
       if (sec) {
         const left = list.filter((t) => isDone(s, t)).length;
@@ -355,7 +394,7 @@ function control(id) {
             todo ? h('span', { className: 'pl num' + (t.at ? '' : ' none'), hidden: !t.at && !timed }, t.at || '') : when.planned,
             h('button', { className: 'open', type: 'button', title: 'Wijzigen', onclick: () => edit(t) }, h('b', {}, nameOf(t)),
               h('small', {}, [t.speaker, t.note, t.auto && !todo && 'daarna automatisch door'].filter(Boolean).join(' · '))),
-            t.pin && h('span', { className: 'pinned', title: 'Vaste begintijd' }, icon('pin')),
+            todo ? null : pinBtn(t, p),
             todo ? btn('klok', () => edit(t, true), { ic: 'plus', cls: 'chip', title: `Klok zetten op ${nameOf(t)}` })
               : h('button', { type: 'button', className: 'chip on num', title: 'Timer wijzigen', onclick: () => edit(t) }, icon('clock'), lenText(t)));
           drawn.push({ id: t.id, row, when: todo ? null : when, ck });
@@ -420,7 +459,7 @@ function control(id) {
         const row = h('div', { className: 'row' }, grip(t, (e) => drag(e, wrap, spots, (x) => apply((c) => act.move(c, t.id, x.n < n ? x.n + 1 : x.n)))), when.planned,
           h('button', { className: 'open', type: 'button', title: 'Timer wijzigen', onclick: () => edit(t) }, h('b', {}, nameOf(t)),
             h('small', {}, [t.speaker, t.auto && 'daarna automatisch door'].filter(Boolean).join(' · '))),
-          h('span', { className: 'end' }, h('span', { className: 'len num' }, lenText(t)), when.expected),
+          h('span', { className: 'end' }, h('span', { className: 'len num' }, lenText(t)), when.expected), pinBtn(t, p),
           btn('', on('play', t.id), { ic: 'play', cls: 'ic', title: `${nameOf(t)} nu starten` }));
         const wrap = h('div', { className: 'blk' }, hint, row);
         drawn.push({ id: t.id, row, when });
@@ -476,6 +515,7 @@ function control(id) {
 
   function loadList(data, append) {
     const old = structuredClone(s), n = data.rows.length;
+    setOnly('');
     apply((c, now) => act.load(c, now, data, append));
     toast(`${n} ${n === 1 ? 'regel' : 'regels'} ingelezen`, 'Ongedaan', () => apply((c) => {
       for (const k of ['timers', 'secs', 'begin', 'cur', 'run', 'begun', 'hist', 'view', 'stage', 'crew']) c[k] = old[k] ?? (k === 'secs' ? [] : old[k]);
@@ -508,8 +548,9 @@ function control(id) {
   }
 
   /** Regel toevoegen of wijzigen. [clock]: van een punt een timer maken. */
-  function edit(t, clock) {
-    const x = t ?? newTimer({ sec: s.secs?.at(-1)?.id ?? '' }), err = h('p', { className: 'err small', role: 'alert' });
+  function edit(t, clock, fix) {
+    const here = viewOf(s, only).shown.at(-1)?.sec?.id;
+    const x = t ?? newTimer({ sec: here ?? '' }), err = h('p', { className: 'err small', role: 'alert' });
     const title = h('input', { value: x.title, maxLength: 120 }), speaker = h('input', { value: x.speaker, maxLength: 80 }), note = h('textarea', { value: x.note, rows: 2, maxLength: 500 });
     const mode = pick(clock ? 'down' : x.mode, [['down', 'Aftellen'], ['until', 'Aftellen tot een tijdstip'], ['up', 'Optellen'], ['clock', 'Huidige tijd'], ['todo', 'Geen klok, alleen afvinken']]);
     const sec = pick(x.sec ?? '', [['', 'Geen onderdeel'], ...(s.secs ?? []).map((y) => [y.id, y.name])]);
@@ -537,6 +578,7 @@ function control(id) {
       if (!t && full()) return;
       const n = { ...x, title: title.value.trim(), speaker: speaker.value.trim(), note: note.value.trim(), sec: sec.value, mode: m, dur: ms ?? x.dur, until: until.value || x.until, tod: tod.value, at: at.value, pin: !todo && !!at.value, auto: auto.checked && !todo && m !== 'clock' };
       if (n.pin) delete n.gap;
+      if (!viewOf(s, only).shown.some((g) => (g.sec?.id ?? '') === n.sec)) setOnly('');
       apply((c, now) => act.save(c, now, n));
       d.close();
     };
@@ -552,6 +594,7 @@ function control(id) {
     d.dataset.form = '1';
     if (!t) title.focus();
     if (clock) { dur.focus(); dur.select(); }
+    if (fix) { err.textContent = 'Er is nog geen begintijd. Vul bij "Vaste begintijd" in hoe laat dit begint.'; at.focus(); }
   }
 
   function editSec(x) {
@@ -560,6 +603,7 @@ function control(id) {
     const dots = h('div', { className: 'dots', role: 'group', 'aria-label': 'Kleur' }, COLORS.map((c, i) => h('button', { type: 'button', className: c === color ? 'on' : '', style: `background:${c}`, 'aria-label': `Kleur ${i + 1}`, onclick: (e) => { color = c; dots.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.currentTarget)); } })));
     const save = () => {
       if (!name.value.trim()) { err.textContent = 'Vul een naam in.'; return name.focus(); }
+      if (!x) setOnly('');
       apply((c, now) => act.saveSec(c, now, { ...cur, name: name.value.trim(), color }));
       d.close();
     };
@@ -842,12 +886,12 @@ function stage(wait) {
 /** Crewscherm: nu en straks links, taken rechts. [can]: mag punten afvinken. */
 function crew(wait, id, can) {
   const f = faceView(), title = h('b', { className: 'nm' }), net = h('span', { className: 'small mut' }), news = h('div'), next = h('div', { className: 'next' }), todo = h('div'), list = h('div'), older = h('div', { className: 'log' }), tod = h('span', { className: 'num' });
-  const todoBox = h('section', {}, h('div', { className: 'lb' }, 'TE DOEN'), todo), KEY = 'showfriend.filter.' + id;
-  let last, first = true, cells = {}, show = null, filter = localStorage.getItem(KEY) ?? '';
+  const todoBox = h('section', {}, h('div', { className: 'lb' }, 'TE DOEN'), todo), listBox = h('section', {}, h('div', { className: 'lb' }, 'DRAAIBOEK'), list), views = h('div'), KEY = 'showfriend.filter.' + id, VIEW = 'showfriend.beeld.' + id;
+  let view = null, seen = localStorage.getItem(VIEW) ?? '', last, first = true, cells = {}, show = null, filter = localStorage.getItem(KEY) ?? '';
   const pending = new Map();
   app.replaceChildren(h('div', { className: 'crew' }, h('div', { className: 'ctop' }, title, net, h('span', { className: 'spacer' }), tod),
     news, h('div', { className: 'two2' }, h('section', { className: 'nu' }, h('div', { className: 'pv' }, f.el), next, older),
-      h('div', {}, todoBox, h('section', {}, h('div', { className: 'lb' }, 'DRAAIBOEK'), list)))), wait);
+      h('div', {}, views, todoBox, listBox))), wait);
   wait.style.position = 'fixed';
 
   /** Vinkje versturen. Pas echt klaar als de bediening het heeft verwerkt. */
@@ -859,27 +903,53 @@ function crew(wait, id, can) {
       clearInterval(pending.get(t.id)?.timer);
       pending.delete(t.id);
       toast('Niet aangekomen. Misschien staat ShowFriend bij de bediening niet open.');
-      if (show) todos(show);
+      if (show) draw(show);
     };
     pending.set(t.id, { done, timer: setInterval(go, 2500) });
     go();
-    todos(show);
+    draw(show);
+  }
+
+  const pointRow = (s, t) => {
+    const wait = pending.get(t.id), done = wait ? wait.done : isDone(s, t), ck = tickBox(done, t.title, (v) => ask1(t, v));
+    ck.disabled = !can;
+    ck.classList.toggle('busy', !!wait);
+    return h('div', { className: 'row' + (done ? ' done' : '') }, ck, h('div', { className: 'txt' }, h('b', {}, t.title), h('small', {}, [t.at, t.speaker].filter(Boolean).join(' · ')), t.note && h('div', { className: 'note small' }, t.note)));
+  };
+  const headRow = (g) => g.sec && h('div', { className: 'lb sub' }, h('i', { className: 'bol', style: `background:${g.sec.color}` }), g.sec.name);
+
+  function draw(s) {
+    view = viewOf(s, seen, (v) => { seen = v; localStorage.setItem(VIEW, v); draw(s); });
+    views.replaceChildren(...(view.chips ? [view.chips] : []));
+    todos(s);
+    plan1(s);
   }
 
   function todos(s) {
-    const all = s.timers.filter(isTodo), who = [...new Set(all.map((t) => t.speaker).filter(Boolean))].slice(0, 12);
+    // Bij Show staan de punten in het draaiboek zelf, onder hun timer.
+    const mine = view.shown.map((g) => ({ ...g, rows: g.rows.filter(isTodo) })), all = view.use === 'show' ? [] : mine.flatMap((g) => g.rows);
+    const who = [...new Set(all.map((t) => t.speaker).filter(Boolean))].slice(0, 12);
     todoBox.hidden = !all.length;
     const use = who.includes(filter) ? filter : '';
     const chip = (v, l) => h('button', { type: 'button', className: 'chip' + (v === use ? ' on' : ''), 'aria-pressed': String(v === use), onclick: () => { filter = v; localStorage.setItem(KEY, v); todos(s); } }, l);
-    const gs = groups(s).map((g) => ({ ...g, rows: g.rows.filter((t) => isTodo(t) && (!use || t.speaker === use)) })).filter((g) => g.rows.length);
-    todo.replaceChildren(...(who.length > 1 ? [h('div', { className: 'flt' }, chip('', 'Alles'), who.map((w) => chip(w, w)))] : []),
-      ...gs.flatMap((g) => [g.sec && h('div', { className: 'lb sub' }, h('i', { className: 'bol', style: `background:${g.sec.color}` }), g.sec.name),
-        ...g.rows.map((t) => {
-          const wait = pending.get(t.id), done = wait ? wait.done : isDone(s, t), ck = tickBox(done, t.title, (v) => ask1(t, v));
-          ck.disabled = !can;
-          ck.classList.toggle('busy', !!wait);
-          return h('div', { className: 'row' + (done ? ' done' : '') }, ck, h('div', { className: 'txt' }, h('b', {}, t.title), h('small', {}, [t.at, t.speaker].filter(Boolean).join(' · ')), t.note && h('div', { className: 'note small' }, t.note)));
-        })]).filter(Boolean));
+    const gs = mine.map((g) => ({ ...g, rows: g.rows.filter((t) => !use || t.speaker === use) })).filter((g) => g.rows.length);
+    todo.replaceChildren(...(who.length > 1 ? [h('div', { className: 'flt' }, chip('', 'Iedereen'), who.map((w) => chip(w, w)))] : []),
+      ...gs.flatMap((g) => [headRow(g), ...g.rows.map((t) => pointRow(s, t))]).filter(Boolean));
+  }
+
+  /** Het draaiboek met de timers; bij Show ook met de punten ertussen. */
+  function plan1(s) {
+    cells = {};
+    const gs = view.shown.filter((g) => view.live.includes(g)), mix = view.use === 'show';
+    listBox.hidden = !gs.length;
+    list.replaceChildren(...gs.flatMap((g) => [gs.length > 1 && headRow(g), ...g.rows.filter((t) => mix || !isTodo(t)).map((t) => {
+      if (isTodo(t)) { const el = pointRow(s, t); el.classList.add('sub1'); return el; }
+      const when = timeCells();
+      const row = h('div', { className: 'row' }, when.planned, h('div', { className: 'txt' }, h('b', {}, t.title || 'Timer'), t.speaker && h('div', { className: 'mut small' }, t.speaker), t.note && h('div', { className: 'note small' }, t.note)),
+        h('span', { className: 'end' }, h('span', { className: 'len num' }, t.mode === 'clock' ? '' : lenText(t)), when.expected));
+      cells[t.id] = { row, when };
+      return row;
+    })]).filter(Boolean));
   }
 
   return {
@@ -896,15 +966,7 @@ function crew(wait, id, can) {
       first = false;
       const rest = s.crew.slice(0, -1).reverse();
       older.replaceChildren(...(rest.length ? [h('p', { className: 'lb' }, 'EERDERE BERICHTEN')] : []), ...rest.map((x) => h('div', {}, h('span', { className: 'mut num' }, clockText(x.at) + '  '), x.text)));
-      todos(s);
-      cells = {};
-      list.replaceChildren(...clocks(s).map((t, i) => {
-        const when = timeCells();
-        const row = h('div', { className: 'row' }, when.planned, h('div', { className: 'txt' }, h('b', {}, t.title || `Timer ${i + 1}`), t.speaker && h('div', { className: 'mut small' }, t.speaker), t.note && h('div', { className: 'note small' }, t.note)),
-          h('span', { className: 'end' }, h('span', { className: 'len num' }, t.mode === 'clock' ? '' : lenText(t)), when.expected));
-        cells[t.id] = { row, when };
-        return row;
-      }));
+      draw(s);
     },
     tick(s, now) {
       f.draw({ ...s, stage: null, view: s.view === 'black' ? 'timer' : s.view }, now);
