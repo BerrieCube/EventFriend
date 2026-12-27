@@ -35,7 +35,7 @@ De apps zijn gratis te gebruiken, zonder account. Bij het eerste gebruik kies je
 - **Offline:** alles blijft op je apparaat.
 - **Eigen database:** je telefoon en laptop houden dezelfde gegevens via een eigen (gratis) project bij Supabase. ShowFriend deelt shows dan via dat project.
 
-Later wijzigen kan via het tandwiel, onder **Database**. De uitleg staat op de website onder `…/EventFriend/start/database/`. Een nieuw project maak je klaar met `supabase/installatie.sql`. Wijzigt er iets in `supabase/migrations/`, pas dat bestand dan ook aan.
+Later wijzigen kan via het tandwiel: in EventFriend en NoteFriend onder **Account en gegevens → Database**, in ShowFriend op het beginscherm. De uitleg staat op de website onder `…/EventFriend/start/database/`. Een nieuw project maak je klaar met `supabase/installatie.sql`. Wijzigt er iets in `supabase/migrations/`, pas dat bestand dan ook aan.
 
 ## Rentman koppelen
 
