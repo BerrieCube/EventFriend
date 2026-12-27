@@ -22,7 +22,7 @@ String databaseStatus() {
       : 'Je eigen database (${own.host}), niet ingelogd';
 }
 
-/// Instellingen → Database: later alsnog koppelen, of weer loskoppelen.
+/// Instellingen → Account en gegevens → Database: later alsnog koppelen, of weer loskoppelen.
 class DatabaseScreen extends StatelessWidget {
   const DatabaseScreen({super.key});
 

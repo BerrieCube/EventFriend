@@ -26,7 +26,7 @@ Future<void> applyStartChoice(String? choice) async {
 enum _View { choice, database, account }
 
 /// Vóór het eerste gebruik kiezen: offline of met een eigen database. De keuze
-/// wordt onthouden; daarna staat hij onder Instellingen → Database.
+/// wordt onthouden; daarna staat hij onder Instellingen → Account en gegevens.
 ///
 /// In de browser ook als je bent uitgelogd: een leeg dashboard met "Alles
 /// verwerkt" leek alsof je gegevens weg waren. Op Android alleen als de app
@@ -102,7 +102,7 @@ class _LoginGateState extends State<LoginGate> {
 
   List<Widget> _choice() => [
         _text('Hoe wil je $appName gebruiken? Je kunt dit later wijzigen bij '
-            'Instellingen, onder Database.'),
+            'Instellingen, onder Account en gegevens.'),
         const SizedBox(height: 20),
         _BigChoice(
             main: true,

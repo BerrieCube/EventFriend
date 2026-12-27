@@ -21,7 +21,7 @@ Verder: zoeken in alles, reservekopie maken en terugzetten, en meldingen als een
 **NoteFriend** is een aparte app met alleen het notitiegedeelte (Werk, Privé met pincode, Klussen, archief, prullenbak, Keep-import). Hij komt uit dezelfde code (`lib/main_notes.dart`) en gebruikt hetzelfde account en dezelfde synchronisatie: een notitie die je in NoteFriend maakt staat ook in EventFriend, en andersom.
 
 - Klusnotities tonen in NoteFriend alleen de klusnaam; de klus zelf open je in EventFriend.
-- Staan beide apps op je telefoon, dan kies je onder **Instellingen → Vergrendelscherm en widget** welke app de vastgezette notities en de notitie-widget verzorgt (standaard EventFriend).
+- Staan beide apps op je telefoon, dan kies je onder **Instellingen → Notities → Vergrendelscherm en widget** welke app de vastgezette notities en de notitie-widget verzorgt (standaard EventFriend).
 - Op de laptop: open de NoteFriend-webversie in Chrome of Edge en kies **App installeren** (adresbalk of menu). Dan heb je een eigen venster en icoon, en werkt hij ook offline.
 
 ## ShowFriend
@@ -35,11 +35,11 @@ De apps zijn gratis te gebruiken, zonder account. Bij het eerste gebruik kies je
 - **Offline:** alles blijft op je apparaat.
 - **Eigen database:** je telefoon en laptop houden dezelfde gegevens via een eigen (gratis) project bij Supabase. ShowFriend deelt shows dan via dat project.
 
-Later wijzigen kan via het tandwiel, onder **Database**. De uitleg staat op de website onder `…/EventFriend/start/database/`. Een nieuw project maak je klaar met `supabase/installatie.sql`. Wijzigt er iets in `supabase/migrations/`, pas dat bestand dan ook aan.
+Later wijzigen kan via het tandwiel, bij **Account en gegevens → Database**. De uitleg staat op de website onder `…/EventFriend/start/database/`. Een nieuw project maak je klaar met `supabase/installatie.sql`. Wijzigt er iets in `supabase/migrations/`, pas dat bestand dan ook aan.
 
 ## Rentman koppelen
 
-Als crewlid krijg je per opdrachtgever een iCal-link (agenda-synchronisatie). Voeg die toe via **Klussen → +** of het tandwiel rechtsboven. Je kunt op elk moment nieuwe agenda's toevoegen.
+Als crewlid krijg je per opdrachtgever een iCal-link (agenda-synchronisatie). Voeg die toe via **Klussen → +** of het tandwiel rechtsboven, bij **Klussen en reistijd**. Je kunt op elk moment nieuwe agenda's toevoegen.
 
 ## Installeren
 

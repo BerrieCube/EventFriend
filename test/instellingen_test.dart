@@ -1,0 +1,138 @@
+import 'dart:io';
+
+import 'package:eventfriend/app_mode.dart';
+import 'package:eventfriend/config.dart';
+import 'package:eventfriend/screens/settings.dart';
+import 'package:eventfriend/store.dart';
+import 'package:eventfriend/theme.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  late Directory dir;
+
+  Future<void> start(WidgetTester t, Size size) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = size;
+    addTearDown(t.view.reset);
+    await t.runAsync(() async {
+      dir = await Directory.systemTemp.createTemp('ef_i');
+      await store.init(path: dir.path);
+    });
+    await t.pumpWidget(MaterialApp(
+        theme: appTheme(),
+        supportedLocales: supportedLocales,
+        localizationsDelegates: localizationsDelegates,
+        home: const SettingsScreen()));
+  }
+
+  Future<void> stop(WidgetTester t) async {
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 3));
+    var done = false;
+    store.close().whenComplete(() => done = true);
+    for (var i = 0; i < 200 && !done; i++) {
+      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 5)));
+      await t.pump();
+    }
+    expect(done, isTrue, reason: 'opslag sluit');
+    dir.deleteSync(recursive: true);
+  }
+
+  Future<void> settle(WidgetTester t) async {
+    for (var i = 0; i < 8; i++) {
+      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 5)));
+      await t.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  const phone = Size(390, 844), laptop = Size(1280, 800);
+  // Alles wat vóór het opruimen in de lange lijst stond.
+  const everything = {
+    'Account en gegevens': [
+      'Account en synchroniseren',
+      'Automatisch bijwerken',
+      'Database',
+      'Reservekopie',
+    ],
+    'Klussen en reistijd': [
+      'Agenda\'s',
+      'Thuisadres',
+      'Vertrektijd berekenen',
+    ],
+    'Meldingen': ['Wijzigingen in klussen', 'Calltime-herinnering'],
+    'Notities': [
+      'Omgevingen',
+      'Beveiliging',
+      'Notities importeren uit Google Keep',
+      'Vergrendelscherm en widget',
+    ],
+    'Weergave': ['Vandaag', 'Klussen', 'Uren', 'Notities', 'Tools'],
+    'Over en hulp': ['Uitleg', 'Feedback geven'],
+  };
+
+  testWidgets('telefoon: zes regels, elk met een eigen scherm', (t) async {
+    await start(t, phone);
+    for (final e in everything.entries) {
+      await t.tap(find.text(e.key));
+      await settle(t);
+      for (final item in e.value) {
+        await t.scrollUntilVisible(find.text(item), 200,
+            scrollable: find.byType(Scrollable).last);
+        expect(find.text(item), findsWidgets, reason: '${e.key}: $item');
+      }
+      await t.pageBack();
+      await settle(t);
+      expect(find.text('Instellingen'), findsOneWidget);
+    }
+    await stop(t);
+  });
+
+  testWidgets('laptop: onderdelen links, inhoud rechts', (t) async {
+    await start(t, laptop);
+    // Het eerste onderdeel staat al open.
+    expect(find.text('Reservekopie'), findsOneWidget);
+    await t.tap(find.text('Weergave'));
+    await settle(t);
+    expect(find.text('Reservekopie'), findsNothing);
+    expect(find.text('Account en gegevens'), findsOneWidget);
+    // Een wijziging rechts is links meteen te zien.
+    expect(find.text('5 van 5 tabs aan'), findsOneWidget);
+    await t.tap(find.widgetWithText(SwitchListTile, 'Uren'));
+    await settle(t);
+    expect(find.text('4 van 5 tabs aan'), findsOneWidget);
+    await stop(t);
+  });
+
+  testWidgets('zonder meldingen op dit apparaat: geen onderdeel Meldingen',
+      (t) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    await start(t, laptop);
+    expect(find.text('Meldingen'), findsNothing);
+    await t.tap(find.text('Notities'));
+    await settle(t);
+    expect(find.text('Vergrendelscherm en widget'), findsNothing);
+    await stop(t);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('NoteFriend: drie onderdelen', (t) async {
+    appMode = AppMode.noteFriend;
+    addTearDown(() => appMode = AppMode.eventFriend);
+    await start(t, phone);
+    for (final s in everything.keys) {
+      final own = const ['Account en gegevens', 'Notities', 'Over en hulp']
+          .contains(s);
+      expect(find.text(s), own ? findsOneWidget : findsNothing, reason: s);
+    }
+    await stop(t);
+  });
+
+  test('links naar de uitleg', () {
+    expect(startPageUrl('event/', part: 'feedback').toString(),
+        'https://berriecube.github.io/EventFriend/start/event/#feedback');
+    expect(databaseGuideUrl().toString(),
+        'https://berriecube.github.io/EventFriend/start/database/');
+  });
+}

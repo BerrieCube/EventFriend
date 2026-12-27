@@ -804,7 +804,7 @@ class Store extends ChangeNotifier {
       if (kIsWeb) {
         final f = remoteIcalFetch;
         if (f == null) {
-          throw Exception('Koppel je database of log in (via het tandwiel) om agenda\'s in de browser op te halen.');
+          throw Exception('Koppel je database of log in (tandwiel, dan Account en gegevens) om agenda\'s in de browser op te halen.');
         }
         body = await f(c.url).timeout(const Duration(seconds: 30));
       } else {

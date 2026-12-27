@@ -488,7 +488,7 @@ class DeviceIntegration {
           'note_text',
           !mine
               ? 'De notitie-widget wordt nu verzorgd door $other. '
-                  'Gebruik die widget, of kies $appName in de instellingen.'
+                  'Gebruik die widget, of kies $appName bij Instellingen, Notities.'
               : (note == null ? null : withoutChecked(note.text)) ??
                   'Open een notitie in $appName en zet "Op widget" aan.');
       await HomeWidget.updateWidget(

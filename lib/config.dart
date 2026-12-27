@@ -10,12 +10,20 @@ const supabaseKey = 'sb_publishable_8KumaoytX310tgr-LnuWXQ_GQ2GKQ4l';
 
 /// Uitleg: stap voor stap een eigen database maken (web_start/database/).
 /// NoteFriend staat in de browser een map dieper dan EventFriend.
-Uri databaseGuideUrl({bool web = false, bool notes = false}) => web
-    ? Uri.base
-        .removeFragment()
-        .replace(query: '')
-        .resolve('${notes ? '../' : ''}start/database/')
-    : Uri.parse('https://berriecube.github.io/EventFriend/start/database/');
+Uri databaseGuideUrl({bool web = false, bool notes = false}) =>
+    startPageUrl('database/', web: web, notes: notes);
+
+/// Een pagina onder web_start/, met [part] als plek op die pagina.
+Uri startPageUrl(String page,
+    {bool web = false, bool notes = false, String part = ''}) {
+  final url = web
+      ? Uri.base
+          .removeFragment()
+          .replace(query: '')
+          .resolve('${notes ? '../' : ''}start/$page')
+      : Uri.parse('https://berriecube.github.io/EventFriend/start/$page');
+  return part.isEmpty ? url : url.replace(fragment: part);
+}
 
 /// ShowFriend: klok en draaiboek, een losse webpagina naast EventFriend.
 /// [title] maakt meteen een nieuwe show met die naam; dat deel van het adres

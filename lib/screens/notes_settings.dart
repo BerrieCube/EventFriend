@@ -20,83 +20,68 @@ const _palette = [
 ];
 
 /// Instellingen voor Notities: omgevingen, pincode Privé en Keep-import.
-class NotesSettingsScreen extends StatelessWidget {
-  const NotesSettingsScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Notities')),
-      body: StoreBuilder(builder: (context) {
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text(
-                'Je notities staan in drie gescheiden omgevingen, elk met eigen '
-                'labels, archief en prullenbak. Notities bij een klus komen '
-                'automatisch in ${store.spaceName('jobs')}.',
-                style: TextStyle(color: muted)),
-            const SectionTitle('Omgevingen'),
-            for (final s in Store.looseSpaces)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Card(
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      radius: 14,
-                      backgroundColor: spaceColor(s),
-                    ),
-                    title: Text(store.spaceName(s)),
-                    subtitle: Text(switch (s) {
-                      'jobs' => 'Automatisch: alle notities bij een klus',
-                      _ => 'Losse notities',
-                    }),
-                    trailing: const Icon(Icons.edit_outlined),
-                    onTap: () => _editSpace(context, s),
-                  ),
-                ),
+List<Widget> notesSettingsItems(BuildContext context) => [
+      Text(
+          'Je notities staan in drie gescheiden omgevingen, elk met eigen '
+          'labels, archief en prullenbak. Notities bij een klus komen '
+          'automatisch in ${store.spaceName('jobs')}.',
+          style: TextStyle(color: muted)),
+      const SectionTitle('Omgevingen'),
+      for (final s in Store.looseSpaces)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Card(
+            child: ListTile(
+              leading: CircleAvatar(
+                radius: 14,
+                backgroundColor: spaceColor(s),
               ),
-            const SectionTitle('Beveiliging'),
-            Card(
-              child: SwitchListTile(
-                secondary: const Icon(Icons.lock_outline),
-                title: Text('Pincode voor ${store.spaceName('private')}'),
-                subtitle: const Text(
-                    'Alleen op dit apparaat. Na vijf foute pogingen moet je wachten. '
-                    'De notities zelf worden niet versleuteld.'),
-                value: store.hasPin,
-                onChanged: (v) async {
-                  if (v) {
-                    final pin = await _askNewPin(context);
-                    if (pin != null) {
-                      await store.setPin(pin);
-                      privateUnlocked = true;
-                    }
-                  } else {
-                    if (await unlockPrivate(context)) {
-                      await store.setPin(null);
-                    }
-                  }
-                },
-              ),
+              title: Text(store.spaceName(s)),
+              subtitle: Text(switch (s) {
+                'jobs' => 'Automatisch: alle notities bij een klus',
+                _ => 'Losse notities',
+              }),
+              trailing: const Icon(Icons.edit_outlined),
+              onTap: () => _editSpace(context, s),
             ),
-            const SectionTitle('Google Keep'),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.download_outlined),
-                title: const Text('Notities importeren uit Google Keep'),
-                subtitle: const Text(
-                    'Titels, tekst, checklists, labels, vastgezet, archief en afbeeldingen'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => importKeepFlow(context),
-              ),
-            ),
-          ],
-        );
-      }),
-    );
-  }
-}
+          ),
+        ),
+      const SectionTitle('Beveiliging'),
+      Card(
+        child: SwitchListTile(
+          secondary: const Icon(Icons.lock_outline),
+          title: Text('Pincode voor ${store.spaceName('private')}'),
+          subtitle: const Text(
+              'Alleen op dit apparaat. Na vijf foute pogingen moet je wachten. '
+              'De notities zelf worden niet versleuteld.'),
+          value: store.hasPin,
+          onChanged: (v) async {
+            if (v) {
+              final pin = await _askNewPin(context);
+              if (pin != null) {
+                await store.setPin(pin);
+                privateUnlocked = true;
+              }
+            } else {
+              if (await unlockPrivate(context)) {
+                await store.setPin(null);
+              }
+            }
+          },
+        ),
+      ),
+      const SectionTitle('Google Keep'),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.download_outlined),
+          title: const Text('Notities importeren uit Google Keep'),
+          subtitle: const Text(
+              'Titels, tekst, checklists, labels, vastgezet, archief en afbeeldingen'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => importKeepFlow(context),
+        ),
+      ),
+    ];
 
 Future<void> _editSpace(BuildContext context, String s) async {
   final name = TextEditingController(text: store.spaceName(s));
