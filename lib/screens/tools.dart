@@ -6,6 +6,7 @@ import '../calc/calc.dart';
 import '../calc/defs.dart';
 import '../config.dart';
 import '../format.dart';
+import '../showfriend_logo.dart';
 import '../store.dart';
 import 'apps.dart';
 import 'clock.dart';
@@ -69,7 +70,7 @@ class ToolsScreen extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: _BigTile(
-                      icon: Icons.co_present_outlined,
+                      image: const ShowFriendLogo(size: 28),
                       label: 'ShowFriend',
                       onTap: () => launchUrl(showFriendUrl(web: kIsWeb),
                           mode: LaunchMode.externalApplication),
@@ -156,11 +157,14 @@ class ToolsScreen extends StatelessWidget {
 }
 
 class _BigTile extends StatelessWidget {
-  final IconData icon;
+  final IconData? icon;
+
+  /// Eigen logo in plaats van [icon].
+  final Widget? image;
   final String label;
   final VoidCallback onTap;
   const _BigTile(
-      {required this.icon, required this.label, required this.onTap});
+      {this.icon, this.image, required this.label, required this.onTap});
 
   @override
   Widget build(BuildContext context) => Card(
@@ -170,8 +174,9 @@ class _BigTile extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 8),
             child: Column(children: [
-              Icon(icon,
-                  size: 28, color: Theme.of(context).colorScheme.primary),
+              image ??
+                  Icon(icon,
+                      size: 28, color: Theme.of(context).colorScheme.primary),
               const SizedBox(height: 6),
               Text(label,
                   textAlign: TextAlign.center,

@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../config.dart';
 import '../format.dart';
 import '../pdf_export.dart';
+import '../showfriend_logo.dart';
 import '../store.dart';
 import '../travel.dart';
 import 'common.dart';
@@ -116,7 +117,7 @@ class JobDetailScreen extends StatelessWidget {
               if (!personal)
                 IconButton(
                     tooltip: 'Klok en draaiboek in ShowFriend',
-                    icon: const Icon(Icons.co_present_outlined),
+                    icon: const ShowFriendLogo(),
                     onPressed: () => launchUrl(
                         showFriendUrl(title: job.title, web: kIsWeb),
                         mode: LaunchMode.externalApplication)),
