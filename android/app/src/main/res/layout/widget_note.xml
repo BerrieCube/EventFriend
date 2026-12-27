@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Lettergrootte en aantal regels bepaalt WidgetViews per formaat. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
@@ -12,6 +13,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:ellipsize="end"
+        android:includeFontPadding="false"
         android:maxLines="1"
         android:textColor="#EF9F27"
         android:textSize="13sp"
@@ -21,9 +23,9 @@
         android:id="@+id/note_text"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="4dp"
         android:layout_weight="1"
         android:ellipsize="end"
+        android:includeFontPadding="false"
         android:textColor="#E8E6E1"
         android:textSize="14sp" />
 </LinearLayout>

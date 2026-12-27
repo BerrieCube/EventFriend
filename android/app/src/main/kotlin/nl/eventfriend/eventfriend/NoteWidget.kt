@@ -3,7 +3,7 @@ package nl.eventfriend.eventfriend
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.widget.RemoteViews
+import android.os.Bundle
 import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
 
@@ -16,18 +16,20 @@ class NoteWidget : HomeWidgetProvider() {
         widgetData: SharedPreferences,
     ) {
         for (id in appWidgetIds) {
-            val views = RemoteViews(context.packageName, R.layout.widget_note).apply {
-                setTextViewText(R.id.note_title, widgetData.getString("note_title", "Notitie"))
-                setTextViewText(
-                    R.id.note_text,
-                    widgetData.getString("note_text", "Open een notitie en zet \"Op widget\" aan."),
-                )
-                setOnClickPendingIntent(
-                    R.id.widget_root,
-                    HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java),
-                )
-            }
+            val open = HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java)
+            val views = WidgetViews.note(context, appWidgetManager, id, widgetData, open)
             appWidgetManager.updateAppWidget(id, views)
         }
+    }
+
+    /** Versleept naar een ander formaat: opnieuw bepalen wat er past. */
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        onUpdate(context, appWidgetManager, intArrayOf(appWidgetId))
     }
 }

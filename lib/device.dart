@@ -498,26 +498,43 @@ class DeviceIntegration {
     }
   }
 
-  /// Volgende klus: lopende of eerstvolgende.
   Future<void> _refreshNextJobWidget() async {
-    final t = DateTime.now();
-    final next = store.planningJobs.where((j) => j.end.isAfter(t)).firstOrNull;
-    if (next == null) {
-      await HomeWidget.saveWidgetData<String>(
-          'next_title', 'Geen klussen gepland');
-      await HomeWidget.saveWidgetData<String>('next_time', '');
-      await HomeWidget.saveWidgetData<String>('next_loc', '');
-    } else {
-      final when = sameDay(next.start, t)
-          ? 'Vandaag ${hm(next.start)}–${hm(next.end)}'
-          : '${dateShort(next.start)} · ${hm(next.start)}–${hm(next.end)}';
-      await HomeWidget.saveWidgetData<String>('next_title', next.title);
-      await HomeWidget.saveWidgetData<String>('next_time', when);
-      await HomeWidget.saveWidgetData<String>('next_loc', next.location);
+    final data = nextJobWidgetData(store.planningJobs, DateTime.now());
+    for (final e in data.entries) {
+      await HomeWidget.saveWidgetData<String>(e.key, e.value);
     }
     await HomeWidget.updateWidget(
         qualifiedAndroidName: 'nl.eventfriend.eventfriend.NextJobWidget');
   }
+}
+
+/// Teksten voor de widget "volgende klus": de lopende of eerstvolgende klus, en
+/// in `next_more` wat er daarna komt (per regel: titel, tab, datum en tijd).
+/// Hoeveel daarvan te zien is, hangt af van het formaat (WidgetViews.java).
+Map<String, String> nextJobWidgetData(Iterable<Job> jobs, DateTime now) {
+  String when(Job j) => sameDay(j.start, now)
+      ? 'Vandaag ${hm(j.start)}–${hm(j.end)}'
+      : '${dateShort(j.start)} · ${hm(j.start)}–${hm(j.end)}';
+  String oneLine(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  final open = jobs.where((j) => j.end.isAfter(now)).take(9).toList();
+  if (open.isEmpty) {
+    return {
+      'next_title': 'Geen klussen gepland',
+      'next_time': '',
+      'next_loc': '',
+      'next_more': '',
+    };
+  }
+  final next = open.first;
+  return {
+    'next_title': next.title,
+    'next_time': when(next),
+    'next_loc': next.location,
+    'next_more': [
+      for (final j in open.skip(1)) '${oneLine(j.title)}\t${when(j)}',
+    ].join('\n'),
+  };
 }
 
 final device = DeviceIntegration();
