@@ -213,3 +213,65 @@ test('een blad per dag wordt niet samengevoegd, dubbele namen krijgen het blad e
   assert.equal(overview([sheet('Blad1', 'Tijd;Wat\n09:00;A\n10:00;B')]).join, false, 'gewoon draaiboek blijft zoals het was');
   assert.deepEqual(suggestPoints(auto('Tijd;Wat\nOchtend;\n09:00;A\n10:00;B\nMiddag;\n13:00;C\n14:00;D').list), [], 'ochtend en middag houden allebei een klok');
 });
+
+const side = (text) => joined([sheet('Blad1', text)]);
+
+test('twee tabellen naast elkaar, elk een eigen onderdeel', () => {
+  const { o, points, list } = side(`Callsheet congres;;;;;;;
+;;;;;;;
+Opbouw;;;;Programma;;;
+Tijd;Wat;Wie;;Van;Tot;Titel;Spreker
+07:00;Lossen;Crew;;13:00;13:10;Opening;Anna
+08:00;Truss;Licht;;13:10;13:40;Keynote;Bob
+;;;;13:40;14:00;Panel;Cor`);
+  assert.deepEqual(o, { use: [true], join: true, many: true });
+  assert.deepEqual(points, ['Opbouw']);
+  assert.deepEqual(brief(list), ['todo|Opbouw|Lossen|07:00', 'todo|Opbouw|Truss|08:00', 'item|Programma|Opening|13:00', 'item|Programma|Keynote|13:10', 'item|Programma|Panel|13:40']);
+  assert.deepEqual(list.map((x) => x.speaker), ['Crew', 'Licht', 'Anna', 'Bob', 'Cor']);
+});
+
+test('twee zalen tegelijk: één krijgt de klok, de andere wordt punten', () => {
+  const rooms = ['item|Zaal A|Opening|09:00', 'item|Zaal A|Keynote|09:30', 'todo|Zaal B|Workshop|09:00', 'todo|Zaal B|Demo|09:45'];
+  const a = side('Tijd;Zaal A;;Tijd;Zaal B\n09:00;Opening;;09:00;Workshop\n09:30;Keynote;;09:45;Demo');
+  assert.deepEqual(a.points, ['Zaal B']);
+  assert.deepEqual(brief(a.list), rooms, 'naam van de zaal als kopje');
+  assert.deepEqual(brief(side('Zaal A;;Zaal B;\nTijd;Wat;Tijd;Wat\n09:00;Opening;09:00;Workshop\n09:30;Keynote;09:45;Demo').list), rooms, 'zonder lege kolom ertussen');
+  assert.deepEqual(suggestPoints(auto('Tijd;Wat;Categorie\n09:00;A;Zaal 1\n09:10;B;Zaal 2\n09:20;C;Zaal 1\n09:30;D;Zaal 2').list), [], 'om en om is niet tegelijk');
+});
+
+test('naast elkaar: zonder namen, kolommen in andere volgorde en samengevoegde kopjes', () => {
+  const secs = (t) => [...new Set(side(t).rows.slice(1).map((r) => r[0]))];
+  assert.equal(side('Tijd;Wat;;Tijd;Wat\n09:00;A;;13:00;C\n10:00;B;;14:00;D').rows[0][0], 'Begintijd', 'loopt door: geen onderdelen');
+  assert.deepEqual(secs('Tijd;Wat;;Tijd;Wat\n09:00;A;;09:00;C\n10:00;B;;10:00;D'), ['Tabel 1', 'Tabel 2']);
+  assert.deepEqual(brief(side('X1 links;;;X2 rechts;;\nTijd;Wat;;Wie;Tijd;Wat\n09:00;A;;Bob;13:00;C').list).length, 2);
+  assert.equal(side('Links;;;Rechts;;\nTijd;Wat;;Wie;Tijd;Wat\n09:00;A;;Bob;13:00;C').list[1].speaker, 'Bob', 'kolom na de lege kolom hoort rechts');
+  assert.deepEqual(side('Links;;;;Rechts;;;\nTijd;Wat;;Wie;Tijd;Wat;;Wie\n09:00;A;;Bob;13:00;C;;Cor').list.map((x) => x.speaker), ['Bob', 'Cor'], 'samengevoegd kopje');
+  assert.deepEqual(secs('Links;;;Rechts;\nTijd;Wat;;Tijd;Wat\nOchtend;;;Ochtend;\n09:00;A;;09:00;C'), ['Links: Ochtend', 'Rechts: Ochtend']);
+});
+
+test('naast elkaar: lager begonnen, drie tabellen, lijstje zonder tijd en tabellen eronder', () => {
+  assert.deepEqual(brief(side('Opbouw;;;;\nTijd;Wat;;;\n07:00;Lossen;;Programma;\n08:00;Truss;;Tijd;Titel\n09:00;Licht;;13:00;Opening\n;;;13:30;Keynote').list),
+    ['todo|Opbouw|Lossen|07:00', 'todo|Opbouw|Truss|08:00', 'todo|Opbouw|Licht|09:00', 'item|Programma|Opening|13:00', 'item|Programma|Keynote|13:30']);
+  assert.deepEqual([...new Set(side('Zaal 1;;;Zaal 2;;;Zaal 3;\nTijd;Wat;;Tijd;Wat;;Tijd;Wat\n09:00;x;;11:00;y;;13:00;z').list.map((x) => x.sec))], ['Zaal 1', 'Zaal 2', 'Zaal 3']);
+  assert.deepEqual(brief(side('Programma;;;;Klussen;\nTijd;Wat;Wie;;Taak;Wie\n09:00;Opening;Anna;;Accu\'s laden;Bob').list), ['item|Programma|Opening|09:00', "todo|Klussen|Accu's laden|"]);
+  const mix = side(`Opbouw;;;Programma;
+Tijd;Wat;;Tijd;Wat
+07:00;Lossen;;13:00;Opening
+08:00;Truss;;13:30;Keynote
+;;;;
+Afbouw;;;;
+Tijd;Wat;Wie;Notitie;
+17:00;Podium leeg;Crew;Let op;`);
+  assert.deepEqual([...new Set(mix.list.map((x) => x.sec))], ['Opbouw', 'Programma', 'Afbouw']);
+  assert.equal(mix.list.at(-1).note, 'Let op');
+});
+
+test('naast elkaar: de afbouw onder de opbouw komt na het programma', () => {
+  assert.deepEqual([...new Set(side('Opbouw;;;Programma;\nTijd;Wat;;Tijd;Wat\n07:00;Lossen;;13:00;Opening\n08:00;Truss;;13:30;Keynote\nAfbouw;;;;\nTijd;Wat;;;\n00:30;Laden;;;').list.map((x) => x.sec))], ['Opbouw', 'Programma', 'Afbouw']);
+});
+
+test('één tabel blijft één tabel, ook met lege of dubbele kolommen', () => {
+  for (const t of ['Tijd;;Wat;;Wie\n09:00;;A;;Bob\n10:00;;B;;Cor', 'Tijd;Onderdeel;;Omschrijving;Wie\n09:00;A;;Lang;Bob\n10:00;B;;Kort;Cor', 'Van;Tot;Van;Tot;Titel\n09:00;10:00;09:05;10:05;A\n10:00;11:00;10:05;11:05;B',
+    'Tijd;Wat;Licht;;Geluid;Video\n09:00;A;x;;y;z\n10:00;B;x;;y;z', 'Tijd;Onderdeel;;Duur;Omschrijving\n09:00;A;;10;x\n10:00;B;;10;y'])
+    assert.deepEqual(overview([sheet('Blad1', t)]), { use: [true], join: false, many: false }, t);
+});

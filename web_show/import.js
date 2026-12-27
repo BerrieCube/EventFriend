@@ -35,12 +35,17 @@ function guessSeparator(text) {
   return best;
 }
 
+/** Per tabel: de kolommen waar een lege kolom vóór stond (die is weggehaald). */
+const blanks = new WeakMap();
+
 /** Even brede rijen, zonder lege kolommen en zonder lege rijen aan het eind. */
 function tidy(rows) {
   while (rows.length && !rows.at(-1).some(Boolean)) rows.pop();
   const width = rows.reduce((a, r) => Math.max(a, r.length), 0);
   const keep = [...Array(width).keys()].filter((c) => rows.some((r) => r[c]));
-  return rows.map((r) => keep.map((c) => r[c] ?? ''));
+  const out = rows.map((r) => keep.map((c) => r[c] ?? ''));
+  blanks.set(out, new Set(keep.flatMap((c, i) => (i && c - keep[i - 1] > 1 ? [i] : []))));
+  return out;
 }
 
 export function decodeText(buf) {
@@ -288,9 +293,125 @@ function fillDown(v) {
 // ---------- Tabbladen en losse tabellen samenvoegen ----------
 const isTimed = (m) => m === 'start' || m === 'end' || m === 'dur';
 
-/** Alle regels van een blad, ook als er meerdere tabellen met eigen kopjes in staan. */
-function readSheet(rows) {
-  const first = findHeader(rows);
+const noTimes = (r) => !r.some((x) => times(x).length);
+/** Eén tekst in een rij (verder leeg): de naam van een tabel of een tussenkop. */
+const nameIn = (r) => { const c = r.filter(Boolean); return c.length === 1 && !times(c[0]).length && /[a-z]{2}/i.test(c[0]) ? c[0].replace(/\s+/g, ' ').slice(0, 60) : ''; };
+const known = (r) => r.map(fieldOf);
+const hasText = (r) => r.some((x) => x && !isTimed(fieldOf(x)));
+
+/** Zijn dit de kopjes van twee losse tabellen? [apart]: er zit een lege kolom tussen. */
+function twoTables(a, b, apart) {
+  const fa = known(a), fb = known(b);
+  if (!hasText(a) || !hasText(b)) return false;
+  if (fa.includes('start') && fb.includes('start')) return true;
+  // Een lijstje zonder tijden ernaast: alleen als een kopje letterlijk terugkomt.
+  return apart && fa.includes('title') && fb.includes('title') && [...fa, ...fb].some(isTimed) && a.some((x, i) => fa[i] && b.some((y) => clean(y) === clean(x)));
+}
+
+/** Kolommen waar in kopjesrij [n] een volgende tabel begint; leeg als het er één is. */
+function cutsIn(rows, n, gaps) {
+  const r = rows[n], out = [];
+  if (!noTimes(r)) return out;
+  const apart = (c) => gaps.has(c) || rows.slice(n, n + 6).every((x) => !x[c - 1]);
+  const words = (from, to) => r.slice(from, to).filter(Boolean).map(clean);
+  for (let b = r.findIndex(Boolean); b >= 0;) {
+    const ok = [];
+    for (let c = b + 1; c < r.length; c++) if (r[c] && twoTables(r.slice(b, c), r.slice(c), apart(c))) ok.push(c);
+    // Precies dezelfde kopjes nog een keer, anders na een lege kolom, anders bij de volgende begintijd.
+    const same = ok.find((c) => { const w = words(b, c); return w.every((x, i) => x === words(c)[i]); });
+    const cut = same ?? ok.find(apart) ?? ok.find((c) => clean(r[c]) === clean(r[b])) ?? ok.find((c) => fieldOf(r[c]) === 'start');
+    if (cut == null) break;
+    out.push(cut);
+    b = cut;
+  }
+  return out;
+}
+
+/** Rijen opdelen in stroken, geknipt vóór de kolommen in [cuts]. */
+const slices = (r, cuts) => [0, ...cuts].map((c, i) => r.slice(c, cuts[i]));
+
+/** Naam in de laatste gevulde rij boven rij [n], per strook. */
+function namesAbove(rows, n, cuts) {
+  let at = n - 1;
+  while (at >= 0 && !rows[at].some(Boolean)) at--;
+  const parts = at < 0 ? [] : slices(rows[at], cuts);
+  const fits = parts.length && noTimes(rows[at]) && parts.every((x) => x.filter(Boolean).length < 2);
+  return fits ? { at, names: parts.map(nameIn) } : { at: n, names: [0, ...cuts].map(() => '') };
+}
+
+/** Onderdelen op volgorde van begintijd, zodat de afbouw na het programma komt. Na middernacht hoort bij de avond ervoor. */
+function byTime(rows) {
+  const list = [];
+  for (const r of rows) {
+    if (list.at(-1)?.sec !== r[0]) list.push({ sec: r[0], rows: [], at: null });
+    const g = list.at(-1), t = times(r[1])[0];
+    g.rows.push(r);
+    if (t != null) g.at ??= t < 5 * 3600 ? t + DAY : t;
+  }
+  // Zonder tijd: achteraan.
+  return list.sort((a, b) => (a.at ?? 9 * DAY) - (b.at ?? 9 * DAY)).flatMap((g) => g.rows);
+}
+
+/** Tabellen naast elkaar, elk als eigen onderdeel. */
+function sideBySide(parts) {
+  // Alleen links een naam: dat is de titel van het hele blad.
+  if (parts[0].name && parts.slice(1).every((p) => !p.name)) parts[0].name = '';
+  for (const p of parts) {
+    // "Tijd | Zaal A": het kopje zelf is de naam.
+    const f = known(p.rows[0]), own = f.includes('title') || p.rows[0].some((x) => clean(x) === 'naam') ? '' : p.rows[0].find((x, i) => x && !f[i]);
+    p.name ||= (own ?? '').replace(/\s+/g, ' ').slice(0, 60);
+    p.read = readTables(p.rows, p.name, true);
+  }
+  // Zonder namen: loopt de tijd rechts gewoon door, dan is het één lijst.
+  const starts = parts.map((p) => p.read.rows.map((r) => times(r[1])[0]).filter((x) => x != null));
+  const on = starts.every((x, i) => !i || !x.length || !starts[i - 1].length || x[0] >= Math.max(...starts[i - 1]));
+  const used = {};
+  parts.forEach((p, i) => {
+    if (!p.name && !(on && parts.every((x) => !x.name))) { p.name = `Tabel ${i + 1}`; for (const r of p.read.rows) r[0] ||= p.name; }
+    for (const n of new Set(p.read.rows.map((r) => r[0]))) (used[n.toLowerCase()] ??= new Set()).add(i);
+  });
+  // Dezelfde tussenkop in twee tabellen: naam van de tabel ervoor.
+  for (const p of parts) for (const r of p.read.rows) if (r[0] && p.name && r[0] !== p.name && used[r[0].toLowerCase()].size > 1) r[0] = `${p.name}: ${r[0]}`.slice(0, 60);
+  return { rows: byTime(parts.flatMap((p) => p.read.rows)), tables: parts.reduce((a, p) => a + p.read.tables, 0), timed: parts.some((p) => p.read.timed) };
+}
+
+/** Alle regels van een blad, ook met meerdere tabellen onder of naast elkaar. */
+function readSheet(rows, gaps = blanks.get(rows) ?? new Set(), part = false) {
+  const join = (list) => ({ rows: list.flatMap((x) => x.rows), tables: list.reduce((a, x) => a + x.tables, 0), timed: list.some((x) => x.timed) });
+  for (let n = 0; n < rows.length; n++) {
+    const cuts = cutsIn(rows, n, gaps);
+    if (!cuts.length) continue;
+    const { at, names } = namesAbove(rows, n, cuts), out = [];
+    // Tot aan een volgende tabel die niet in één strook past.
+    let end = rows.length;
+    for (let j = n + 1; j < rows.length; j++) {
+      const r = rows[j], f = known(r).filter(Boolean);
+      if (!noTimes(r) || new Set(f).size < 2 || !f.some(isTimed) || slices(r, cuts).filter((x) => x.some(Boolean)).length < 2) continue;
+      if (String(cutsIn(rows, j, gaps)) === String(cuts)) continue;
+      end = j;
+      break;
+    }
+    const below = end < rows.length ? namesAbove(rows, end, cutsIn(rows, end, gaps)).at : end;
+    if (at > 0) { const top = readSheet(rows.slice(0, at), gaps, true); if (top.timed) out.push(top); }
+    const body = rows.slice(n, below).map((r) => slices(r, cuts));
+    out.push(sideBySide(names.map((name, i) => ({ name, rows: body.map((r) => r[i]) }))));
+    if (below < rows.length) out.push(readSheet(rows.slice(below), gaps, true));
+    return join(out);
+  }
+  // Naast elkaar, maar de ene tabel begint lager dan de andere.
+  for (const c of gaps) {
+    const parts = [rows.map((r) => r.slice(0, c)), rows.map((r) => r.slice(c))], heads = parts.map(findHeader);
+    if (heads.includes(-1) || heads[0] === heads[1] || !twoTables(parts[0][heads[0]], parts[1][heads[1]], true)) continue;
+    return sideBySide(parts.map((p, i) => ({ name: namesAbove(p, heads[i], []).names[0], rows: p.slice(heads[i]) })));
+  }
+  // Boven of onder tabellen die naast elkaar staan: dan telt de naam erboven.
+  const h = part ? findHeader(rows) : -1;
+  return h < 0 ? readTables(rows) : readTables(rows.slice(h), namesAbove(rows, h, []).names[0], true);
+}
+
+/** Tabellen onder elkaar. [name]: naam van de tabel; [top]: de eerste rij is de kopjesrij. */
+function readTables(rows, name = '', top = false) {
+  const first = top ? 0 : findHeader(rows);
   const heads = rows.flatMap((r, i) => {
     if (i === first) return [i];
     const f = r.filter(Boolean).map(fieldOf);
@@ -298,8 +419,8 @@ function readSheet(rows) {
   });
   const tables = heads.length ? heads.map((x, i) => [x, heads[i + 1] ?? rows.length]) : [[-1, rows.length]];
   const out = [];
-  let head = '', any = false;
-  const title = (r) => { const c = r.filter(Boolean); return c.length === 1 && !times(c[0]).length && /[a-z]{2}/i.test(c[0]) ? c[0].replace(/\s+/g, ' ').slice(0, 60) : ''; };
+  let head = name, any = false;
+  const title = nameIn;
   // Titel van het hele blad telt niet, de naam boven een tabel wel.
   if (tables.length > 1) for (const r of rows.slice(0, heads[0])) head = title(r) || head;
   for (const [h, end] of tables) {
@@ -335,7 +456,18 @@ export function combine(sheets, pick) {
   return [head, ...rows].map((r) => r.filter((_, c) => keep[c]));
 }
 
-/** Onderdelen die beter punten kunnen worden dan timers (opbouw, beursvloer). */
+/** Onderdelen die tegelijk lopen met een eerder onderdeel: er is maar één klok. */
+function parallel(items, names) {
+  const at = (x) => ((x.start % DAY) + DAY) % DAY, keep = [], out = [];
+  for (const n of [...names].sort((a, b) => STAGE.test(b) - STAGE.test(a))) {
+    const mine = items.filter((x) => x.sec === n && x.start != null);
+    const end = (x) => at(x) + (x.dur || 1800), hit = (x) => keep.some((y) => at(x) < end(y) && at(y) < end(x)); // zonder duur: half uur
+    if (mine.length && mine.filter(hit).length > mine.length / 2) out.push(n); else keep.push(...mine);
+  }
+  return out;
+}
+
+/** Onderdelen die beter punten kunnen worden dan timers (opbouw, beursvloer, tweede zaal). */
 export function suggestPoints(list) {
   const items = list.filter((x) => x.kind === 'item'), names = sections(items);
   if (names.length < 2) return [];
@@ -346,7 +478,8 @@ export function suggestPoints(list) {
     const mine = items.filter((x) => x.sec === n);
     return mine.filter((x) => x.how === 'begin en eind' || x.how === 'duur').length < mine.length / 2;
   });
-  return out.length < names.length ? out : [];
+  const rest = names.filter((n) => !out.includes(n));
+  return rest.length ? [...out, ...parallel(items, rest)] : [];
 }
 
 /** Hoe "1:30" in de duurkolom bedoeld is, of null als dat niet speelt. */
@@ -422,7 +555,7 @@ export function build(rows, header, map, { pair = 'ms', gaps = true, fix = {}, o
       if (!d) x.warn = 'Begin en eind zijn gelijk';
       else if (d > DAY / 2) x.warn = 'Eindtijd ligt vóór de begintijd';
       else { x.dur = d; x.how = 'begin en eind'; if (x.given && Math.abs(x.given - d) >= 60) x.warn = `Duur in het bestand is ${Math.round(x.given / 60)} min`; }
-    } else if (x.given) { x.dur = x.given; x.how = x.fixed ? 'zelf ingevuld' : 'duur'; } else if (x.start != null && follow?.start != null && follow.start > x.start) { x.dur = follow.start - x.start; x.how = 'tot het volgende'; }
+    } else if (x.given) { x.dur = x.given; x.how = x.fixed ? 'zelf ingevuld' : 'duur'; } else if (x.start != null && follow?.start != null && follow.start > x.start && (follow.sec === x.sec || follow.start - x.start <= DAY / 2)) { x.dur = follow.start - x.start; x.how = 'tot het volgende'; }
     if (x.dur == null && !x.warn) x.warn = 'Geen duur gevonden';
     if (clock != null && x.start < clock - 59) { x.warn ||= `Overlapt ${Math.round((clock - x.start) / 60)} min met het vorige`; x.clash = true; }
     if (clock != null && x.start - clock >= 60) x.free = x.start - clock;
