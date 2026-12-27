@@ -1,10 +1,7 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../calc/calc.dart';
 import '../calc/defs.dart';
-import '../config.dart';
 import '../format.dart';
 import '../showfriend_logo.dart';
 import '../store.dart';
@@ -15,6 +12,7 @@ import 'contacts.dart';
 import 'docs.dart';
 import 'power_sheet.dart';
 import 'search.dart';
+import 'web_extras.dart' show openShowFriend;
 import 'year.dart';
 
 class ToolsScreen extends StatelessWidget {
@@ -72,8 +70,7 @@ class ToolsScreen extends StatelessWidget {
                     child: _BigTile(
                       image: const ShowFriendLogo(size: 28),
                       label: 'ShowFriend',
-                      onTap: () => launchUrl(showFriendUrl(web: kIsWeb),
-                          mode: LaunchMode.externalApplication),
+                      onTap: openShowFriend,
                     ),
                   ),
                 ]),

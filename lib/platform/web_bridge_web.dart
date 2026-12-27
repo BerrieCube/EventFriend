@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
@@ -27,6 +28,22 @@ String? takeChoice() {
 void setPath(String path) {
   if (web.window.location.hash == '#$path') return;
   web.window.history.replaceState(web.window.history.state, '', '#$path');
+}
+
+/// Briefje voor ShowFriend in dezelfde browser: deze database komt echt uit
+/// EventFriend. ShowFriend hoeft het dan niet te vragen, en wist het meteen.
+void leaveShowFriendNote(String host, String key) {
+  try {
+    web.window.localStorage.setItem(
+        'showfriend.koppeling',
+        jsonEncode({
+          'host': host,
+          'key': key,
+          'at': DateTime.now().millisecondsSinceEpoch,
+        }));
+  } catch (_) {
+    // Geen opslag (privévenster): dan vraagt ShowFriend het gewoon.
+  }
 }
 
 /// Bestanden die op het venster worden gesleept of met Ctrl+V geplakt.

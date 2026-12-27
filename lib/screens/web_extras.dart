@@ -5,8 +5,12 @@ library;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../config.dart';
 import '../platform/web_bridge.dart' as bridge;
+import '../store.dart';
+import '../sync.dart';
 
 typedef DroppedFiles = List<(String, Uint8List)>;
 
@@ -193,4 +197,14 @@ void readWebStart() {
     for (final p in bridge.startPath().split('/'))
       if (p.isNotEmpty) Uri.decodeComponent(p)
   ];
+}
+
+/// Opent ShowFriend, zo nodig met een nieuwe show [title].
+Future<void> openShowFriend({String? title}) async {
+  final loggedIn = sync.loggedIn, own = store.database;
+  final note = kIsWeb && loggedIn && own != null ? showFriendNote(own) : null;
+  if (note != null) bridge.leaveShowFriendNote(note.host, note.key);
+  await launchUrl(
+      showFriendUrl(title: title, web: kIsWeb, loggedIn: loggedIn, own: own),
+      mode: LaunchMode.externalApplication);
 }

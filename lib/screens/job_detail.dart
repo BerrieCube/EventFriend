@@ -1,9 +1,7 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import '../config.dart';
 import '../format.dart';
 import '../pdf_export.dart';
 import '../showfriend_logo.dart';
@@ -118,9 +116,7 @@ class JobDetailScreen extends StatelessWidget {
                 IconButton(
                     tooltip: 'Klok en draaiboek in ShowFriend',
                     icon: const ShowFriendLogo(),
-                    onPressed: () => launchUrl(
-                        showFriendUrl(title: job.title, web: kIsWeb),
-                        mode: LaunchMode.externalApplication)),
+                    onPressed: () => openShowFriend(title: job.title)),
               PopupMenuButton<String>(
                 tooltip: 'Meer',
                 onSelected: (v) async {

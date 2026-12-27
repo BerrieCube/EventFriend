@@ -3,6 +3,8 @@
 /// afgeschermd met Row Level Security (alleen jouw account kan erbij).
 library;
 
+import 'database.dart';
+
 /// Met --dart-define=SUPABASE_URL=… te wijzigen (alleen om te testen).
 const supabaseUrl = String.fromEnvironment('SUPABASE_URL',
     defaultValue: 'https://bzslnkuyspcxivmldkxq.supabase.co');
@@ -26,13 +28,46 @@ Uri startPageUrl(String page,
 }
 
 /// ShowFriend: klok en draaiboek, een losse webpagina naast EventFriend.
-/// [title] maakt meteen een nieuwe show met die naam; dat deel van het adres
-/// blijft op het apparaat en gaat niet naar de server.
-Uri showFriendUrl({String? title, bool web = false}) {
+/// [title] maakt meteen een nieuwe show met die naam. Wie is ingelogd, geeft
+/// ook mee via welke database: [own], of null voor de standaardverbinding.
+/// Nooit een wachtwoord, sessie of geheime sleutel. Alles na het hekje blijft
+/// op het apparaat en gaat niet naar de server.
+/// De ontvangende kant is `parseOpen` in web_show/db.js.
+Uri showFriendUrl(
+    {String? title,
+    bool web = false,
+    bool loggedIn = false,
+    DatabaseLink? own}) {
   final base = web
       ? Uri.base.removeFragment().resolve('show/')
       : Uri.parse('https://berriecube.github.io/EventFriend/show/');
-  return title == null
-      ? base
-      : Uri.parse('$base#nieuw=${Uri.encodeComponent(title)}');
+  final note = own == null ? null : showFriendNote(own);
+  // Een database die ShowFriend niet kan lezen, laten we weg: anders ging de
+  // hele link verloren, ook de titel.
+  final open = !loggedIn
+      ? null
+      : own == null
+          ? 'standaard'
+          : note == null
+              ? null
+              : '${note.host}!${note.key}';
+  final parts = [
+    if (open != null) 'open=${Uri.encodeComponent(open)}',
+    if (title != null) 'nieuw=${Uri.encodeComponent(title)}',
+  ];
+  return parts.isEmpty ? base : Uri.parse('$base#${parts.join('&')}');
+}
+
+/// Servernaam en openbare sleutel zoals ShowFriend ze accepteert (`validDb` in
+/// web_show/db.js), of null.
+({String host, String key})? showFriendNote(DatabaseLink own) {
+  final host = Uri.parse(own.url).authority, key = own.key.trim();
+  final ok = RegExp(r'^(localhost|127\.0\.0\.1)(:\d{1,5})?$').hasMatch(host) ||
+      RegExp(r'^(?=.{4,120}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$')
+          .hasMatch(host);
+  return ok &&
+          RegExp(r'^[\w.-]{16,400}$').hasMatch(key) &&
+          !isSecretKey(key)
+      ? (host: host, key: key)
+      : null;
 }
