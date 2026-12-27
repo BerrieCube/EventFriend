@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:eventfriend/main.dart' show HomeShell;
+import 'package:eventfriend/main_notes.dart' show NoteFriendHome;
 import 'package:eventfriend/screens/common.dart' show tabBack;
 import 'package:eventfriend/screens/notes.dart';
 import 'package:eventfriend/store.dart';
@@ -18,21 +20,28 @@ void main() {
     }
   }
 
-  Future<void> start(WidgetTester t, Size size, {bool trashed = false}) async {
+  Future<void> start(WidgetTester t, Size size,
+      {bool trashed = false,
+      bool archived = false,
+      bool jobs = false,
+      Widget home = const NotesScreen()}) async {
     t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     await t.runAsync(() async {
       dir = await Directory.systemTemp.createTemp('ef_s');
       await store.init(path: dir.path);
-      await store.setNotesSpace('all');
+      await store.setNotesSpace(jobs ? 'jobs' : 'all');
       final now = DateTime.now();
       for (var i = 0; i < 80; i++) {
         final n = Note(
             id: 'n$i',
             title: 'Notitie $i',
             text: 'Regel een\nRegel twee',
-            space: 'work',
+            space: jobs ? 'jobs' : 'work',
+            jobKey: jobs ? 'cal|klus' : null,
+            jobTitle: jobs ? 'Klus' : null,
+            archived: archived,
             order: i.toDouble(),
             created: now,
             updated: now);
@@ -44,7 +53,7 @@ void main() {
       theme: appTheme(),
       supportedLocales: supportedLocales,
       localizationsDelegates: localizationsDelegates,
-      home: const NotesScreen(),
+      home: home,
     ));
     await settle(t);
   }
@@ -200,4 +209,114 @@ void main() {
     expect(find.byTooltip('Verwijderen'), findsNothing);
     await stop(t);
   });
+
+  Future<void> menu(WidgetTester t, String item) async {
+    await t.tap(find.byTooltip('Menu'));
+    await settle(t);
+    await t.tap(find.text(item).last);
+    await settle(t);
+  }
+
+  for (final view in ['archief', 'prullenbak', 'klussen']) {
+    testWidgets('$view: balk bedekt de onderste notitie niet', (t) async {
+      const size = Size(360, 740);
+      // Android-navigatiebalk meerekenen.
+      t.view.padding = const FakeViewPadding(top: 24, bottom: 48);
+      t.view.viewPadding = const FakeViewPadding(top: 24, bottom: 48);
+      await start(t, size,
+          trashed: view == 'prullenbak',
+          archived: view == 'archief',
+          jobs: view == 'klussen');
+      if (view == 'archief') await menu(t, 'Archief');
+      if (view == 'prullenbak') await menu(t, 'Prullenbak');
+
+      // De lengte is eerst een schatting: doorgaan tot het echte einde.
+      while (list(t).pixels < list(t).maxScrollExtent) {
+        list(t).jumpTo(list(t).maxScrollExtent);
+        await settle(t);
+      }
+      final end = list(t).maxScrollExtent;
+      // De onderste kaart.
+      Finder? last;
+      for (var i = 0; i < 80; i++) {
+        final f = find.text('Notitie $i');
+        if (f.evaluate().isEmpty) continue;
+        if (last == null || t.getCenter(f).dy > t.getCenter(last).dy) last = f;
+      }
+      final cardOf =
+          find.ancestor(of: last!, matching: find.byType(NoteCard)).first;
+      final rect = t.getRect(cardOf);
+
+      await t.longPress(last);
+      await settle(t);
+      final bar = t.getRect(find.byTooltip('Klaar'));
+      expect(t.getRect(cardOf), rect, reason: 'verspringt niet');
+      expect(rect.bottom, lessThanOrEqualTo(bar.top));
+      expect(list(t).maxScrollExtent, end);
+
+      await t.tap(action('Klaar'));
+      await settle(t);
+      expect(t.getRect(cardOf), rect, reason: 'verspringt niet bij sluiten');
+      await stop(t);
+    });
+  }
+
+  testWidgets('draaien tijdens het selecteren: selectie en plek blijven',
+      (t) async {
+    await start(t, const Size(360, 740));
+    await t.longPress(await scrollDown(t, const Size(360, 740)));
+    await settle(t);
+    // Telefoon liggend, en een tablet die breed genoeg is voor de balk boven.
+    for (final size in const [Size(740, 360), Size(1100, 700), Size(360, 740)]) {
+      t.view.physicalSize = size;
+      await settle(t);
+      expect(t.takeException(), isNull);
+      expect(find.text('1').hitTestable(), findsOneWidget, reason: '$size');
+      expect(action('Verwijderen'), findsOneWidget, reason: '$size');
+      expect(list(t).pixels, greaterThan(500), reason: '$size');
+      final y = t.getCenter(action('Verwijderen')).dy;
+      expect(y > size.height / 2, size.width < 1000, reason: '$size');
+    }
+    await stop(t);
+  });
+
+  for (final MapEntry(key: name, value: size)
+      in {'smalle telefoon': const Size(320, 640), ...sizes}.entries) {
+    testWidgets('grote letters op $name: alle acties passen', (t) async {
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await start(t, size);
+      await t.longPress(find.text('Notitie 0'));
+      await settle(t);
+      expect(t.takeException(), isNull);
+      for (final tip in ['Klaar', 'Vastzetten / losmaken', 'Verwijderen']) {
+        expect(action(tip), findsOneWidget, reason: tip);
+        final r = t.getRect(find.byTooltip(tip));
+        expect(r.left >= 0 && r.right <= size.width, isTrue, reason: tip);
+      }
+      await stop(t);
+    });
+  }
+
+  for (final MapEntry(key: name, value: home) in <String, Widget>{
+    'NoteFriend': const NoteFriendHome(),
+    'EventFriend': const HomeShell(),
+  }.entries) {
+    testWidgets('$name: terugknop van Android sluit eerst de selectie',
+        (t) async {
+      await start(t, const Size(360, 740), home: home);
+      if (name == 'EventFriend') {
+        await t.tap(find.text('Notities').last);
+        await settle(t);
+      }
+      await t.longPress(find.text('Notitie 0'));
+      await settle(t);
+      expect(action('Verwijderen'), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await settle(t);
+      expect(find.byTooltip('Klaar'), findsNothing);
+      expect(find.text('Notitie 0').hitTestable(), findsOneWidget);
+      await stop(t);
+    });
+  }
 }

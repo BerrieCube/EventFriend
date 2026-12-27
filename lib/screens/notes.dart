@@ -26,6 +26,9 @@ import 'web_extras.dart';
 const _cardColor = Color(0xFF1B1C1F);
 const _line = Color(0xFF2E2F33);
 
+/// Hoogte van de balk onderaan: "Notitie maken…" of de acties bij selecteren.
+const _bottomBarHeight = 52.0;
+
 /// NoteFriend: de klus openen in EventFriend.
 Future<void> openInEventFriend(BuildContext context, String jobKey) async {
   final key = Uri.encodeComponent(jobKey);
@@ -2023,7 +2026,13 @@ class _NotesScreenState extends State<NotesScreen> {
           onRefresh: refreshAll,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.only(bottom: 24),
+            // Zonder "Notitie maken…" (archief, prullenbak, klussen) komt de
+            // selectiebalk er onderaan bij. Die ruimte is dan al vrij, zodat hij
+            // de onderste notitie niet bedekt. Staat de balk er, dan vervalt de
+            // ruimte: de lijst scrollt even ver en verspringt niet.
+            padding: EdgeInsets.only(
+                bottom: 24 +
+                    (wide || createHere || _selecting ? 0 : _bottomBarHeight)),
             children: [
               if (!wide) _topBar(wide),
               if (isNoteFriend)
@@ -2121,9 +2130,10 @@ class _NotesScreenState extends State<NotesScreen> {
             ],
           ));
       // Breed scherm: zoekbalk en selectiebalk staan vast boven de lijst.
-      return wide
-          ? Column(children: [_topBar(wide), Expanded(child: list)])
-          : list;
+      // Steeds dezelfde opbouw, zodat de plek in de lijst bewaard blijft als
+      // het scherm draait of het venster breder wordt.
+      return Column(
+          children: [if (wide) _topBar(wide), Expanded(child: list)]);
     });
   }
 
@@ -2134,7 +2144,7 @@ class _NotesScreenState extends State<NotesScreen> {
     final allArchived = _selectedNotes.every((n) => n.archived);
     final bar = Container(
         // Even hoog als wat hij vervangt: "Notitie maken…" of de zoekbalk.
-        height: bottom ? 52 : 60,
+        height: bottom ? _bottomBarHeight : 60,
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: bottom
             ? const BoxDecoration(border: Border(top: BorderSide(color: _line)))
@@ -2145,8 +2155,15 @@ class _NotesScreenState extends State<NotesScreen> {
               icon: const Icon(Icons.close),
               onPressed: () => setState(_selected.clear)),
           Expanded(
+              child: Align(
+            alignment: Alignment.centerLeft,
+            // Bij grote letters past het aantal zich aan de balk aan.
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
               child: Text('${_selected.length}',
-                  style: const TextStyle(fontSize: 18))),
+                  style: const TextStyle(fontSize: 18)),
+            ),
+          )),
           if (inTrash) ...[
             IconButton(
                 tooltip: 'Herstellen',
@@ -2337,7 +2354,7 @@ class _CreateBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(bottom ? 0 : 12),
         onTap: () => onTap(),
         child: Container(
-          height: 52,
+          height: _bottomBarHeight,
           padding: const EdgeInsets.only(left: 16),
           decoration: bottom
               ? const BoxDecoration(
