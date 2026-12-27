@@ -1620,7 +1620,8 @@ class _NotesScreenState extends State<NotesScreen> {
     _life = AppLifecycleListener(onHide: () {
       if (store.hasPin) {
         privateUnlocked = false;
-        if (mounted) setState(() {});
+        // Ook de selectie: die kan notities bevatten die nu verborgen zijn.
+        if (mounted) setState(_selected.clear);
       }
     });
   }
@@ -1720,8 +1721,15 @@ class _NotesScreenState extends State<NotesScreen> {
       .where((n) => _selected.contains(n.id))
       .toList();
 
-  void _toggle(Note n) => setState(() =>
-      _selected.contains(n.id) ? _selected.remove(n.id) : _selected.add(n.id));
+  void _toggle(Note n) {
+    _closeKeyboard();
+    setState(() => _selected.contains(n.id)
+        ? _selected.remove(n.id)
+        : _selected.add(n.id));
+  }
+
+  /// Het toetsenbord van de zoekbalk zou de selectiebalk onderaan bedekken.
+  void _closeKeyboard() => _searchFocus.unfocus();
 
   Future<void> _pinSelected() async {
     final notes = _selectedNotes;
@@ -1936,11 +1944,11 @@ class _NotesScreenState extends State<NotesScreen> {
         },
         onDropTag: _dropOnTag,
       );
-      final canCreate = !_needsPin &&
+      final createHere = !_needsPin &&
           _view != 'trash' &&
           _view != 'archive' &&
-          !_selecting &&
           _space != 'jobs'; // klusnotities maak je bij de klus
+      final canCreate = createHere && !_selecting;
       return PlainShortcuts(
           keys: {
             if (visible) ...{
@@ -1952,21 +1960,27 @@ class _NotesScreenState extends State<NotesScreen> {
             key: _scaffold,
             drawer:
                 wide ? null : Drawer(backgroundColor: _cardColor, child: menu),
-            bottomNavigationBar: !wide && canCreate
-                ? _CreateBar(onTap: _new, bottom: true)
-                : null,
+            // Telefoon: acties voor de selectie op de plek van "Notitie maken…",
+            // zodat ze altijd in beeld zijn en de lijst niet verspringt.
+            bottomNavigationBar: wide
+                ? null
+                : _selecting
+                    ? _selectionBar(bottom: true)
+                    : createHere
+                        ? _CreateBar(onTap: _new, bottom: true)
+                        : null,
             body: SafeArea(
               child:
                   Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 if (wide) SizedBox(width: 260, child: menu),
-                Expanded(child: _content(wide, canCreate)),
+                Expanded(child: _content(wide, createHere)),
               ]),
             ),
           ));
     });
   }
 
-  Widget _content(bool wide, bool canCreate) {
+  Widget _content(bool wide, bool createHere) {
     if (_needsPin) {
       return Column(children: [
         _topBar(wide),
@@ -2005,22 +2019,28 @@ class _NotesScreenState extends State<NotesScreen> {
     return LayoutBuilder(builder: (context, box) {
       final grid = store.notesGrid;
       final cols = grid ? (box.maxWidth / 250).floor().clamp(2, 5) : 1;
-      return RefreshIndicator(
+      final list = RefreshIndicator(
           onRefresh: refreshAll,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.only(bottom: 24),
             children: [
-              _topBar(wide),
+              if (!wide) _topBar(wide),
               if (isNoteFriend)
                 const UpdateCard(padding: EdgeInsets.fromLTRB(12, 4, 12, 4)),
-              if (wide && canCreate)
+              if (wide && createHere)
                 Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 600),
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                      child: _CreateBar(onTap: _new),
+                      // Blijft bij selecteren staan: anders verspringt de lijst.
+                      child: IgnorePointer(
+                        ignoring: _selecting,
+                        child: Opacity(
+                            opacity: _selecting ? 0.4 : 1,
+                            child: _CreateBar(onTap: _new)),
+                      ),
                     ),
                   ),
                 ),
@@ -2100,15 +2120,25 @@ class _NotesScreenState extends State<NotesScreen> {
               ],
             ],
           ));
+      // Breed scherm: zoekbalk en selectiebalk staan vast boven de lijst.
+      return wide
+          ? Column(children: [_topBar(wide), Expanded(child: list)])
+          : list;
     });
   }
 
-  Widget _topBar(bool wide) {
-    if (_selecting) {
-      final inTrash = _view == 'trash';
-      final allArchived = _selectedNotes.every((n) => n.archived);
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+  /// Aantal en acties voor de geselecteerde notities. Staat altijd vast in
+  /// beeld: onderaan op de telefoon, bovenaan op een breed scherm.
+  Widget _selectionBar({required bool bottom}) {
+    final inTrash = _view == 'trash';
+    final allArchived = _selectedNotes.every((n) => n.archived);
+    final bar = Container(
+        // Even hoog als wat hij vervangt: "Notitie maken…" of de zoekbalk.
+        height: bottom ? 52 : 60,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: bottom
+            ? const BoxDecoration(border: Border(top: BorderSide(color: _line)))
+            : null,
         child: Row(children: [
           IconButton(
               tooltip: 'Klaar',
@@ -2146,9 +2176,14 @@ class _NotesScreenState extends State<NotesScreen> {
                 icon: const Icon(Icons.delete_outline),
                 onPressed: _trashSelected),
           ],
-        ]),
-      );
-    }
+        ]));
+    return bottom
+        ? Material(color: _cardColor, child: SafeArea(top: false, child: bar))
+        : bar;
+  }
+
+  Widget _topBar(bool wide) {
+    if (wide && _selecting) return _selectionBar(bottom: false);
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
@@ -2180,7 +2215,15 @@ class _NotesScreenState extends State<NotesScreen> {
                   border: InputBorder.none,
                   isDense: true,
                 ),
-                onChanged: (v) => setState(() => _q = v),
+                // Zoeken tijdens het selecteren: eerst de selectie sluiten,
+                // anders raken geselecteerde notities uit beeld.
+                onTap: () {
+                  if (_selecting) setState(_selected.clear);
+                },
+                onChanged: (v) => setState(() {
+                  _q = v;
+                  _selected.clear();
+                }),
               ),
             ),
             if (_q.isNotEmpty)
@@ -2190,6 +2233,7 @@ class _NotesScreenState extends State<NotesScreen> {
                   onPressed: () => setState(() {
                         _q = '';
                         _search.clear();
+                        _selected.clear();
                       })),
             IconButton(
               tooltip: store.notesGrid ? 'Lijstweergave' : 'Rasterweergave',
@@ -2260,6 +2304,7 @@ class _NotesScreenState extends State<NotesScreen> {
           data: n.id,
           onDragStarted: () {
             HapticFeedback.selectionClick();
+            _closeKeyboard();
             setState(() => _selected.add(n.id));
           },
           feedback: Material(
