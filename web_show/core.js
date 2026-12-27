@@ -279,6 +279,35 @@ export const act = {
     for (const t of s.timers.filter((x) => x.sec === id)) rows ? act.remove(s, now, t.id) : (t.sec = '');
     s.secs = s.secs.filter((x) => x.id !== id);
   },
+  /**
+   * Timers van een onderdeel aan of uit. Uit: het worden punten met hun tijd
+   * erbij. Aan: punten met een tijd worden (weer) timers. De geplande tijden
+   * van de rest blijven staan.
+   */
+  secTimers(s, now, id, on) { keepFirst(s, () => {
+    const old = schedule(s, atTime(s.begin, s.begun ?? now)), rows = s.timers.filter((t) => t.sec === id), want = {};
+    for (const t of clocks(s)) if (old[t.id]) want[t.id] = clockText(old[t.id].s);
+    const c = current(s);
+    if (!on && c?.sec === id) {
+      const i = s.timers.indexOf(c), n = [...s.timers.slice(i + 1), ...s.timers.slice(0, i).reverse()].find((t) => !isTodo(t) && t.sec !== id);
+      if (n) act.select(s, now, n.id);
+    }
+    rows.forEach((t, i) => {
+      if (!on && !isTodo(t)) {
+        t.was = { mode: t.mode, auto: t.auto, pin: !!t.pin };
+        Object.assign(t, { mode: 'todo', auto: false, at: want[t.id] ?? '' });
+        delete t.pin; delete t.gap; delete want[t.id];
+      } else if (on && isTodo(t) && (t.was || t.at)) {
+        const next = rows.slice(i + 1).find((x) => x.at && isTodo(x)), a = atTime(t.at, now), d = next && a != null ? atTime(next.at, a) - a : 0;
+        if (t.at) want[t.id] = t.at;
+        if (!t.was) t.dur = d > 0 && d <= 12 * 60 * MIN ? d : 10 * MIN;
+        Object.assign(t, t.was ?? { mode: 'down' });
+        if (!t.pin) { delete t.pin; delete t.at; }
+        delete t.was;
+      }
+    });
+    keepTimes(s, now, want);
+  }); },
   moveSec(s, now, id, d) {
     const i = s.secs.findIndex((x) => x.id === id), j = i + d;
     if (i < 0 || j < 0 || j >= s.secs.length) return;
@@ -318,6 +347,23 @@ export const act = {
     s.crew = [...s.crew, { id: newId(), text, at: now }].slice(-20);
   },
 };
+
+/** Zorgt dat timers op hun tijd ("HH:MM" in [want]) blijven staan. */
+function keepTimes(s, now, want) {
+  const list = clocks(s), first = list.find((t) => want[t.id]);
+  if (!first) return;
+  if (list[0] === first) s.begin = want[first.id];
+  let t = atTime(s.begin, s.begun ?? now);
+  for (const x of list) {
+    const at = want[x.id] ? atTime(want[x.id], t ?? s.begun ?? now) : null;
+    if (!x.pin) delete x.gap;
+    if (at != null && !x.pin) {
+      if (t == null || at - t <= -MIN) { x.pin = true; x.at = want[x.id]; } else if (at - t >= MIN) x.gap = at - t;
+    }
+    if (at != null && (x.pin || x.gap)) t = at;
+    if (t != null) t = x.mode === 'until' ? Math.max(t, atTime(x.until, t) ?? t) : t + lengthOf(x);
+  }
+}
 
 /** Vóór de start: stond de eerste timer klaar, dan na verslepen weer de eerste. */
 function keepFirst(s, fn) {

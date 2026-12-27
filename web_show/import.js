@@ -235,6 +235,7 @@ export function guessColumns(rows, header) {
     if (who >= 0) map[who] = 'speaker'; else used.delete('speaker');
   }
   const body = rows.slice(header + 1, header + 40);
+  if (header >= 0) splitGroup(rows[header].map(clean), body, map, used);
   const share = (c, test) => { const v = body.map((r) => r[c]).filter(Boolean); return v.length ? v.filter(test).length / v.length : 0; };
   for (let c = 0; c < width; c++) {
     if (map[c] === 'skip' && header < 0 && share(c, (v) => times(v).length > 0 && v.length < 24) > 0.6) take(c, used.has('start') ? 'end' : 'start');
@@ -246,6 +247,106 @@ export function guessColumns(rows, header) {
     if (c != null && size(c)) take(c, 'title');
   }
   return map;
+}
+
+// Namen waaraan je ziet of er tijdens de show een klok bij hoort.
+const BACK = /opbouw|op- en afbouw|afbouw|inrichten|load.?(in|out)|build|strike|get.?in|laden|lossen|transport|logistiek|beurs|expo|stand|foyer|catering|crew|repetitie|rehearsal|sound ?check|voorbereiding|hotel/i;
+const STAGE = /programma|program|plenair|show|presentatie|podium|main ?stage|sessie|congres|voorstelling/i;
+
+/**
+ * "Onderdeel" is meestal de titel, maar staat er ook een kolom met namen en
+ * herhaalt "Onderdeel" zich (of is het samengevoegd), dan is het de groep.
+ */
+function splitGroup(heads, body, map, used) {
+  if (used.has('sec')) return;
+  const titles = heads.flatMap((x, c) => (WORDS.title.test(x) ? [c] : [])), name = heads.indexOf('naam');
+  const filled = (c) => body.map((r) => r[c]).filter(Boolean);
+  const group = titles.find((c) => {
+    const v = filled(c), n = new Set(v).size, most = Math.max(...heads.map((_, i) => filled(i).length));
+    return v.length && most > 2 && (n <= v.length / 2 || v.length <= most / 2 || v.every((x) => BACK.test(x) || STAGE.test(x)));
+  });
+  if (group == null) return;
+  let title = titles.find((c) => c !== group);
+  const who = heads.findIndex((x, c) => c !== name && WORDS.speaker.test(x));
+  // "Naam" kan ook de spreker zijn: alleen de titel als het echt een groep is.
+  if (title == null && name >= 0 && (who >= 0 || filled(group).some((x) => BACK.test(x)))) title = name;
+  if (title == null) return;
+  for (const c of [group, title, who]) if (c >= 0 && map[c] !== 'note') map[c] = 'skip';
+  if (title === name && who < 0) used.delete('speaker');
+  map[group] = 'sec'; map[title] = 'title';
+  if (who >= 0) { map.forEach((m, c) => { if (m === 'speaker') map[c] = 'skip'; }); map[who] = 'speaker'; used.add('speaker'); }
+  used.add('sec'); used.add('title');
+}
+
+/** Samengevoegde cellen: alleen de eerste is gevuld, de rest hoort erbij. */
+function fillDown(v) {
+  if (v.every(Boolean) || v.some((x, i) => x && x === v[i + 1])) return v;
+  let last = '';
+  return v.map((x) => (last = x || last));
+}
+
+// ---------- Tabbladen en losse tabellen samenvoegen ----------
+const isTimed = (m) => m === 'start' || m === 'end' || m === 'dur';
+
+/** Alle regels van een blad, ook als er meerdere tabellen met eigen kopjes in staan. */
+function readSheet(rows) {
+  const first = findHeader(rows);
+  const heads = rows.flatMap((r, i) => {
+    if (i === first) return [i];
+    const f = r.filter(Boolean).map(fieldOf);
+    return first >= 0 && new Set(f.filter(Boolean)).size > 1 && f.some(isTimed) && !r.some((x) => times(x).length) ? [i] : [];
+  });
+  const tables = heads.length ? heads.map((x, i) => [x, heads[i + 1] ?? rows.length]) : [[-1, rows.length]];
+  const out = [];
+  let head = '', any = false;
+  const title = (r) => { const c = r.filter(Boolean); return c.length === 1 && !times(c[0]).length && /[a-z]{2}/i.test(c[0]) ? c[0].replace(/\s+/g, ' ').slice(0, 60) : ''; };
+  // Titel van het hele blad telt niet, de naam boven een tabel wel.
+  if (tables.length > 1) for (const r of rows.slice(0, heads[0])) head = title(r) || head;
+  for (const [h, end] of tables) {
+    const part = rows.slice(Math.max(0, h), end), map = guessColumns(part, h < 0 ? -1 : 0), body = part.slice(h < 0 ? 0 : 1).filter((r) => r.some(Boolean));
+    const get = (r, f) => map.flatMap((m, c) => (m === f && r[c] ? [r[c]] : [])).join('\n'), sec = fillDown(body.map((r) => get(r, 'sec')));
+    const clock = (r) => times(get(r, 'start')).length || times(get(r, 'end')).length || span(get(r, 'dur')) != null;
+    const has = body.some(clock);
+    any ||= has;
+    body.forEach((r, i) => {
+      if (has && title(r) && map.length > 1) { head = title(r); return; }
+      out.push([sec[i] || head, get(r, 'start'), get(r, 'end'), get(r, 'dur'), get(r, 'title'), get(r, 'speaker'), get(r, 'note')]);
+    });
+  }
+  return { rows: out, tables: tables.length, timed: any };
+}
+
+/** Wat er op de bladen staat: use = doet standaard mee, join = samen inlezen ligt voor de hand. */
+export function overview(sheets) {
+  const all = sheets.map((x) => readSheet(x.rows));
+  const use = all.map((x, i) => x.timed || (BACK.test(sheets[i].name) || STAGE.test(sheets[i].name)));
+  // Een blad per dag is niet één show.
+  const days = sheets.filter((x, i) => use[i] && /\b(dag|day)\b|\d{1,2}[-/. ](\d{1,2}|jan|feb|m(aa)?rt|apr|mei|jun|jul|aug|sep|okt|nov|dec)|(maan|dins|woens|donder|vrij|zater|zon)dag/i.test(x.name)).length;
+  return { use, join: days < 2 && (use.filter(Boolean).length > 1 || (sheets.length === 1 && all[0].tables > 1)), many: sheets.length > 1 || all[0].tables > 1 };
+}
+
+/** Bladen (nummers in [pick]) samen als één tabel. Een blad is een onderdeel, behalve als er al onderdelen in staan. */
+export function combine(sheets, pick) {
+  const parts = sheets.map((x, i) => ({ name: /^(blad|sheet|tabelle|werkblad) ?\d*$/i.test(x.name.trim()) || sheets.length === 1 ? '' : x.name.trim(), rows: pick.has(i) ? readSheet(x.rows).rows : [] }));
+  const seen = {};
+  parts.forEach((p, i) => { for (const n of new Set(p.rows.map((r) => r[0]).filter(Boolean))) (seen[n.toLowerCase()] ??= new Set()).add(i); });
+  const rows = parts.flatMap((p) => p.rows.map(([sec, ...x]) => [!sec ? p.name : seen[sec.toLowerCase()].size > 1 && p.name && p.name.toLowerCase() !== sec.toLowerCase() ? `${p.name}: ${sec}` : sec, ...x]));
+  const head = ['Groep', 'Begintijd', 'Eindtijd', 'Duur', 'Titel', 'Wie', 'Notitie'], keep = head.map((_, c) => c === 4 || rows.some((r) => r[c]));
+  return [head, ...rows].map((r) => r.filter((_, c) => keep[c]));
+}
+
+/** Onderdelen die beter punten kunnen worden dan timers (opbouw, beursvloer). */
+export function suggestPoints(list) {
+  const items = list.filter((x) => x.kind === 'item'), names = sections(items);
+  if (names.length < 2) return [];
+  const stage = names.some((n) => STAGE.test(n) && !BACK.test(n));
+  const out = names.filter((n) => {
+    if (BACK.test(n)) return true;
+    if (!stage || STAGE.test(n)) return false;
+    const mine = items.filter((x) => x.sec === n);
+    return mine.filter((x) => x.how === 'begin en eind' || x.how === 'duur').length < mine.length / 2;
+  });
+  return out.length < names.length ? out : [];
 }
 
 /** Hoe "1:30" in de duurkolom bedoeld is, of null als dat niet speelt. */
@@ -284,6 +385,7 @@ export function build(rows, header, map, { pair = 'ms', gaps = true, fix = {}, o
       start: a[0] ?? null, end: b[0] ?? a[1] ?? null, given: cd == null ? null : span(r[cd], pair), dur: null, how: '', warn: '', free: 0, clash: false,
     };
   });
+  if (cg != null) fillDown(list.map((x) => x.sec)).forEach((v, i) => { list[i].sec = v; });
   const timed = (x) => x.start != null || x.end != null || x.given != null, any = list.some(timed);
   let head = '';
   for (const x of list) {

@@ -1,6 +1,6 @@
 import { act, change, clocks, clockText, COLORS, cornerText, durText, face, groups, isDone, isTodo, newId, newSec, newShow, newTimer, newTodo, parseDur, plan, running, settle } from './core.js';
 import { live } from './config.js';
-import { build, FIELDS, findHeader, guessColumns, guessPair, hm, parseCsv, readFile, sections } from './import.js';
+import { build, combine, FIELDS, findHeader, guessColumns, guessPair, hm, overview, parseCsv, readFile, sections, suggestPoints } from './import.js';
 import { crewSecret, newKeys, packKeys, Room, unpackKeys } from './net.js';
 import { qrSvg } from './qr.js';
 
@@ -343,7 +343,7 @@ function control(id) {
           h('button', { type: 'button', className: 'ic fold' + (closed ? ' shut' : ''), 'aria-expanded': String(!closed), title: closed ? 'Uitklappen' : 'Inklappen', onclick: () => { closed ? shut.delete(sid) : shut.add(sid); saved.put(id, { shut: [...shut] }); rows(); tick(); } }, icon('down')),
           h('i', { className: 'bol', style: `background:${sec.color}` }),
           h('button', { type: 'button', className: 'open', title: 'Onderdeel wijzigen', onclick: () => editSec(sec) }, h('b', {}, sec.name)),
-          h('span', { className: 'mut small' }, list.length ? `${left} van ${list.length} klaar` : 'leeg'));
+          h('span', { className: 'mut small' }, list.length ? `${left} van ${list.length} klaar` : 'leeg'), h('span', { className: 'spacer' }), secSwitch(sec, list));
         els.push(head);
         spots.push({ el: head, sec: sid, before: list[0]?.id ?? null });
       }
@@ -368,6 +368,22 @@ function control(id) {
       out.push(h('section', { className: 'sec' }, els));
     }
     prep.replaceChildren(...out);
+  }
+
+  /** Schakelaar per onderdeel: timers in Live, of alleen punten met een tijd. */
+  function secSwitch(sec, list) {
+    const on = list.some((t) => !isTodo(t));
+    if (!on && !list.some((t) => t.at || t.was)) return null;
+    return h('button', {
+      type: 'button', role: 'switch', className: 'chip sw' + (on ? ' on' : ''), 'aria-checked': String(on), 'aria-label': `Timers voor ${sec.name}`,
+      title: on ? 'Dit onderdeel staat met timers in Live. Klik om er punten van te maken.' : 'Dit onderdeel staat niet in Live. Klik om van de punten met een tijd timers te maken.',
+      onclick: () => {
+        if (on && running(s) && list.some((t) => t.id === s.cur)) return toast('Er loopt nu een timer uit dit onderdeel. Pauzeer die eerst.');
+        const old = structuredClone(s);
+        apply((c, now) => act.secTimers(c, now, sec.id, !on));
+        toast(on ? `${sec.name} staat niet meer in Live` : `${sec.name} heeft nu timers in Live`, 'Ongedaan', () => apply((c) => { for (const k of ['timers', 'begin', 'cur', 'run', 'hist', 'begun']) c[k] = old[k]; }));
+      },
+    }, icon('clock'), on ? 'Timers aan' : 'Timers uit');
   }
 
   /** "Punt toevoegen": typen en Enter. Blijft bestaan, zodat je door kunt typen. */
@@ -624,8 +640,9 @@ async function second(id) {
 
 /** Draaiboek inlezen in drie stappen: bestand, kolommen, controle. */
 function importer(show, done) {
-  const REMEMBER = 'showfriend.import';
-  let file = '', sheets = [], sheet = 0, head = -1, map = [], pair = null, gaps = true, fix = {}, off = new Set(), points = new Set();
+  const REMEMBER = 'showfriend.import2';
+  let file = '', sheets = [], sheet = 0, head = -1, map = [], pair = null, gaps = true, fix = {}, off = new Set(), points = null, info = null, picked = new Set(), joined = null;
+  const ALL = -1; // alle bladen samen
   const body = h('div'), foot = h('div', { className: 'foot' });
   const d = dialog('Draaiboek importeren', body, () => []);
   d.classList.add('wide');
@@ -635,15 +652,15 @@ function importer(show, done) {
     d.querySelector('h2').textContent = title;
     body.replaceChildren(...parts.flat().filter(Boolean)); foot.replaceChildren(...buttons.flat().filter(Boolean)); d.scrollTop = 0;
   };
-  const rows = () => sheets[sheet].rows;
+  const rows = () => (sheet === ALL ? (joined ??= combine(sheets, picked)) : sheets[sheet].rows);
   const recall = () => { try { return JSON.parse(localStorage.getItem(REMEMBER)) ?? {}; } catch { return {}; } };
-  const key = () => (head < 0 ? null : rows()[head].map((x) => x.toLowerCase()).join('|'));
+  const key = () => (head < 0 || sheet === ALL ? null : rows()[head].map((x) => x.toLowerCase()).join('|'));
 
   function guess(keepHead) {
     if (!keepHead) head = findHeader(rows());
     const old = key() && recall()[key()];
     map = Array.isArray(old) && old.length === rows()[0].length ? [...old] : guessColumns(rows(), head);
-    pair = guessPair(rows(), head, map); fix = {}; off = new Set(); points = new Set();
+    pair = guessPair(rows(), head, map); fix = {}; off = new Set(); points = null;
   }
 
   function pick(message) {
@@ -653,7 +670,8 @@ function importer(show, done) {
       try {
         sheets = (await get()).filter((x) => x.rows.length);
         if (!sheets.length) throw new Error('Hier staan geen gegevens in.');
-        sheet = 0; guess(); columns();
+        info = overview(sheets); picked = new Set(info.use.flatMap((x, i) => (x ? [i] : []))); joined = null;
+        sheet = info.join ? ALL : Math.max(0, info.use.indexOf(true)); guess(); columns();
       } catch (e) { console.warn(e); err.textContent = /^(Dit|Hier|In dit)/.test(e.message) ? e.message : 'Dit bestand kan niet worden gelezen. Sla het op als .xlsx of CSV, of plak de tabel hieronder.'; }
     };
     const open = (f) => f && load(async () => { file = f.name; if (f.size > 30e6) throw new Error('Dit bestand is te groot.'); return readFile(f.name, await f.arrayBuffer()); });
@@ -674,7 +692,7 @@ function importer(show, done) {
     const set = (c, v) => {
       // Elk soort één keer, behalve notities.
       if (v !== 'skip' && v !== 'note') map = map.map((m) => (m === v ? 'skip' : m));
-      map[c] = v; fix = {}; off = new Set(); points = new Set(); pair = guessPair(all, head, map); columns();
+      map[c] = v; fix = {}; off = new Set(); points = null; pair = guessPair(all, head, map); columns();
     };
     const next = () => {
       if (!map.includes('title')) { err.textContent = 'Kies in welke kolom de naam of titel staat.'; return; }
@@ -685,8 +703,10 @@ function importer(show, done) {
     screen('2. Wat staat waar?', [
       h('p', { className: 'mut small' }, `${file} · ${all.length} rijen`),
       h('div', { className: 'two', style: 'margin-top:10px' },
-        sheets.length > 1 && field('Blad', choose(sheets.map((x, i) => [i, x.name]), sheet, (v) => { sheet = +v; guess(); columns(); }, 'Blad')),
-        field('Kopjes staan op', choose([[-1, 'Geen kopjes'], ...all.slice(0, 20).map((r, i) => [i, `Rij ${i + 1}: ${r.filter(Boolean).join(', ').slice(0, 40) || '(leeg)'}`])], head, (v) => { head = +v; guess(true); columns(); }, 'Rij met kopjes'))),
+        info.many && field('Blad', choose([[ALL, sheets.length > 1 ? 'Meerdere bladen samen' : 'Alle tabellen op het blad'], ...sheets.map((x, i) => [i, x.name])], sheet, (v) => { sheet = +v; guess(); columns(); }, 'Blad')),
+        sheet !== ALL && field('Kopjes staan op', choose([[-1, 'Geen kopjes'], ...all.slice(0, 20).map((r, i) => [i, `Rij ${i + 1}: ${r.filter(Boolean).join(', ').slice(0, 40) || '(leeg)'}`])], head, (v) => { head = +v; guess(true); columns(); }, 'Rij met kopjes'))),
+      sheet === ALL && sheets.length > 1 && h('div', { className: 'clk' }, h('p', { className: 'mut small' }, 'Welke bladen horen bij deze show? Elk blad wordt een onderdeel.'),
+        sheets.map((x, i) => tick2(x.name, picked.has(i), (v) => { if (!v && picked.size < 2) return columns(); v ? picked.add(i) : picked.delete(i); joined = null; guess(); columns(); }))),
       h('div', { className: 'tbl' }, h('table', {},
         h('thead', {}, h('tr', {}, map.map((m, c) => h('th', { className: m === 'skip' ? 'skip' : '' }, choose(Object.entries(FIELDS), m, (v) => set(c, v), `Kolom ${c + 1}`))))),
         h('tbody', {}, show.map((r, i) => h('tr', { className: head >= 0 && i === 0 ? 'head' : '' }, r.map((x, c) => h('td', { className: map[c] === 'skip' ? 'skip' : '' }, x.length > 60 ? x.slice(0, 60) + '…' : x))))))),
@@ -696,6 +716,7 @@ function importer(show, done) {
 
   function check() {
     const make = (p) => build(rows(), head, map, { pair: pair ?? 'ms', gaps, fix, off, points: p });
+    points ??= new Set(suggestPoints(make(new Set())));
     const list = make(points), used = list.filter((x) => ['item', 'gap', 'todo'].includes(x.kind)), items = used.filter((x) => x.kind !== 'todo'), todos = used.length - items.length;
     const missing = items.filter((x) => x.dur == null), odd = items.filter((x) => x.warn && x.dur != null), first = items[0]?.start, last = items.at(-1);
     // Onderdelen waar een tijd bij staat: die kun je ook als punten inlezen.
@@ -731,8 +752,8 @@ function importer(show, done) {
     screen('3. Klopt dit?', [
       h('p', { className: 'mut small' }, [items.length && `${items.length} ${items.length === 1 ? 'timer' : 'timers'}`, todos && `${todos} ${todos === 1 ? 'punt' : 'punten'}`].filter(Boolean).join(' · ') || 'Geen regels', from, odd.length ? ` · ${odd.length} om naar te kijken` : ''),
       h('div', { style: 'margin-top:10px' },
-        timed.length > 0 && h('div', { className: 'clk' }, h('p', { className: 'mut small' }, timed.length > 1 ? 'Welke onderdelen krijgen een klok? De rest wordt punten om af te vinken.' : 'Zonder klok worden het punten om af te vinken.'),
-          timed.map((n) => tick2(n || (timed.length > 1 ? 'Zonder onderdeel' : 'Regels met een tijd krijgen een klok'), !points.has(n), (v) => { v ? points.delete(n) : points.add(n); check(); }))),
+        timed.length > 0 && h('div', { className: 'clk' }, h('b', {}, 'Welke onderdelen krijgen timers in Live?'), h('p', { className: 'mut small' }, 'De rest wordt punten met hun tijd erbij. Die zie je bij Voorbereiden en op het crewscherm. Later aanpassen kan ook.'),
+          timed.map((n) => tick2(n || (timed.length > 1 ? 'Zonder onderdeel' : 'Regels met een tijd'), !points.has(n), (v) => { v ? points.delete(n) : points.add(n); check(); }))),
         map.includes('start') && items.length > 1 && tick2('Gaten opvullen met een timer "Wissel"', gaps, (v) => { gaps = v; check(); }),
         pair && field('Een duur als 1:30 betekent', choose([['hm', '1 uur en 30 minuten'], ['ms', '1 minuut en 30 seconden']], pair, (v) => { pair = v; check(); }, 'Betekenis van de duur')),
         missing.length > 0 && h('div', { className: 'fill' }, h('span', { className: 'late' }, `${missing.length} zonder duur. Overal`), minutes, h('span', {}, 'minuten'),

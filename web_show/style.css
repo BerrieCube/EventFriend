@@ -70,7 +70,7 @@ button.chip{min-height:34px;padding:4px 11px;font-size:13.5px;gap:5px;color:var(
 .lb.sub{margin-top:8px;letter-spacing:0;text-transform:none;font-size:14px}
 .blk.drag,.row.drag{opacity:.92;position:relative;z-index:2}.blk.drag .row{background:#2a2b30;box-shadow:0 6px 20px #000a}.drop-line{position:absolute;height:3px;border-radius:2px;background:var(--amber);z-index:4;pointer-events:none}
 .dots{display:flex;flex-wrap:wrap;gap:10px;margin:4px 0 16px}.dots button{width:32px;height:32px;min-height:0;padding:0;border:2px solid transparent;border-radius:50%}.dots button.on{border-color:#fff}
-.clk label.c{display:inline-flex;margin-right:18px}
+.prep .chip.sw svg{display:block}.clk{margin-bottom:12px}.clk label.c{display:inline-flex;margin-right:18px}
 @media(max-width:760px){.top{gap:6px}.top .name{max-width:36vw}.top button.txt{padding:8px 13px}.top .tod2{display:none}.top .tabs{order:5;flex:1 1 auto}.top .tabs button{flex:1}.top .net{order:6}.prep .chip svg{display:none}.prep .chip:not(.on) svg{display:block}.prep{padding:12px}.prep .chip span{display:none}.bar2 .spacer{display:none}}
 
 /* vensters */

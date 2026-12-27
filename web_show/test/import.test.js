@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateRawSync } from 'node:zlib';
-import { build, decodeText, findHeader, guessColumns, guessPair, hm, parseCsv, readFile, sections, span, times } from '../import.js';
+import { build, combine, decodeText, findHeader, guessColumns, guessPair, hm, overview, parseCsv, readFile, sections, span, suggestPoints, times } from '../import.js';
 
 const H = 3600, M = 60;
 /** Leest tekst en rekent uit met de voorgestelde kolommen. */
@@ -157,4 +157,59 @@ test('andere bestanden geven een duidelijke melding', async () => {
   await assert.rejects(readFile('a.pdf', Uint8Array.from([0x25, 0x50])), /plak/);
   await assert.rejects(readFile('a.docx', xlsx({ 'word/document.xml': '<a/>' })), /geen Excel/);
   await assert.rejects(readFile('a.xlsx', Uint8Array.from([0x50, 0x4b, 3, 4])), /beschadigd/);
+});
+
+const sheet = (name, text) => ({ name, rows: parseCsv(text) });
+const joined = (sheets) => {
+  const o = overview(sheets), rows = combine(sheets, new Set(o.use.flatMap((x, i) => (x ? [i] : [])))), map = guessColumns(rows, 0);
+  const all = build(rows, 0, map, { pair: 'ms' }), points = new Set(suggestPoints(all));
+  return { o, rows, points: [...points], list: build(rows, 0, map, { points }) };
+};
+const brief = (l) => l.map((x) => [x.kind, x.sec, x.title, x.start == null ? '' : hm(x.start)].join('|'));
+
+test('kolom Onderdeel is de groep als er ook namen zijn', () => {
+  const m = (t) => auto(t).map;
+  assert.deepEqual(m('Onderdeel;Begintijd;Eindtijd;Naam;Wie\nOpbouw;07:00;;Lossen;Crew\nOpbouw;08:00;;Truss;Licht\nProgramma;13:00;13:10;Opening;Anna\nProgramma;13:10;13:40;Keynote;Bob'), ['sec', 'start', 'end', 'title', 'speaker']);
+  assert.deepEqual(m('Onderdeel;Tijd;Activiteit\nOpbouw;07:00;Lossen\n;08:00;Truss\nProgramma;13:00;Opening\n;13:10;Keynote'), ['sec', 'start', 'title'], 'samengevoegde cellen');
+  assert.deepEqual(auto('Onderdeel;Tijd;Activiteit\nOpbouw;07:00;Lossen\n;08:00;Truss\nProgramma;13:00;Opening\n;13:10;Keynote').list.filter((x) => x.kind === 'item').map((x) => x.sec), ['Opbouw', 'Opbouw', 'Programma', 'Programma']);
+  assert.deepEqual(m('Tijd;Onderdeel;Naam\n09:00;Opening;Anna\n09:10;Keynote;Bob\n09:40;Panel;Cor'), ['start', 'title', 'speaker'], 'zoals het was');
+  assert.deepEqual(m('Tijd;Onderdeel;Naam\n09:00;Keynote;Anna\n09:10;Keynote;Bob\n09:40;Keynote;Cor'), ['start', 'title', 'speaker'], 'steeds dezelfde titel');
+});
+
+test('elk tabblad wordt een onderdeel, ook met andere kolommen', () => {
+  const { o, points, list } = joined([
+    sheet('Programma', 'Congres 2027;;;\nVan;Tot;Wat;Spreker\n13:00;13:10;Opening;Anna\n13:10;13:40;Keynote;Bob\n;;Stoelen weg;Crew'),
+    sheet('Beursvloer', 'Wat;Tijd\nBeurs open;12:00\nDemo stand 12;14:15'),
+    sheet('Opbouw', 'Tijd;Taak;Wie\n07:00;Lossen;Crew\n08:00;Truss;Licht'),
+    sheet('Contact', 'Naam;Telefoon\nAnna;0612345678\nBob;0687654321')]);
+  assert.deepEqual(o, { use: [true, true, true, false], join: true, many: true });
+  assert.deepEqual(points, ['Beursvloer', 'Opbouw']);
+  assert.deepEqual(brief(list), ['item|Programma|Opening|13:00', 'item|Programma|Keynote|13:10', 'todo|Programma|Stoelen weg|', 'todo|Beursvloer|Beurs open|12:00', 'todo|Beursvloer|Demo stand 12|14:15', 'todo|Opbouw|Lossen|07:00', 'todo|Opbouw|Truss|08:00']);
+});
+
+test('meerdere tabellen met eigen kopjes op één blad', () => {
+  const { o, points, list } = joined([sheet('Blad1', `Callsheet congres;;;
+Opbouw;;;
+Tijd;Wat;Wie;
+07:00;Lossen;Crew;
+08:00;Truss;Licht;
+Programma;;;
+Van;Tot;Titel;Spreker
+13:00;13:10;Opening;Anna
+13:10;13:40;Keynote;Bob
+Afbouw;;;
+Tijd;Wat;Wie;
+17:00;Podium leeg;Crew;`)]);
+  assert.equal(o.join, true);
+  assert.deepEqual(points, ['Opbouw', 'Afbouw']);
+  assert.deepEqual(brief(list), ['todo|Opbouw|Lossen|07:00', 'todo|Opbouw|Truss|08:00', 'item|Programma|Opening|13:00', 'item|Programma|Keynote|13:10', 'todo|Afbouw|Podium leeg|17:00']);
+});
+
+test('een blad per dag wordt niet samengevoegd, dubbele namen krijgen het blad erbij', () => {
+  const day = 'Tijd;Wat\nOchtend;\n09:00;A\n10:00;B\nMiddag;\n13:00;C\n14:00;D';
+  const days = [sheet('Dag 1', day), sheet('Dag 2', day)];
+  assert.equal(overview(days).join, false);
+  assert.deepEqual([...new Set(combine(days, new Set([0, 1])).slice(1).map((r) => r[0]))], ['Dag 1: Ochtend', 'Dag 1: Middag', 'Dag 2: Ochtend', 'Dag 2: Middag']);
+  assert.equal(overview([sheet('Blad1', 'Tijd;Wat\n09:00;A\n10:00;B')]).join, false, 'gewoon draaiboek blijft zoals het was');
+  assert.deepEqual(suggestPoints(auto('Tijd;Wat\nOchtend;\n09:00;A\n10:00;B\nMiddag;\n13:00;C\n14:00;D').list), [], 'ochtend en middag houden allebei een klok');
 });

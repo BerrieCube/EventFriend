@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { act, atTime, change, clocks, clockText, cornerText, durText, elapsed, face, groups, isDone, MIN, newShow, newTimer, newTodo, parseDur, plan, remaining, running, settle } from '../core.js';
+import { act, atTime, change, clocks, clockText, cornerText, current, durText, elapsed, face, groups, isDone, isTodo, MIN, newSec, newShow, newTimer, newTodo, parseDur, plan, remaining, running, settle } from '../core.js';
 
 const T = new Date(2026, 11, 26, 10, 0, 0).getTime();
 const show = (...timers) => {
@@ -296,4 +296,31 @@ test('draaiboek na middernacht', () => {
   const p = plan(s, late).planned;
   assert.equal(p.b.s - p.a.s, 105 * MIN);
   assert.equal(p.b.room, 15 * MIN);
+});
+
+test('timers per onderdeel aan en uit, tijden van de rest blijven staan', () => {
+  const now = new Date(2026, 11, 27, 6, 0).getTime(), at = (s) => Object.fromEntries(clocks(s).map((t) => { const p = plan(s, now).planned[t.id]; return [t.title, p && clockText(p.s)]; }));
+  const T = (title, sec, min, x) => newTimer({ title, sec, dur: min * MIN, ...x }), P = (title, sec, at) => newTodo({ title, sec, at });
+  const a = newSec('Opbouw'), b = newSec('Programma', 1), c = newSec('Afbouw', 2);
+  let s = change(newShow('x'), now, (d) => act.load(d, now, { secs: [a, b, c], begin: '13:00', rows: [P('Lossen', a.id, '07:00'), P('Truss', a.id, '08:30'), T('Opening', b.id, 10), T('Keynote', b.id, 30, { gap: 5 * MIN }), P('Los punt', b.id, ''), P('Podium leeg', c.id, '17:00')] }));
+  const start = at(s);
+  assert.deepEqual(start, { Opening: '13:00', Keynote: '13:15' });
+  s = change(s, now, (d) => act.secTimers(d, now, a.id, true));
+  assert.deepEqual(at(s), { Lossen: '07:00', Truss: '08:30', ...start });
+  assert.equal(current(s).title, 'Lossen');
+  s = change(s, now, (d) => act.secTimers(d, now, c.id, true));
+  assert.equal(at(s)['Podium leeg'], '17:00');
+  s = change(s, now, (d) => act.secTimers(d, now, a.id, false));
+  s = change(s, now, (d) => act.secTimers(d, now, c.id, false));
+  assert.deepEqual(at(s), start);
+  assert.equal(current(s).title, 'Opening');
+  assert.deepEqual(s.timers.filter(isTodo).map((t) => [t.title, t.at]), [['Lossen', '07:00'], ['Truss', '08:30'], ['Los punt', ''], ['Podium leeg', '17:00']]);
+  // Programma zelf uit en weer aan: alles terug zoals het was.
+  s = change(s, now, (d) => act.secTimers(d, now, b.id, false));
+  assert.equal(clocks(s).length, 0);
+  assert.equal(current(s), null);
+  s = change(s, now, (d) => act.secTimers(d, now, b.id, true));
+  assert.deepEqual(at(s), start);
+  assert.deepEqual(clocks(s).map((t) => t.dur / MIN), [10, 30]);
+  assert.equal(current(s).title, 'Opening');
 });
