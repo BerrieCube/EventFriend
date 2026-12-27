@@ -1,5 +1,5 @@
 // De keuze vóór het eerste gebruik: offline of met een eigen database. Bij
-// ShowFriend kan ook inloggen, voor wie al een account heeft.
+// ShowFriend staat er een linkje bij voor wie al een account heeft.
 // Hij wordt per app in deze browser onthouden en gaat via de link mee naar de
 // app (?gebruik=…), zodat dit ook werkt als de app op een ander domein staat.
 import { apps, code } from './adressen.js';

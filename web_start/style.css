@@ -70,7 +70,6 @@ body::before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:1200p
 .deel>h2{font-size:clamp(28px,4.4vw,40px);margin-bottom:26px;max-width:22ch}
 .twee{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 56px}
 .twee h3{font-size:21px;margin-bottom:8px}
-.twee.drie{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:40px}
 .twee p+p{margin-top:10px}
 .twee p,.stappen{color:var(--mut)}
 .stappen{padding-left:22px;max-width:62ch}.stappen li{margin-bottom:10px;padding-left:6px}
@@ -110,7 +109,7 @@ dialog>p{color:var(--mut);margin-top:10px}
 .keus:hover{border-color:var(--licht)}
 .keus.vol{background:var(--kleur);border-color:var(--kleur);color:var(--ink)}
 .keus.vol:hover{background:var(--licht)}
-.nb{display:block;margin-top:5px;font-size:15.5px;color:var(--mut)}
+dialog .account{display:block;width:fit-content}
 dialog .tekstknop{margin-top:14px}
 
 /* Tussen telefoon en laptop is naast de tekst geen plek voor een lint. */
@@ -126,7 +125,7 @@ dialog .tekstknop{margin-top:14px}
 }
 @media(max-width:760px){
   .app{grid-template-columns:minmax(0,1fr)}.app .beeld{padding:0 0 0 24px;height:210px}.app .beeld img{width:620px}
-  .kan,.twee,.twee.drie{grid-template-columns:minmax(0,1fr)}
+  .kan,.twee{grid-template-columns:minmax(0,1fr)}
   .rij:not(.een){grid-template-columns:repeat(4,70%);overflow-x:auto;scroll-snap-type:x proximity;margin-inline:-20px;padding-inline:20px;scroll-padding:20px}.rij figure{scroll-snap-align:start}
   .top{gap:4px 14px;font-size:15px}
   .held{overflow-x:clip;margin-inline:-20px;padding-inline:20px}  .schermen{margin-right:-20px}.schermen::before{left:-20px}.schermen img{width:660px;max-width:none;border-radius:16px 0 0 16px}
