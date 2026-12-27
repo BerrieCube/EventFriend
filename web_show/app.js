@@ -1,6 +1,7 @@
 import { act, change, clocks, clockText, COLORS, cornerText, durText, face, groups, isDone, isTodo, newId, newSec, newShow, newTimer, newTodo, parseDur, plan, running, settle } from './core.js';
+import { Account } from './account.js';
 import { live as standard } from './config.js';
-import { dbFields, isSecret, liveFor, packDb, parseHost, readChoice, unpackDb, validDb } from './db.js';
+import { dbFields, isSecret, liveFor, mayUse, packDb, parseHost, parseOpen, readChoice, unpackDb, validDb } from './db.js';
 import { build, combine, FIELDS, findHeader, guessColumns, guessPair, hm, overview, parseCsv, readFile, sections, suggestPoints } from './import.js';
 import { crewSecret, Live, newKeys, packKeys, Room, unpackKeys } from './net.js';
 import { qrSvg } from './qr.js';
@@ -89,6 +90,33 @@ const choice = {
   set(v) { try { localStorage.setItem(CHOICE, JSON.stringify(v)); } catch { toast('Bewaren op dit apparaat lukt niet.'); } },
 };
 
+const account = new Account(standard);
+
+/** Inloggen met je EventFriend-account. after() volgt als het gelukt is. */
+function loginForm(after) {
+  const mail = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true }), word = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true }),
+    err = h('p', { className: 'err small', role: 'alert' });
+  let d, busy = false;
+  const save = async () => {
+    if (busy) return;
+    if (!mail.value.trim() || !word.value) { err.textContent = 'Vul je e-mailadres en wachtwoord in.'; return; }
+    busy = go1.disabled = true; err.textContent = 'Inloggen…';
+    const wrong = await account.signIn(mail.value.trim(), word.value);
+    busy = go1.disabled = false;
+    if (wrong) { err.textContent = wrong; word.value = ''; if (d.isConnected) word.focus(); return; }
+    choice.set('standaard');
+    if (d.isConnected) { d.close(); after(); }
+    toast('Je bent ingelogd');
+  };
+  const go1 = btn('Inloggen', () => save(), { cls: 'main' });
+  d = dialog('Inloggen', h('form', { onsubmit: (e) => { e.preventDefault(); save(); } },
+    h('p', { className: 'mut small', style: 'margin-bottom:14px' }, 'Met je EventFriend-account. Daarna kun je shows delen via een link. Je shows zelf blijven op dit apparaat.'),
+    field('E-mailadres', mail), field('Wachtwoord', word), err, h('button', { type: 'submit', hidden: true })),
+  (close) => [btn('Annuleren', close), go1]);
+  d.dataset.form = '1';
+  mail.focus();
+}
+
 /** Lukt het om via deze database verbinding te maken? */
 const tryDb = (db) => new Promise((done) => {
   const end = (v) => { clearTimeout(timer); c.close(); done(v); };
@@ -129,19 +157,24 @@ function dbForm(after) {
 }
 
 const big = (title, text, fn, main) => h('button', { type: 'button', className: 'keus' + (main ? ' main' : ''), onclick: fn }, h('b', {}, title), h('span', {}, text));
-const options = (offline, own) => h('div', {},
+const options = (offline, login, own) => h('div', {},
   big('Offline gebruiken', 'Op dit apparaat, met een tweede scherm. Je kunt meteen beginnen.', offline, true),
+  login && big('Inloggen', 'Met je EventFriend-account. Shows ook delen via een link.', login),
   big('Eigen database toevoegen', 'Shows ook delen via een link, via je eigen Supabase.', own));
 
 /** Tandwiel op het beginscherm: de keuze later wijzigen. */
 function dbSettings() {
-  const now = choice.get(), own = validDb(now), old = Object.values(saved.all()).some((x) => x.db === undefined);
+  const now = choice.get(), own = validDb(now), old = Object.values(saved.all()).some((x) => x.db === undefined), me = account.session();
   const use = (v, text) => { choice.set(v); d.close(); home(); toast(text); };
-  const d = dialog('Database', h('div', {},
+  const out = () => ask('Uitloggen?', 'Je wordt in deze browser ook uitgelogd bij EventFriend en NoteFriend. Je shows en gedeelde links blijven werken. Nieuwe shows blijven op dit apparaat.', 'Uitloggen', () => {
+    account.signOut(); choice.set('offline'); home(); toast('Je bent uitgelogd');
+  });
+  const d = dialog('Database en account', h('div', {},
+    me && h('div', { className: 'bar2', style: 'align-items:center' }, h('span', { style: 'overflow-wrap:anywhere' }, `Ingelogd als ${me.user.email ?? 'jezelf'}`), h('span', { className: 'spacer' }), btn('Uitloggen', () => { d.close(); out(); })),
     h('p', {}, own ? `Je eigen database (${own.host})` : now === 'standaard' ? 'Je shows gaan via de standaardverbinding.' : 'Offline: je shows staan alleen op dit apparaat.'),
     h('p', { className: 'mut small', style: 'margin:6px 0 4px' }, 'Een andere keuze geldt voor nieuwe shows. Links die je al hebt gedeeld blijven werken.'),
-    options(() => use('offline', 'Nieuwe shows blijven op dit apparaat'), () => { d.close(); dbForm(home); }),
-    old && now !== 'standaard' && h('div', { style: 'margin-top:12px' }, btn('Terug naar de standaardverbinding', () => use('standaard', 'Standaardverbinding staat weer aan')))));
+    options(() => use('offline', 'Nieuwe shows blijven op dit apparaat'), !me && (() => { d.close(); loginForm(home); }), () => { d.close(); dbForm(home); }),
+    (old || me) && now !== 'standaard' && h('div', { style: 'margin-top:12px' }, btn(me ? 'Verbinding van je account gebruiken' : 'Terug naar de standaardverbinding', () => use('standaard', 'Standaardverbinding staat weer aan')))));
 }
 
 async function create(state, fields = dbFields(choice.get())) {
@@ -264,15 +297,17 @@ function home() {
   document.title = 'ShowFriend';
   const shows = Object.entries(saved.all()).sort((a, b) => b[1].used - a[1].used);
   const make = async () => go('s=' + await create(newShow()));
+  // Al ingelogd bij EventFriend of NoteFriend in deze browser: niets vragen.
+  if (!shows.length && !choice.get() && account.session()) choice.set('standaard');
   if (!shows.length && !choice.get()) {
     return app.replaceChildren(h('div', { className: 'home' },
       h('header', {}, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', { className: 'brand' }, 'ShowFriend')),
       h('p', { className: 'mut', style: 'margin-bottom:16px' }, 'Hoe wil je ShowFriend gebruiken? Je kunt dit later wijzigen bij het tandwiel.'),
-      options(() => { choice.set('offline'); home(); }, () => dbForm(home))));
+      options(() => { choice.set('offline'); home(); }, () => loginForm(home), () => dbForm(home)), readyLine()));
   }
   app.replaceChildren(h('div', { className: 'home' },
     h('header', {}, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', { className: 'brand' }, 'ShowFriend'),
-      h('span', { className: 'spacer' }), btn('', dbSettings, { ic: 'gear', cls: 'ic', title: 'Database' })),
+      h('span', { className: 'spacer' }), btn('', dbSettings, { ic: 'gear', cls: 'ic', title: 'Database en account' })),
     h('p', { className: 'mut' }, 'Klok, timers en draaiboek op elk scherm. Jij bedient ze.'),
     h('div', { style: 'margin:18px 0 6px' }, btn('Nieuwe show', make, { ic: 'plus', cls: 'main' })),
     shows.map(([id, x]) => h('div', { className: 'item' },
@@ -284,7 +319,63 @@ function home() {
       }, { ic: 'copy', cls: 'ic', title: `Kopie maken van ${x.state.name}` }),
       btn('', () => ask('Show verwijderen?', `"${x.state.name}" verdwijnt van dit apparaat. Dit kan niet ongedaan worden gemaakt.`, 'Verwijderen', () => { saved.remove(id); home(); }),
         { ic: 'trash', cls: 'ic', title: `${x.state.name} verwijderen` }))),
-    !shows.length && h('p', { className: 'mut small', style: 'margin-top:14px' }, 'Een show blijft op dit apparaat staan. Bedienen vanaf een ander apparaat kan met een bedienlink.')));
+    !shows.length && h('p', { className: 'mut small', style: 'margin-top:14px' }, 'Een show blijft op dit apparaat staan. Bedienen vanaf een ander apparaat kan met een bedienlink.'), readyLine()));
+}
+
+// ---------- Zonder internet en als programma ----------
+let install = null; // aanbod van de browser (Chrome en Edge)
+const redraw = () => document.querySelector('.klaar')?.replaceWith(readyLine());
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); install = e; redraw(); });
+addEventListener('appinstalled', () => { install = null; redraw(); });
+
+/** Pas klaar als alles is opgeslagen; de service worker start pas daarna. */
+const offlineReady = (async () => {
+  if (!navigator.serviceWorker) return false;
+  await navigator.serviceWorker.ready;
+  return !!(await caches.match(new URL('app.js', base()).href)) && !!(await caches.match(new URL('index.html', base()).href));
+})().catch(() => false);
+
+function readyLine() {
+  const el = h('div', { className: 'klaar' }), text = h('span', { className: 'small mut', role: 'status' });
+  offlineReady.then((ok) => { if (ok) text.replaceChildren(h('i', { className: 'dot on' }), 'Klaar voor gebruik zonder internet'); });
+  el.append(text);
+  const phone = matchMedia('(pointer:coarse)').matches, ua = navigator.userAgent;
+  const label = phone ? 'Op je beginscherm zetten' : 'Als programma op je laptop zetten';
+  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) return el;
+  if (install) el.append(btn(label, async () => { const e = install; install = null; await e.prompt(); redraw(); }, { ic: 'screen', cls: 'small' }));
+  // Safari heeft geen knop hiervoor, wel een menu. Firefox op de Mac kan het niet.
+  else if (/Safari\//.test(ua) && !/Chrom|CriOS|FxiOS|Edg|Android/.test(ua)) {
+    el.append(btn(label, () => dialog(label, h('p', {}, phone ? 'Tik onderin op de deelknop en kies "Zet op beginscherm".' : 'Kies in de menubalk "Archief" en dan "Voeg toe aan Dock".')), { ic: 'screen', cls: 'small' }));
+  }
+  return el;
+}
+
+/**
+ * Geopend vanuit EventFriend: de link geeft de verbinding mee. Zo'n link kan
+ * ook van een ander komen, dus een andere verbinding nooit ongemerkt gebruiken.
+ */
+async function openLink() {
+  const link = parseOpen(location.hash), NOTE = 'showfriend.koppeling', NO = 'showfriend.koppeling.nee';
+  history.replaceState(null, '', base());
+  if (!link) return home();
+  let note = null;
+  try { note = JSON.parse(localStorage.getItem(NOTE)); localStorage.removeItem(NOTE); } catch {}
+  const next = async () => { if (link.name === null) return home(); location.replace(base() + '#s=' + await create(newShow(link.name || undefined))); };
+  const { want } = link, now = choice.get(), id = JSON.stringify(want), may = mayUse(want, now, note, Date.now());
+  if (may === 'yes') choice.set(want);
+  if (may !== 'ask' || localStorage.getItem(NO) === id) return next();
+  const nameOf = (c) => (c === 'standaard' ? 'de verbinding van EventFriend' : c?.host ? `de database ${c.host}` : c === 'offline' ? 'offline, alleen dit apparaat' : 'nog niets gekozen');
+  home();
+  let use = false;
+  const d = dialog('Andere verbinding gebruiken?', h('div', {},
+    h('p', {}, `De link waarmee je ShowFriend opende, gebruikt ${nameOf(want)}.`), h('p', { className: 'mut', style: 'margin:8px 0' }, `Nu ingesteld: ${nameOf(now)}.`),
+    h('p', { className: 'mut small' }, 'Kies alleen "Gebruiken" als je dit zelf vanuit je eigen EventFriend opende. Wie de database beheert, kan meelezen met shows die je deelt. Het geldt voor nieuwe shows; bestaande shows veranderen niet.')),
+  (close) => [btn('Niet gebruiken', close, { cls: want === 'standaard' ? '' : 'main' }), btn('Gebruiken', () => { use = true; close(); }, { cls: want === 'standaard' ? 'main' : '' })]);
+  d.dataset.form = '1';
+  d.addEventListener('close', () => {
+    if (use) { choice.set(want); localStorage.removeItem(NO); } else if (location.hash === '') localStorage.setItem(NO, id);
+    if (location.hash === '') next();
+  });
 }
 
 // ---------- Bediening ----------
@@ -890,13 +981,18 @@ function tick2(label, checked, fn) { const [i, l] = check(label, checked); i.onc
 
 async function share(id, rec) {
   if (rec.db === null) {
-    const d = dialog('Link delen', h('p', { className: 'mut' }, 'Deze show staat alleen op dit apparaat. Een tweede scherm aan deze computer werkt gewoon. Voor een link naar een ander apparaat koppel je een eigen database.'),
-      (close) => [btn('Sluiten', close), btn('Eigen database toevoegen', () => {
+    const d = dialog('Link delen', h('p', { className: 'mut' }, 'Deze show staat alleen op dit apparaat. Een tweede scherm aan deze computer werkt gewoon. Voor een link naar een ander apparaat '
+      + (choice.get() === 'standaard' || validDb(choice.get()) ? 'zet je hier links aan voor deze show.' : 'log je in of koppel je een eigen database.')),
+      (close) => [btn('Sluiten', close), choice.get() !== 'standaard' && !validDb(choice.get()) && btn('Inloggen', () => {
+        d.close();
+        const on = () => { saved.set(id, { db: undefined }); route(); toast('Je kunt nu links delen'); };
+        if (account.session()) { choice.set('standaard'); on(); } else loginForm(on);
+      }), choice.get() === 'standaard' ? btn('Links aanzetten', () => { d.close(); saved.set(id, { db: undefined }); route(); toast('Je kunt nu links delen'); }, { cls: 'main' }) : btn(validDb(choice.get()) ? 'Links aanzetten' : 'Eigen database toevoegen', () => {
         d.close();
         // Al een database gekoppeld voor nieuwe shows? Dan kan deze show er zo bij.
         const db = validDb(choice.get()), join = () => { route(); toast('Je kunt nu links delen'); };
         if (db) { saved.set(id, { db }); join(); } else dbForm(join);
-      }, { cls: 'main' })]);
+      }, { cls: 'main' })].filter(Boolean));
     return;
   }
   const db = packDb(rec);
@@ -1081,6 +1177,7 @@ function problem(text) {
 // ---------- Route ----------
 async function route() {
   leave();
+  if (location.hash.startsWith('#open=')) return openLink();
   const k = location.hash.slice(1, 2);
   let v, rec = {};
   try {
@@ -1108,12 +1205,13 @@ async function route() {
 }
 addEventListener('hashchange', route);
 
-// Keuze van de presentatiepagina (?gebruik=offline of database). Wie de
+// Keuze van de presentatiepagina (?gebruik=offline, inloggen of database). Wie de
 // standaardverbinding al gebruikt, houdt die.
 const wish = new URLSearchParams(location.search).get('gebruik');
 if (wish) history.replaceState(null, '', base() + location.hash);
 if (wish === 'offline' && choice.get() !== 'standaard') choice.set('offline');
 route();
 if (wish === 'database' && !location.hash && !validDb(choice.get()) && choice.get() !== 'standaard') dbForm(home);
+if (wish === 'inloggen' && !location.hash && !account.session()) loginForm(home);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('offline_sw.js').catch((e) => console.warn('Offline niet beschikbaar', e));
