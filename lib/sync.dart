@@ -16,6 +16,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_mode.dart';
 import 'config.dart';
+import 'database.dart';
 import 'merge.dart';
 import 'store.dart';
 
@@ -41,13 +42,14 @@ class SyncService extends ChangeNotifier {
   /// Bewust zonder Supabase.initialize(): die logt bij een verlopen sessie
   /// soms uit, ook op de server. Hier wordt een inlog alleen gelezen of
   /// vernieuwd, nooit gewist. Uitloggen beslist alleen de app zelf.
-  Future<bool> initBackground({String url = supabaseUrl}) async {
+  Future<bool> initBackground({String? url}) async {
+    url ??= store.database?.url ?? supabaseUrl;
     final storage = _bgStorage =
         SharedPreferencesLocalStorage(persistSessionKey: _sessionKey(url));
     await storage.initialize();
     final saved = await storage.accessToken();
     if (saved == null) return false;
-    _bgClient = SupabaseClient(url, supabaseKey,
+    _bgClient = SupabaseClient(url, store.database?.key ?? supabaseKey,
         authOptions: const AuthClientOptions(
             autoRefreshToken: false, authFlowType: AuthFlowType.implicit));
     await _db.auth.setInitialSession(saved);
@@ -94,11 +96,12 @@ class SyncService extends ChangeNotifier {
   }
 
   /// [url] is alleen voor tests.
-  Future<void> init({String url = supabaseUrl}) async {
+  Future<void> init({String? url}) async {
+    url ??= store.database?.url ?? supabaseUrl;
     try {
       await Supabase.initialize(
         url: url,
-        anonKey: supabaseKey,
+        anonKey: store.database?.key ?? supabaseKey,
         // Webversies van EventFriend en NoteFriend draaien op hetzelfde
         // webadres. Ze delen daarom bewust één inlog: de inlogbibliotheek
         // stuurt verversingen via een gedeeld kanaal naar alle tabbladen van
@@ -117,6 +120,24 @@ class SyncService extends ChangeNotifier {
       notifyListeners();
     });
     _wireIcal();
+  }
+
+  /// Overstappen op een andere database; null = de standaardverbinding.
+  /// Alleen als je bent uitgelogd: zo kan een inlog nooit bij de verkeerde
+  /// database terechtkomen. Gegevens op dit apparaat blijven staan.
+  Future<void> connect(DatabaseLink? link) async {
+    if (loggedIn) throw StateError('Eerst uitloggen');
+    _debounce?.cancel();
+    cancelAuto();
+    await _running;
+    if (_ready) {
+      _ready = false;
+      await Supabase.instance.dispose();
+    }
+    lastError = null;
+    await store.setDatabase(link);
+    await init();
+    notifyListeners();
   }
 
   void _wireIcal() {

@@ -12,6 +12,7 @@ import 'package:http/http.dart' as http;
 
 import 'app_mode.dart';
 import 'contacts.dart';
+import 'database.dart';
 import 'ical.dart';
 import 'job_changes.dart';
 import 'merge.dart';
@@ -803,7 +804,7 @@ class Store extends ChangeNotifier {
       if (kIsWeb) {
         final f = remoteIcalFetch;
         if (f == null) {
-          throw Exception('Log in (tandwiel, dan Account) om agenda\'s in de browser op te halen.');
+          throw Exception('Koppel je database of log in (via het tandwiel) om agenda\'s in de browser op te halen.');
         }
         body = await f(c.url).timeout(const Duration(seconds: 30));
       } else {
@@ -970,6 +971,26 @@ class Store extends ChangeNotifier {
     await _sync.put('skipLogin', v);
     notifyListeners();
   }
+
+  /// Eigen database van de gebruiker (per apparaat). null = standaard.
+  DatabaseLink? get database => DatabaseLink.fromMap(_sync.get('database'));
+
+  /// Andere database: wat de vorige server kende telt niet meer. Wijzigingen
+  /// die nog klaarstonden blijven klaarstaan.
+  Future<void> setDatabase(DatabaseLink? link) async {
+    await _sync.putAll({
+      'database': link?.toMap(),
+      'lastPull': null,
+      'lastSyncTime': null,
+      'base': <String, dynamic>{},
+    });
+    notifyListeners();
+  }
+
+  /// Nog nooit gebruikt op dit apparaat: geen agenda's, klussen, notities of
+  /// uren.
+  bool get isUnused =>
+      _cals.isEmpty && _jobs.isEmpty && _notes.isEmpty && _hours.isEmpty;
 
   // ---------- Wijzigingen in Rentman (per apparaat) ----------
   /// Nog niet als gezien gemarkeerd, de eerstkomende klus eerst.

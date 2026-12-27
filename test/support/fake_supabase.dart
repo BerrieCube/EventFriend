@@ -196,6 +196,8 @@ class FakeSupabase {
     if (p != '/rest/v1/records') return send({'message': 'onbekend'}, 404);
 
     final auth = r.headers.value('authorization') ?? '';
+    // Zonder inlog: de tabel bestaat, maar je ziet geen gegevens.
+    if (auth.isEmpty) return send([]);
     try {
       final claims = jsonDecode(utf8.decode(base64Url
           .decode(base64Url.normalize(auth.split(' ')[1].split('.')[1]))));

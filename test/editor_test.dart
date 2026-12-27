@@ -376,11 +376,54 @@ void main() {
 
   testWidgets('web: niet ingelogd toont het inlogscherm', (t) async {
     await start(t, home: const LoginGate(web: true, child: Text('dashboard')));
-    expect(find.text('Inloggen'), findsOneWidget);
+    expect(find.text('Eigen database toevoegen'), findsOneWidget);
     expect(find.text('dashboard'), findsNothing);
-    await t.tap(find.text('Doorgaan zonder account'));
+    // Bestaand account: het vertrouwde inlogscherm.
+    await t.tap(find.text('Ik heb al een account'));
+    await settle(t);
+    expect(find.text('Inloggen'), findsOneWidget);
+    await t.tap(find.text('Terug'));
+    await settle(t);
+    await t.tap(find.text('Offline gebruiken'));
     await settle(t);
     expect(find.text('dashboard'), findsOneWidget);
+    expect(store.skipLogin, isTrue, reason: 'keuze onthouden');
+    await stop(t);
+  });
+
+  testWidgets('Android: alleen een lege app stelt de vraag', (t) async {
+    await start(t, home: const LoginGate(web: false, child: Text('dashboard')));
+    expect(find.text('Offline gebruiken'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    await act(t, () => store.saveManualJob(Job(
+        key: 'manual|1', calId: 'manual', title: 'Klus', location: '',
+        description: '', start: DateTime(2026), end: DateTime(2026))));
+    await t.pumpWidget(const MaterialApp(
+        home: LoginGate(web: false, child: Text('dashboard'))));
+    expect(find.text('dashboard'), findsOneWidget,
+        reason: 'bestaande gebruikers merken niets');
+    await stop(t);
+  });
+
+  testWidgets('geheime sleutel wordt geweigerd en gewist', (t) async {
+    await start(t, home: const LoginGate(web: true, child: Text('dashboard')));
+    await act(t, () => applyStartChoice('offline'));
+    await settle(t);
+    expect(find.text('dashboard'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    await act(t, () => applyStartChoice('database'));
+    await t.pumpWidget(const MaterialApp(
+        home: LoginGate(web: true, child: Text('dashboard'))));
+    await settle(t);
+    final fields = find.byType(TextField);
+    await t.enterText(fields.at(0), 'https://voorbeeld.supabase.co');
+    await t.enterText(fields.at(1), 'sb_secret_abc');
+    await t.ensureVisible(find.text('Koppelen en inloggen'));
+    await t.tap(find.text('Koppelen en inloggen'));
+    await settle(t);
+    expect(find.textContaining('geheime sleutel'), findsOneWidget);
+    expect(find.text('sb_secret_abc'), findsNothing);
+    expect(store.database, isNull);
     await stop(t);
   });
 }

@@ -29,6 +29,8 @@ label.c{display:flex;gap:10px;align-items:center;margin-bottom:12px;min-height:3
 .item{display:flex;align-items:center;gap:6px;background:var(--card);border-radius:12px;padding:6px 6px 6px 16px;margin-top:10px}
 .item .open{flex:1;border:0;padding:8px 0;justify-content:flex-start;text-align:left;font-size:17px;white-space:normal;flex-direction:column;align-items:flex-start;gap:0;border-radius:6px}
 
+.keus{display:block;width:100%;margin-top:12px;padding:18px 20px;border-radius:16px;border-width:2px;text-align:left;white-space:normal;font-weight:400}.keus b{display:block;font-size:20px;margin-bottom:3px}
+
 /* bediening */
 .ctl{min-height:100%;display:flex;flex-direction:column}
 .top{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:var(--bar);padding:max(8px,env(safe-area-inset-top)) 14px 8px;position:sticky;top:0;z-index:3}

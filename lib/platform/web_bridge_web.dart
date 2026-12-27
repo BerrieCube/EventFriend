@@ -9,6 +9,19 @@ String startPath() {
   return h.startsWith('#/') ? h.substring(1) : '';
 }
 
+/// Keuze van de presentatiepagina (?gebruik=offline of database). Gaat daarna
+/// uit de adresbalk, zodat verversen of een bladwijzer hem niet herhaalt.
+String? takeChoice() {
+  final u = Uri.parse(web.window.location.href);
+  final v = u.queryParameters['gebruik'];
+  if (v == null) return null;
+  final rest = Map.of(u.queryParameters)..remove('gebruik');
+  final q = rest.isEmpty ? '' : '?${Uri(queryParameters: rest).query}';
+  web.window.history.replaceState(web.window.history.state, '',
+      '${u.path}$q${u.hasFragment ? '#${u.fragment}' : ''}');
+  return v;
+}
+
 /// Adres in de adresbalk aanpassen zonder de geschiedenis te veranderen, zodat
 /// de terugknop van de browser blijft werken zoals hij deed.
 void setPath(String path) {

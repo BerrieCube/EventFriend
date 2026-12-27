@@ -11,6 +11,7 @@ import 'backup.dart';
 import 'calendars.dart';
 import '../device.dart';
 import 'common.dart';
+import 'database.dart';
 import 'expenses.dart';
 import 'notes_settings.dart';
 
@@ -42,6 +43,17 @@ class SettingsScreen extends StatelessWidget {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const AccountScreen())),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.storage_outlined),
+                  title: const Text('Database'),
+                  subtitle: Text(databaseStatus()),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const DatabaseScreen())),
                 ),
               ),
               if (store.unreadable.isNotEmpty)
@@ -511,6 +523,14 @@ class AccountScreen extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             const LoginForm(),
+            if (store.database == null) ...[
+              const SizedBox(height: 8),
+              TextButton(
+                  onPressed: () => Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(
+                          builder: (_) => const DatabaseScreen())),
+                  child: const Text('Eigen database koppelen')),
+            ],
           ]);
         },
       ),

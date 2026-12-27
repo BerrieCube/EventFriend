@@ -185,8 +185,10 @@ DroppedFiles withinLimit(BuildContext context, DroppedFiles files, int mb) {
 /// Adres waarmee de site is geopend, in stukken. Eén keer gelezen, vóór
 /// Flutter er zelf iets van maakt.
 List<String> webStart = const [];
+String? webChoice; // 'offline' of 'database', zie LoginGate
 void readWebStart() {
   if (!kIsWeb) return;
+  webChoice = bridge.takeChoice();
   webStart = [
     for (final p in bridge.startPath().split('/'))
       if (p.isNotEmpty) Uri.decodeComponent(p)

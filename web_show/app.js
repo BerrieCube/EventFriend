@@ -1,7 +1,8 @@
 import { act, change, clocks, clockText, COLORS, cornerText, durText, face, groups, isDone, isTodo, newId, newSec, newShow, newTimer, newTodo, parseDur, plan, running, settle } from './core.js';
-import { live } from './config.js';
+import { live as standard } from './config.js';
+import { dbFields, isSecret, liveFor, packDb, parseHost, readChoice, unpackDb, validDb } from './db.js';
 import { build, combine, FIELDS, findHeader, guessColumns, guessPair, hm, overview, parseCsv, readFile, sections, suggestPoints } from './import.js';
-import { crewSecret, newKeys, packKeys, Room, unpackKeys } from './net.js';
+import { crewSecret, Live, newKeys, packKeys, Room, unpackKeys } from './net.js';
 import { qrSvg } from './qr.js';
 
 // ---------- Hulpjes ----------
@@ -23,7 +24,7 @@ const ICONS = {
   play: 'M7 4l13 8-13 8z', pause: 'M8 5v14M16 5v14', next: 'M5 5l10 7-10 7zM19 5v14', prev: 'M19 5L9 12l10 7zM5 5v14',
   reset: 'M4 12a8 8 0 108-8 8 8 0 00-6 3M5 3v5h5', plus: 'M12 5v14M5 12h14', back: 'M19 12H5M11 6l-6 6 6 6',
   gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2',
-  share: 'M12 15V4M8 8l4-4 4 4M5 13v7h14v-7', screen: 'M3 5h18v11H3zM9 20h6M12 16v4', grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
+  share: 'M12 15V4M8 8l4-4 4 4M5 13v7h14v-7', screen: 'M3 5h18v11H3zM9 20h6M12 16v4', db: 'M4 6c0-4 16-4 16 0s-16 4-16 0v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0', grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
   clock: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2', send: 'M4 12l16-8-5 16-3-7z', full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   file: 'M6 3h8l4 4v14H6zM14 3v4h4M12 11v6M9 14l3 3 3-3',
   check: 'M5 13l5 5 9-11', pin: 'M9 3h6l-1 7 3 3v2H7v-2l3-3zM12 15v6', down: 'M6 9l6 6 6-6',
@@ -70,14 +71,82 @@ const saved = {
     a[id] = { ...a[id], ...x, used: Date.now() };
     try { localStorage.setItem(KEY, JSON.stringify(a)); } catch { toast('Bewaren op dit apparaat lukt niet.'); }
   },
+  /** Bijwerken zonder de volgorde van de lijst te veranderen. */
+  set(id, x) { const a = this.all(); a[id] = { ...a[id], ...x }; localStorage.setItem(KEY, JSON.stringify(a)); },
   remove(id) { const a = this.all(); delete a[id]; localStorage.setItem(KEY, JSON.stringify(a)); },
 };
 const base = () => location.href.split('#')[0].split('?')[0];
 const go = (hash) => { location.hash = hash; };
 
-async function create(state) {
+// ---------- Offline of via een database (zie db.js) ----------
+const CHOICE = 'showfriend.database';
+const choice = {
+  get() {
+    const raw = localStorage.getItem(CHOICE), v = readChoice(raw, saved.all());
+    if (v === 'standaard' && !raw) this.set(v); // blijft zo, ook als je later shows weggooit
+    return v;
+  },
+  set(v) { try { localStorage.setItem(CHOICE, JSON.stringify(v)); } catch { toast('Bewaren op dit apparaat lukt niet.'); } },
+};
+
+/** Lukt het om via deze database verbinding te maken? */
+const tryDb = (db) => new Promise((done) => {
+  const end = (v) => { clearTimeout(timer); c.close(); done(v); };
+  const timer = setTimeout(() => end(false), 9000);
+  const c = new Live({ ...liveFor({ db }, null), topic: 'show-proef', onMessage() {}, onStatus: (on) => on && end(true) });
+});
+
+/** Adres en sleutel invullen. after() volgt als de verbinding werkt. */
+function dbForm(after) {
+  const now = validDb(choice.get());
+  const host = h('input', { value: now ? 'https://' + now.host : '', placeholder: 'https://….supabase.co', autocomplete: 'off', spellcheck: false, inputMode: 'url' }),
+    key = h('input', { value: now?.key ?? '', placeholder: 'sb_publishable_…', autocomplete: 'off', spellcheck: false }), err = h('p', { className: 'err small', role: 'alert' });
+  let d, busy = false;
+  const save = async (b) => {
+    if (busy) return;
+    err.textContent = '';
+    const at = parseHost(host.value);
+    if (!at) { err.textContent = 'Dit is geen geldig adres. Het ziet eruit als https://….supabase.co'; return; }
+    if (isSecret(key.value)) { key.value = ''; err.textContent = 'Dit is de geheime sleutel. Die geeft toegang tot alles en komt anders in je links te staan. Gebruik de openbare sleutel (publishable of anon).'; return; }
+    const db = validDb({ host: at, key: key.value.trim() });
+    if (!db) { err.textContent = 'Vul de openbare sleutel in.'; return; }
+    busy = b.disabled = true; err.textContent = 'Verbinding proberen…';
+    const ok = await tryDb(db);
+    busy = b.disabled = false;
+    if (!d.isConnected) return;
+    if (!ok) { err.textContent = 'Verbinden lukt niet. Controleer het adres, de sleutel en je internet. Een project op pauze start je weer bij Supabase.'; return; }
+    choice.set(db);
+    // Offline shows hebben nog geen links buiten dit apparaat: die gaan mee.
+    for (const [id, x] of Object.entries(saved.all())) if (x.db === null) saved.set(id, { db });
+    d.close(); toast('Database gekoppeld'); after();
+  };
+  d = dialog('Eigen database toevoegen', h('div', {},
+    h('p', { className: 'mut small', style: 'margin-bottom:14px' }, 'Hiermee deel je shows via een link. Je vindt het adres en de sleutel in je project bij Supabase. Er wordt niets van je show in de database bewaard.'),
+    h('p', { className: 'small', style: 'margin-bottom:14px' }, h('a', { href: new URL('../start/database/', base()).href, target: '_blank', rel: 'noopener', style: 'color:var(--amber)' }, 'Zo maak je een eigen database')),
+    field('Adres van je database', host), field('Openbare sleutel', key), err),
+  (close) => { const b = btn('Koppelen', () => save(b), { cls: 'main' }); return [btn('Annuleren', close), b]; });
+  d.dataset.form = '1';
+}
+
+const big = (title, text, fn, main) => h('button', { type: 'button', className: 'keus' + (main ? ' main' : ''), onclick: fn }, h('b', {}, title), h('span', {}, text));
+const options = (offline, own) => h('div', {},
+  big('Offline gebruiken', 'Op dit apparaat, met een tweede scherm. Je kunt meteen beginnen.', offline, true),
+  big('Eigen database toevoegen', 'Shows ook delen via een link, via je eigen Supabase.', own));
+
+/** Tandwiel op het beginscherm: de keuze later wijzigen. */
+function dbSettings() {
+  const now = choice.get(), own = validDb(now), old = Object.values(saved.all()).some((x) => x.db === undefined);
+  const use = (v, text) => { choice.set(v); d.close(); home(); toast(text); };
+  const d = dialog('Database', h('div', {},
+    h('p', {}, own ? `Je eigen database (${own.host})` : now === 'standaard' ? 'Je shows gaan via de standaardverbinding.' : 'Offline: je shows staan alleen op dit apparaat.'),
+    h('p', { className: 'mut small', style: 'margin:6px 0 4px' }, 'Een andere keuze geldt voor nieuwe shows. Links die je al hebt gedeeld blijven werken.'),
+    options(() => use('offline', 'Nieuwe shows blijven op dit apparaat'), () => { d.close(); dbForm(home); }),
+    old && now !== 'standaard' && h('div', { style: 'margin-top:12px' }, btn('Terug naar de standaardverbinding', () => use('standaard', 'Standaardverbinding staat weer aan')))));
+}
+
+async function create(state, fields = dbFields(choice.get())) {
   const keys = await newKeys();
-  saved.put(keys.id, { keys, master: true, offset: 0, state });
+  saved.put(keys.id, { keys, master: true, offset: 0, state, ...fields });
   // Vraag de browser je shows niet op te ruimen. Firefox toont hier een vraag
   // voor, dus alleen als er iets te bewaren is en nooit op een kijkscherm.
   navigator.storage?.persist?.().catch(() => {});
@@ -195,8 +264,15 @@ function home() {
   document.title = 'ShowFriend';
   const shows = Object.entries(saved.all()).sort((a, b) => b[1].used - a[1].used);
   const make = async () => go('s=' + await create(newShow()));
+  if (!shows.length && !choice.get()) {
+    return app.replaceChildren(h('div', { className: 'home' },
+      h('header', {}, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', { className: 'brand' }, 'ShowFriend')),
+      h('p', { className: 'mut', style: 'margin-bottom:16px' }, 'Hoe wil je ShowFriend gebruiken? Je kunt dit later wijzigen bij het tandwiel.'),
+      options(() => { choice.set('offline'); home(); }, () => dbForm(home))));
+  }
   app.replaceChildren(h('div', { className: 'home' },
-    h('header', {}, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', { className: 'brand' }, 'ShowFriend')),
+    h('header', {}, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', { className: 'brand' }, 'ShowFriend'),
+      h('span', { className: 'spacer' }), btn('', dbSettings, { ic: 'gear', cls: 'ic', title: 'Database' })),
     h('p', { className: 'mut' }, 'Klok, timers en draaiboek op elk scherm. Jij bedient ze.'),
     h('div', { style: 'margin:18px 0 6px' }, btn('Nieuwe show', make, { ic: 'plus', cls: 'main' })),
     shows.map(([id, x]) => h('div', { className: 'item' },
@@ -204,7 +280,7 @@ function home() {
         h('small', { className: 'mut', style: 'font-weight:400' }, countText(x.state))),
       btn('', async () => {
         const c = change(x.state, Date.now(), (s) => { act.restart(s); s.name += ' (kopie)'; });
-        await create(c); home(); toast('Kopie gemaakt');
+        await create(c, 'db' in x ? { db: x.db } : {}); home(); toast('Kopie gemaakt');
       }, { ic: 'copy', cls: 'ic', title: `Kopie maken van ${x.state.name}` }),
       btn('', () => ask('Show verwijderen?', `"${x.state.name}" verdwijnt van dit apparaat. Dit kan niet ongedaan worden gemaakt.`, 'Verwijderen', () => { saved.remove(id); home(); }),
         { ic: 'trash', cls: 'ic', title: `${x.state.name} verwijderen` }))),
@@ -226,7 +302,7 @@ function control(id) {
   const wait = h('div', { className: 'wait', style: 'position:fixed;z-index:5' }, h('b', { className: 'brand' }, 'ShowFriend'), h('p', {}, 'Show ophalen…'),
     h('p', { className: 'mut small' }, 'Laat de show op je andere apparaat even open staan.'), btn('Alle shows', () => go('')));
   room = new Room({
-    id, role: 'ctl', keys: rec.keys, master: rec.master, offset: rec.offset ?? 0, live, packet: rec.packet,
+    id, role: 'ctl', keys: rec.keys, master: rec.master, offset: rec.offset ?? 0, live: liveFor(rec, standard), packet: rec.packet,
     onState(state, packet) {
       if (state.closed) { saved.remove(id); leave(); return problem('Deze show is op een ander apparaat van nieuwe links voorzien. Open de nieuwe bedienlink.'); }
       s = state; saved.put(id, { state, packet }); wait.remove(); render();
@@ -297,7 +373,7 @@ function control(id) {
     h('div', { className: 'top' },
       btn('', () => go(''), { ic: 'back', cls: 'ic', title: 'Alle shows' }), name, h('div', { className: 'tabs', role: 'tablist' }, tabs), net, h('span', { className: 'spacer' }), tod,
       btn('', () => settings(), { ic: 'gear', cls: 'ic', title: 'Instellingen van de show' }),
-      btn('Tweede scherm', () => second(id), { ic: 'screen', cls: 'txt', title: 'Klok op je tweede scherm' }),
+      btn('Tweede scherm', () => second(id, rec), { ic: 'screen', cls: 'txt', title: 'Klok op je tweede scherm' }),
       btn('Link delen', () => share(id, rec), { ic: 'share', cls: 'main txt', title: 'Link delen' })),
     prepEl, liveEl));
 
@@ -312,9 +388,10 @@ function control(id) {
   function status() {
     if (room !== r) return;
     const n = [...r.peers.values()].filter((p) => p.role !== 'ctl').length;
-    net.replaceChildren(h('i', { className: `dot ${n ? 'on' : r.online ? '' : 'off'}` }),
-      n ? `${n} ${n === 1 ? 'scherm' : 'schermen'}` : 'Geen schermen', r.online ? '' : ' · offline');
-    net.title = r.online ? 'Verbonden met internet' : 'Geen internet: je tweede scherm werkt gewoon, links wachten';
+    // Zelf voor offline gekozen: dan is er niets mis en dus geen rode stip.
+    net.replaceChildren(h('i', { className: `dot ${n ? 'on' : r.online || !r.live ? '' : 'off'}` }),
+      n ? `${n} ${n === 1 ? 'scherm' : 'schermen'}` : 'Geen schermen', r.online || !r.live ? '' : ' · offline');
+    net.title = !r.live ? 'Deze show staat alleen op dit apparaat' : r.online ? 'Verbonden met internet' : 'Geen internet: je tweede scherm werkt gewoon, links wachten';
   }
 
   function render() {
@@ -668,8 +745,8 @@ function control(id) {
 addEventListener('keydown', (e) => { if (location.hash.startsWith('#s=')) control.keys?.(e); });
 
 /** Losse klok voor een extra scherm aan deze computer; werkt zonder internet. */
-async function second(id) {
-  const url = base() + '#k=' + id;
+async function second(id, rec) {
+  const url = base() + '#k=' + id + packDb(rec);
   // Meteen openen (anders houdt de browser het venster tegen), dan pas verplaatsen.
   const w = open(url, 'showfriend-' + id, 'popup,width=960,height=540');
   if (!w) return toast('De browser hield het venster tegen. Sta pop-ups toe voor deze pagina.');
@@ -812,23 +889,34 @@ function importer(show, done) {
 function tick2(label, checked, fn) { const [i, l] = check(label, checked); i.onchange = () => fn(i.checked); return l; }
 
 async function share(id, rec) {
+  if (rec.db === null) {
+    const d = dialog('Link delen', h('p', { className: 'mut' }, 'Deze show staat alleen op dit apparaat. Een tweede scherm aan deze computer werkt gewoon. Voor een link naar een ander apparaat koppel je een eigen database.'),
+      (close) => [btn('Sluiten', close), btn('Eigen database toevoegen', () => {
+        d.close();
+        // Al een database gekoppeld voor nieuwe shows? Dan kan deze show er zo bij.
+        const db = validDb(choice.get()), join = () => { route(); toast('Je kunt nu links delen'); };
+        if (db) { saved.set(id, { db }); join(); } else dbForm(join);
+      }, { cls: 'main' })]);
+    return;
+  }
+  const db = packDb(rec);
   const secret = await crewSecret(rec.keys);
   const block = (title, text, link) => {
     const q = h('div', { className: 'qr', hidden: true });
     return h('div', { className: 'share' }, h('b', {}, title), h('p', { className: 'mut small' }, text), h('div', { className: 'r' },
       btn('Kopiëren', async () => { try { await navigator.clipboard.writeText(link); toast('Link gekopieerd'); } catch { prompt('Kopieer deze link:', link); } }, { ic: 'copy', cls: 'main' }),
       navigator.share && matchMedia('(pointer:coarse)').matches && btn('Versturen', () => navigator.share({ url: link }).catch(() => {}), { ic: 'share' }),
-      btn('QR-code', () => { if (!q.firstChild) q.innerHTML = qrSvg(link); q.hidden = !q.hidden; }), btn('Openen', () => open(link, '_blank', 'noopener'))), q);
+      btn('QR-code', () => { try { if (!q.firstChild) q.innerHTML = qrSvg(link); q.hidden = !q.hidden; } catch { toast('Deze link is te lang voor een QR-code. Kopieer hem.'); } }), btn('Openen', () => open(link, '_blank', 'noopener'))), q);
   };
   const d = dialog('Link delen', h('div', {},
-    block('Klok', 'Voor het scherm van de spreker. Kan alleen kijken.', base() + '#k=' + id),
-    block('Crew', 'Klok, draaiboek, jouw berichten en taken. Kan punten afvinken, maar de show niet bedienen.', base() + '#c=' + id + '.' + secret),
-    block('Bedienen', 'Voor je eigen telefoon of laptop. Wie deze link heeft, kan alles bedienen. Deel hem dus niet.', base() + '#b=' + packKeys(rec.keys)),
+    block('Klok', 'Voor het scherm van de spreker. Kan alleen kijken.', base() + '#k=' + id + db),
+    block('Crew', 'Klok, draaiboek, jouw berichten en taken. Kan punten afvinken, maar de show niet bedienen.', base() + '#c=' + id + '.' + secret + db),
+    block('Bedienen', 'Voor je eigen telefoon of laptop. Wie deze link heeft, kan alles bedienen. Deel hem dus niet.', base() + '#b=' + packKeys(rec.keys) + db),
     h('div', { className: 'share' }, h('b', {}, 'Links intrekken'), h('p', { className: 'mut small' }, 'De oude links stoppen, ook op je eigen andere apparaten. Daarna deel je nieuwe.'),
       h('div', { className: 'r' }, btn('Nieuwe links maken', () => { d.close(); ask('Links intrekken?', 'Alle schermen die nu meekijken stoppen.', 'Intrekken', renew); }, { cls: 'danger' })))));
   async function renew() {
     const old = room, state = old.state ?? rec.state;
-    const next = await create(state);
+    const next = await create(state, 'db' in rec ? { db: rec.db } : {});
     await old.publish({ ...state, rev: state.rev + 1, closed: true });
     await new Promise((r) => setTimeout(r, 300));
     saved.remove(id);
@@ -838,7 +926,7 @@ async function share(id, rec) {
 }
 
 // ---------- Kijkschermen ----------
-function watch(id, role, secret) {
+function watch(id, role, secret, rec) {
   if (!/^[\w-]{22}$/.test(id) || (secret != null && !/^[\w-]{22}$/.test(secret))) return problem('Deze link klopt niet. Vraag om een nieuwe.');
   const key = 'showfriend.kijk.' + id;
   let s = null, packet = null;
@@ -847,7 +935,7 @@ function watch(id, role, secret) {
   const view = role === 'stage' ? stage(wait) : crew(wait, id, !!secret);
   awake(true);
   room = new Room({
-    id, role, live, packet, secret,
+    id, role, live: liveFor(rec, standard), packet, secret,
     onState(state, p) {
       s = state;
       try { localStorage.setItem(key, JSON.stringify(p)); } catch {}
@@ -993,20 +1081,25 @@ function problem(text) {
 // ---------- Route ----------
 async function route() {
   leave();
-  const [k, v] = [location.hash.slice(1, 2), decodeURIComponent(location.hash.slice(3))];
+  const k = location.hash.slice(1, 2);
+  let v, rec = {};
+  try {
+    v = decodeURIComponent(location.hash.slice(3));
+    if ('kvcb'.includes(k) && location.hash[2] === '=') ({ show: v, rec } = unpackDb(v));
+  } catch { return problem('Deze link klopt niet. Vraag om een nieuwe.'); }
   if (location.hash.startsWith('#nieuw=')) {
     const name = decodeURIComponent(location.hash.slice(7)).slice(0, 80);
     const id = await create(newShow(name || undefined));
     return location.replace(base() + '#s=' + id);
   }
-  if (k === 'k') return watch(v, 'stage');
-  if (k === 'v') return watch(v, 'crew'); // links van vóór de crewlink: alleen kijken
-  if (k === 'c') { const [id, secret] = v.split('.'); return watch(id, 'crew', secret ?? ''); }
+  if (k === 'k') return watch(v, 'stage', undefined, rec);
+  if (k === 'v') return watch(v, 'crew', undefined, rec); // links van vóór de crewlink: alleen kijken
+  if (k === 'c') { const [id, secret] = v.split('.'); return watch(id, 'crew', secret ?? '', rec); }
   if (k === 's') return control(v);
   if (k === 'b') {
     try {
       const keys = await unpackKeys(v), old = saved.get(keys.id);
-      if (!old) saved.put(keys.id, { keys, master: false, offset: 0, state: { ...newShow('Show laden…'), rev: 0 } });
+      if (!old) saved.put(keys.id, { keys, master: false, offset: 0, state: { ...newShow('Show laden…'), rev: 0 }, ...rec });
       // De geheime sleutel meteen uit de adresbalk halen.
       return location.replace(base() + '#s=' + keys.id);
     } catch { return problem('Deze bedienlink klopt niet. Kopieer hem opnieuw.'); }
@@ -1014,6 +1107,13 @@ async function route() {
   home();
 }
 addEventListener('hashchange', route);
+
+// Keuze van de presentatiepagina (?gebruik=offline of database). Wie de
+// standaardverbinding al gebruikt, houdt die.
+const wish = new URLSearchParams(location.search).get('gebruik');
+if (wish) history.replaceState(null, '', base() + location.hash);
+if (wish === 'offline' && choice.get() !== 'standaard') choice.set('offline');
 route();
+if (wish === 'database' && !location.hash && !validDb(choice.get()) && choice.get() !== 'standaard') dbForm(home);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('offline_sw.js').catch((e) => console.warn('Offline niet beschikbaar', e));

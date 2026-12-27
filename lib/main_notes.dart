@@ -31,6 +31,7 @@ Future<void> main() async {
   await takeOverData();
   await store.init();
   await sync.init();
+  await applyStartChoice(webChoice);
   unawaited(device.init());
   runApp(const NoteFriendApp());
   startAutoSync();
