@@ -33,7 +33,7 @@ const _bottomBarHeight = 52.0;
 Future<void> openInEventFriend(BuildContext context, String jobKey) async {
   final key = Uri.encodeComponent(jobKey);
   final uri = kIsWeb
-      ? Uri.base.removeFragment().replace(query: '').resolve('../#/klus/$key')
+      ? Uri.base.removeFragment().replace(query: '').resolve('../friend/#/klus/$key')
       : Uri.parse('eventfriend://klus/$key');
   var ok = false;
   try {

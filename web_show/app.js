@@ -151,7 +151,7 @@ function dbForm(after) {
   };
   d = dialog('Eigen database toevoegen', h('div', {},
     h('p', { className: 'mut small', style: 'margin-bottom:14px' }, 'Hiermee deel je shows via een link. Je vindt het adres en de sleutel in je project bij Supabase. Er wordt niets van je show in de database bewaard.'),
-    h('p', { className: 'small', style: 'margin-bottom:14px' }, h('a', { href: new URL('../start/database/', base()).href, target: '_blank', rel: 'noopener', style: 'color:var(--amber)' }, 'Zo maak je een eigen database')),
+    h('p', { className: 'small', style: 'margin-bottom:14px' }, h('a', { href: new URL('../database/', base()).href, target: '_blank', rel: 'noopener', style: 'color:var(--amber)' }, 'Zo maak je een eigen database')),
     field('Adres van je database', host), field('Openbare sleutel', key), err),
   (close) => { const b = btn('Koppelen', () => save(b), { cls: 'main' }); return [btn('Annuleren', close), b]; });
   d.dataset.form = '1';

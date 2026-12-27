@@ -26,7 +26,7 @@ Verder: zoeken in alles, reservekopie maken en terugzetten, en meldingen als een
 
 ## ShowFriend
 
-**ShowFriend** (`web_show/`, online onder `…/EventFriend/show/`) is een klok met draaiboek voor op locatie: bedienen vanaf je laptop of telefoon, tonen op een tweede scherm of via een link. Een gewone webpagina zonder Flutter; het tweede scherm werkt ook zonder internet. Eén draaiboek met twee schermen: **Voorbereiden** (onderdelen en punten om af te vinken) en **Live** (klok, timers en berichten). De crew krijgt een eigen link en kan alleen punten afvinken. Draaiboeken lees je in uit Excel of CSV, ook lijsten uit Cubelist.
+**ShowFriend** (`web_show/`, online op `eventfriend.app/show`) is een klok met draaiboek voor op locatie: bedienen vanaf je laptop of telefoon, tonen op een tweede scherm of via een link. Een gewone webpagina zonder Flutter; het tweede scherm werkt ook zonder internet. Eén draaiboek met twee schermen: **Voorbereiden** (onderdelen en punten om af te vinken) en **Live** (klok, timers en berichten). De crew krijgt een eigen link en kan alleen punten afvinken. Draaiboeken lees je in uit Excel of CSV, ook lijsten uit Cubelist.
 
 ## Offline of met je eigen database
 
@@ -35,7 +35,7 @@ De apps zijn gratis te gebruiken, zonder account. Bij het eerste gebruik kies je
 - **Offline:** alles blijft op je apparaat.
 - **Eigen database:** je telefoon en laptop houden dezelfde gegevens via een eigen (gratis) project bij Supabase. ShowFriend deelt shows dan via dat project.
 
-Later wijzigen kan via het tandwiel: in EventFriend en NoteFriend onder **Account en gegevens → Database**, in ShowFriend op het beginscherm. De uitleg staat op de website onder `…/EventFriend/start/database/`. Een nieuw project maak je klaar met `supabase/installatie.sql`. Wijzigt er iets in `supabase/migrations/`, pas dat bestand dan ook aan.
+Later wijzigen kan via het tandwiel: in EventFriend en NoteFriend onder **Account en gegevens → Database**, in ShowFriend op het beginscherm. De uitleg staat op de website onder `eventfriend.app/database`. Een nieuw project maak je klaar met `supabase/installatie.sql`. Wijzigt er iets in `supabase/migrations/`, pas dat bestand dan ook aan.
 
 ## Rentman koppelen
 
@@ -44,7 +44,7 @@ Als crewlid krijg je per opdrachtgever een iCal-link (agenda-synchronisatie). Vo
 ## Installeren
 
 - **Android:** download `EventFriend.apk` en/of `NoteFriend.apk` van de nieuwste [release](../../releases/latest) en open hem op je telefoon (sta "installeren uit onbekende bron" toe).
-- **Web:** EventFriend staat op `…/EventFriend/`, NoteFriend op `…/EventFriend/notes/` (links in de release). Na het eerste bezoek werken beide ook offline.
+- **Web:** EventFriend staat op [eventfriend.app/friend](https://eventfriend.app/friend/), NoteFriend op [eventfriend.app/notes](https://eventfriend.app/notes/). Na het eerste bezoek werken beide ook offline.
 
 ## Bouwen
 
@@ -59,7 +59,7 @@ flutter run --flavor notefriend -t lib/main_notes.dart   # NoteFriend
 tool/build_web.sh                                        # alle webversies en pagina's in build/site
 ```
 
-De presentatiepagina's staan in `web_start/` (online onder `…/EventFriend/start/`), met alle adressen in `web_start/adressen.js`. De linten op de achtergrond komen uit `tool/linten.py`. Nieuwe schermbeelden maak je met `tool/schermbeelden.dart`: dat start de app met verzonnen gegevens.
+De presentatiepagina's staan in `web_start/` (online op [eventfriend.app](https://eventfriend.app/)), met alle adressen in `web_start/adressen.js`. De linten op de achtergrond komen uit `tool/linten.py`. Nieuwe schermbeelden maak je met `tool/schermbeelden.dart`: dat start de app met verzonnen gegevens.
 
 ## Feedback
 

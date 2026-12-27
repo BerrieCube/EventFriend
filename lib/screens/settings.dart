@@ -358,8 +358,8 @@ List<Widget> _notificationItems(BuildContext context) => [
 
 List<Widget> _aboutItems(BuildContext context) {
   void open(String part) => launchUrl(
-      startPageUrl('${isNoteFriend ? 'note' : 'event'}/',
-          web: kIsWeb, notes: isNoteFriend, part: part),
+      startPageUrl('${isNoteFriend ? 'notefriend' : 'eventfriend'}/',
+          web: kIsWeb, part: part),
       mode: LaunchMode.externalApplication);
   return [
     Card(

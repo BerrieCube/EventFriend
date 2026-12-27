@@ -10,20 +10,18 @@ const supabaseUrl = String.fromEnvironment('SUPABASE_URL',
     defaultValue: 'https://bzslnkuyspcxivmldkxq.supabase.co');
 const supabaseKey = 'sb_publishable_8KumaoytX310tgr-LnuWXQ_GQ2GKQ4l';
 
+/// De website: startpagina met de informatie, en daaronder friend/
+/// (EventFriend), notes/ (NoteFriend) en show/ (ShowFriend).
+const siteUrl = 'https://eventfriend.app/';
+
 /// Uitleg: stap voor stap een eigen database maken (web_start/database/).
-/// NoteFriend staat in de browser een map dieper dan EventFriend.
-Uri databaseGuideUrl({bool web = false, bool notes = false}) =>
-    startPageUrl('database/', web: web, notes: notes);
+Uri databaseGuideUrl({bool web = false}) => startPageUrl('database/', web: web);
 
 /// Een pagina onder web_start/, met [part] als plek op die pagina.
-Uri startPageUrl(String page,
-    {bool web = false, bool notes = false, String part = ''}) {
+Uri startPageUrl(String page, {bool web = false, String part = ''}) {
   final url = web
-      ? Uri.base
-          .removeFragment()
-          .replace(query: '')
-          .resolve('${notes ? '../' : ''}start/$page')
-      : Uri.parse('https://berriecube.github.io/EventFriend/start/$page');
+      ? Uri.base.removeFragment().replace(query: '').resolve('../$page')
+      : Uri.parse('$siteUrl$page');
   return part.isEmpty ? url : url.replace(fragment: part);
 }
 
@@ -39,8 +37,8 @@ Uri showFriendUrl(
     bool loggedIn = false,
     DatabaseLink? own}) {
   final base = web
-      ? Uri.base.removeFragment().resolve('show/')
-      : Uri.parse('https://berriecube.github.io/EventFriend/show/');
+      ? Uri.base.removeFragment().resolve('../show/')
+      : Uri.parse('${siteUrl}show/');
   final note = own == null ? null : showFriendNote(own);
   // Een database die ShowFriend niet kan lezen, laten we weg: anders ging de
   // hele link verloren, ook de titel.

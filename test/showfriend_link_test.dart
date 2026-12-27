@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// Zelfde voorbeelden als "link vanuit EventFriend" in
 /// web_show/test/db.test.js.
 void main() {
-  const show = 'https://berriecube.github.io/EventFriend/show/';
+  const show = 'https://eventfriend.app/show/';
   const host = 'abcdefghijklmnopqrst.supabase.co';
   const key = 'sb_publishable_0123456789abcdef';
   const own = DatabaseLink('https://$host', key);

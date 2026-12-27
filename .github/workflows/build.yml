@@ -101,8 +101,8 @@ jobs:
           name: EventFriend 0.1.${{ github.run_number }}
           body: |
             Download **EventFriend.apk** (alles) en/of **NoteFriend.apk** (alleen notities) hieronder en open hem op je Android-telefoon.
-            Webversie EventFriend: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-            Webversie NoteFriend: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/notes/
+            Webversie EventFriend: https://eventfriend.app/friend/
+            Webversie NoteFriend: https://eventfriend.app/notes/
           files: |
             EventFriend.apk
             NoteFriend.apk
@@ -122,10 +122,11 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      # EventFriend in de hoofdmap, NoteFriend in notes/ (elk met eigen
-      # manifest, offline-lijst en service worker).
+      # Startpagina in de hoofdmap, EventFriend in friend/ en NoteFriend in
+      # notes/ (elk met eigen manifest, offline-lijst en service worker).
+      # Het domein eventfriend.app staat bij de Pages-instellingen van de repo.
       - name: Build web (EventFriend en NoteFriend)
-        run: tool/build_web.sh /${{ github.event.repository.name }}/
+        run: tool/build_web.sh /
         env:
           APP_VERSION: 0.1.${{ github.run_number }}
       - uses: actions/upload-pages-artifact@v3

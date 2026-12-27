@@ -130,9 +130,9 @@ void main() {
   });
 
   test('links naar de uitleg', () {
-    expect(startPageUrl('event/', part: 'feedback').toString(),
-        'https://berriecube.github.io/EventFriend/start/event/#feedback');
+    expect(startPageUrl('eventfriend/', part: 'feedback').toString(),
+        'https://eventfriend.app/eventfriend/#feedback');
     expect(databaseGuideUrl().toString(),
-        'https://berriecube.github.io/EventFriend/start/database/');
+        'https://eventfriend.app/database/');
   });
 }

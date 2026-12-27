@@ -156,7 +156,7 @@ class _DatabaseFormState extends State<DatabaseForm> {
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
               onPressed: () => launchUrl(
-                  databaseGuideUrl(web: kIsWeb, notes: isNoteFriend),
+                  databaseGuideUrl(web: kIsWeb),
                   mode: LaunchMode.externalApplication),
               icon: const Icon(Icons.open_in_new, size: 18),
               label: const Text('Zo maak je een eigen database')),
