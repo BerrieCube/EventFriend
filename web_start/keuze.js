@@ -1,11 +1,12 @@
-// De keuze vóór het eerste gebruik: offline of met een eigen database.
+// De keuze vóór het eerste gebruik: offline of met een eigen database. Bij
+// ShowFriend kan ook inloggen, voor wie al een account heeft.
 // Hij wordt per app in deze browser onthouden en gaat via de link mee naar de
 // app (?gebruik=…), zodat dit ook werkt als de app op een ander domein staat.
 import { apps, code } from './adressen.js';
 
 const id = document.body.dataset.app;
 const key = 'friend.gebruik.' + id;
-const KEUZES = { offline: 'offline', database: 'met je eigen database' };
+const KEUZES = { offline: 'offline', inloggen: 'met je account', database: 'met je eigen database' };
 
 const lees = () => {
   try { const v = localStorage.getItem(key); return Object.hasOwn(KEUZES, v) ? v : null; } catch { return null; }
