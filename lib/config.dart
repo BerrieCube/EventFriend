@@ -53,7 +53,8 @@ Uri showFriendUrl(
               : '${note.host}!${note.key}';
   final parts = [
     if (open != null) 'open=${Uri.encodeComponent(open)}',
-    if (title != null) 'nieuw=${Uri.encodeComponent(title)}',
+    if (title != null && title.trim().isNotEmpty)
+      'nieuw=${Uri.encodeComponent(title)}',
   ];
   return parts.isEmpty ? base : Uri.parse('$base#${parts.join('&')}');
 }
