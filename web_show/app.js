@@ -1,4 +1,5 @@
-import { act, change, clocks, clockText, COLORS, cornerText, durText, face, groups, isDone, isTodo, newId, newSec, newShow, newTimer, newTodo, parseDur, plan, running, settle } from './core.js';
+import { adopt, Cloud, printOf, toRecord } from './cloud.js';
+import { act, change, clocks, clockText, COLORS, cornerText, diverged, durText, face, groups, isDone, isTodo, newId, newSec, newShow, newTimer, newTodo, parseDur, plan, running, settle } from './core.js';
 import { Account } from './account.js';
 import { live as standard } from './config.js';
 import { dbFields, isSecret, liveFor, mayUse, packDb, parseHost, parseOpen, readChoice, unpackDb, validDb } from './db.js';
@@ -73,7 +74,11 @@ const saved = {
     try { localStorage.setItem(KEY, JSON.stringify(a)); } catch { toast('Bewaren op dit apparaat lukt niet.'); }
   },
   /** Bijwerken zonder de volgorde van de lijst te veranderen. */
-  set(id, x) { const a = this.all(); a[id] = { ...a[id], ...x }; localStorage.setItem(KEY, JSON.stringify(a)); },
+  set(id, x) {
+    const a = this.all();
+    a[id] = { ...a[id], ...x };
+    try { localStorage.setItem(KEY, JSON.stringify(a)); } catch { toast('Bewaren op dit apparaat lukt niet.'); }
+  },
   remove(id) { const a = this.all(); delete a[id]; localStorage.setItem(KEY, JSON.stringify(a)); },
 };
 const base = () => location.href.split('#')[0].split('?')[0];
@@ -90,10 +95,86 @@ const choice = {
   set(v) { try { localStorage.setItem(CHOICE, JSON.stringify(v)); } catch { toast('Bewaren op dit apparaat lukt niet.'); } },
 };
 
-const account = new Account(standard);
+// ---------- Account ----------
+const account = new Account(standard); // van de standaardverbinding
+const META = 'showfriend.account', OPEN = 'showfriend-open-';
+const ASSIST = 'showfriend.assistent'; // gebruikt iemand hier een eigen chatbot?
+const metas = () => { try { return JSON.parse(localStorage.getItem(META)) ?? {}; } catch { return {}; } };
+const clouds = new Map();
+let openShow = null; // de show die in dit venster openstaat
 
-/** Inloggen met je EventFriend-account. after() volgt als het gelukt is. */
-function loginForm(after) {
+/** Account dat hoort bij de gekozen database, ook als je niet bent ingelogd. */
+function cloudFor() {
+  const db = validDb(choice.get()), key = db ? db.host + ' ' + db.key : '';
+  if (!clouds.has(key)) clouds.set(key, new Cloud({
+    account: db ? new Account(liveFor({ db }, null)) : account, store: saved, fork,
+    meta: { get: (acc) => metas()[acc] ?? {}, set: (acc, v) => localStorage.setItem(META, JSON.stringify({ ...metas(), [acc]: v })) },
+    open: (id) => (openShow?.id === id ? openShow : null),
+    elsewhere: async (id) => openShow?.id !== id && !!(await navigator.locks?.query())?.held.some((x) => x.name === OPEN + id),
+    onChange: () => { refreshHome(); openShow?.mark(); },
+  }));
+  return clouds.get(key);
+}
+/** Idem, maar null zonder inlog. */
+const cloud = () => { const c = cloudFor(); return c.acc ? c : null; };
+
+let syncTimer, syncFirst = 0;
+/** Bijwerken; met [wait] pas als er even niets verandert, hooguit na 30 seconden. */
+function sync(wait = 0) {
+  const now = Date.now();
+  if (!cloud()) return;
+  syncFirst ||= now;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => { syncFirst = 0; cloud()?.run(); }, wait && Math.max(0, Math.min(wait, syncFirst + 30_000 - now)));
+}
+document.addEventListener('visibilitychange', () => sync());
+addEventListener('online', () => sync());
+setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 60_000);
+// Een ander venster heeft iets gewijzigd, of een andere app logde in of uit.
+addEventListener('storage', () => refreshHome());
+
+const dayText = (d) => new Date(d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'long' });
+/** Andere versie van een show, als losse show ernaast. */
+async function fork(record, x, at) {
+  const when = at && (new Date(at).toDateString() === new Date().toDateString() ? clockText(at) : `${dayText(at)} ${clockText(at)}`);
+  const state = adopt(newShow(), Date.now(), { ...record, assistant: false, ...(at ? { name: `${String(record.name).slice(0, 50)} (versie van ${when})` } : {}) });
+  return create(state, !x ? dbFields(choice.get()) : 'db' in x ? { db: x.db } : {}, true);
+}
+
+/** Alles van een show van dit apparaat halen. */
+function forget(id) {
+  saved.remove(id);
+  for (const k of ['kijk', 'filter', 'beeld']) localStorage.removeItem(`showfriend.${k}.${id}`);
+}
+async function forgetAll(ids) {
+  const held = new Set((await navigator.locks?.query())?.held.map((x) => x.name));
+  if (ids.some((id) => held.has(OPEN + id))) { toast('Er staat nog een show open in een ander venster. Sluit die eerst.'); return false; }
+  ids.forEach(forget);
+  return true;
+}
+
+async function logout() {
+  const c = cloud(), own = validDb(choice.get());
+  if (!c) return home();
+  if (c.waiting) { toast('Nog even bijwerken…'); await c.run(); }
+  const mine = c.mine(), left = c.waiting, n = mine.length;
+  dialog('Uitloggen?', h('div', {},
+    left > 0 && h('p', { className: 'late', style: 'margin-bottom:10px' }, `Let op: ${left === 1 ? 'van 1 show staan' : `van ${left} shows staan`} de laatste wijzigingen nog niet in je account. Die raak je kwijt.`),
+    h('p', { className: 'mut' }, (n ? `${n === 1 ? 'De show' : `De ${n} shows`} uit je account ${n === 1 ? 'verdwijnt' : 'verdwijnen'} van dit apparaat, maar ${n === 1 ? 'blijft' : 'blijven'} in je account staan. ` : '')
+      + 'Shows die alleen op dit apparaat staan, blijven hier. Gedeelde links blijven werken.'),
+    h('p', { className: 'mut', style: 'margin-top:8px' }, 'Je wordt in deze browser ook uitgelogd bij EventFriend en NoteFriend.')),
+  (close) => [btn('Annuleren', close, { cls: left ? 'main' : '' }), btn(left ? 'Toch uitloggen' : 'Uitloggen', async () => {
+    close();
+    if (!(await forgetAll(mine.map(([id]) => id)))) return;
+    c.account.signOut();
+    if (!own) choice.set('offline');
+    home(); toast('Je bent uitgelogd');
+  }, { cls: left ? 'danger' : 'main' })]);
+}
+
+/** Inloggen bij het account van de gekozen database, of [std]: met je EventFriend-account. after() volgt als het gelukt is. */
+function loginForm(after, std = !validDb(choice.get())) {
+  const to = std ? account : cloudFor().account;
   const mail = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true }), word = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true }),
     err = h('p', { className: 'err small', role: 'alert' });
   let d, busy = false;
@@ -101,17 +182,18 @@ function loginForm(after) {
     if (busy) return;
     if (!mail.value.trim() || !word.value) { err.textContent = 'Vul je e-mailadres en wachtwoord in.'; return; }
     busy = go1.disabled = true; err.textContent = 'Inloggen…';
-    const wrong = await account.signIn(mail.value.trim(), word.value);
+    const wrong = await to.signIn(mail.value.trim(), word.value);
     busy = go1.disabled = false;
     if (wrong) { err.textContent = wrong; word.value = ''; if (d.isConnected) word.focus(); return; }
-    choice.set('standaard');
+    if (std) choice.set('standaard');
+    sync();
     if (d.isConnected) { d.close(); after(); }
     toast('Je bent ingelogd');
   };
   const go1 = btn('Inloggen', () => save(), { cls: 'main' });
   d = dialog('Inloggen', h('form', { onsubmit: (e) => { e.preventDefault(); save(); } },
-    h('p', { className: 'mut small', style: 'margin-bottom:14px' }, 'Met je EventFriend-account. Daarna kun je shows delen via een link. Je shows zelf blijven op dit apparaat.'),
-    h('p', { className: 'mut small', style: 'margin-bottom:14px' }, 'Heb je een eigen database? Kies dan "Eigen database toevoegen". Inloggen hoeft daar niet.'),
+    h('p', { className: 'mut small', style: 'margin-bottom:14px' }, (std ? 'Met je EventFriend-account.' : `Met je account in je eigen database (${new URL(to.url).host}).`) + ' Nieuwe shows komen dan ook in je account te staan, zodat je ze op een ander apparaat terugvindt.'),
+    std && h('p', { className: 'mut small', style: 'margin-bottom:14px' }, 'Heb je een eigen database? Kies dan eerst "Eigen database toevoegen".'),
     field('E-mailadres', mail), field('Wachtwoord', word), err, h('button', { type: 'submit', hidden: true })),
   (close) => [btn('Annuleren', close), go1]);
   d.dataset.form = '1';
@@ -150,7 +232,7 @@ function dbForm(after) {
     d.close(); toast('Database gekoppeld'); after();
   };
   d = dialog('Eigen database toevoegen', h('div', {},
-    h('p', { className: 'mut small', style: 'margin-bottom:14px' }, 'Hiermee deel je shows via een link. Je vindt het adres en de sleutel in je project bij Supabase. Er wordt niets van je show in de database bewaard.'),
+    h('p', { className: 'mut small', style: 'margin-bottom:14px' }, 'Hiermee deel je shows via een link. Je vindt het adres en de sleutel in je project bij Supabase. Wil je shows ook in die database bewaren, log dan daarna in.'),
     h('p', { className: 'small', style: 'margin-bottom:14px' }, h('a', { href: new URL('../database/', base()).href, target: '_blank', rel: 'noopener', style: 'color:var(--amber)' }, 'Zo maak je een eigen database')),
     field('Adres van je database', host), field('Openbare sleutel', key), err),
   (close) => { const b = btn('Koppelen', () => save(b), { cls: 'main' }); return [btn('Annuleren', close), b]; });
@@ -160,27 +242,30 @@ function dbForm(after) {
 const big = (title, text, fn, main) => h('button', { type: 'button', className: 'keus' + (main ? ' main' : ''), onclick: fn }, h('b', {}, title), h('span', {}, text));
 const options = (offline, login, own) => h('div', {},
   big('Offline gebruiken', 'Op dit apparaat, met een tweede scherm. Je kunt meteen beginnen.', offline, true),
-  big('Eigen database toevoegen', 'Shows ook delen via een link, via je eigen Supabase. Je hebt alleen het adres en de openbare sleutel nodig.', own),
+  big('Eigen database toevoegen', 'Shows ook delen via een link, via je eigen Supabase. Je hebt het adres en de openbare sleutel nodig.', own),
   login && btn('Ik heb al een account', login, { cls: 'al small' }));
 
 /** Tandwiel op het beginscherm: de keuze later wijzigen. */
 function dbSettings() {
-  const now = choice.get(), own = validDb(now), old = Object.values(saved.all()).some((x) => x.db === undefined), me = account.session();
+  const now = choice.get(), own = validDb(now), old = Object.values(saved.all()).some((x) => x.db === undefined), me = cloudFor().account.session();
   const use = (v, text) => { choice.set(v); d.close(); home(); toast(text); };
-  const out = () => ask('Uitloggen?', 'Je wordt in deze browser ook uitgelogd bij EventFriend en NoteFriend. Je shows en gedeelde links blijven werken. Nieuwe shows blijven op dit apparaat.', 'Uitloggen', () => {
-    account.signOut(); choice.set('offline'); home(); toast('Je bent uitgelogd');
-  });
+  const [bot, botL] = check('Ik gebruik een eigen chatbot of assistent met deze database', localStorage.getItem(ASSIST) === '1');
+  bot.onchange = () => (bot.checked ? localStorage.setItem(ASSIST, '1') : localStorage.removeItem(ASSIST));
   const d = dialog('Database en account', h('div', {},
-    me && h('div', { className: 'bar2', style: 'align-items:center' }, h('span', { style: 'overflow-wrap:anywhere' }, `Ingelogd als ${me.user.email ?? 'jezelf'}`), h('span', { className: 'spacer' }), btn('Uitloggen', () => { d.close(); out(); })),
+    me && h('div', { className: 'bar2', style: 'align-items:center' }, h('span', { style: 'overflow-wrap:anywhere' }, `Ingelogd als ${me.user.email ?? 'jezelf'}`), h('span', { className: 'spacer' }), btn('Uitloggen', () => { d.close(); logout(); })),
     h('p', {}, own ? `Je eigen database (${own.host})` : now === 'standaard' ? 'Je shows gaan via de standaardverbinding.' : 'Offline: je shows staan alleen op dit apparaat.'),
     h('p', { className: 'mut small', style: 'margin:6px 0 4px' }, 'Een andere keuze geldt voor nieuwe shows. Links die je al hebt gedeeld blijven werken.'),
-    options(() => use('offline', 'Nieuwe shows blijven op dit apparaat'), !me && (() => { d.close(); loginForm(home); }), () => { d.close(); dbForm(home); }),
-    (old || me) && now !== 'standaard' && h('div', { style: 'margin-top:12px' }, btn(me ? 'Verbinding van je account gebruiken' : 'Terug naar de standaardverbinding', () => use('standaard', 'Standaardverbinding staat weer aan')))));
+    options(() => use('offline', 'Nieuwe shows blijven op dit apparaat'), !me && !own && (() => { d.close(); loginForm(home, true); }), () => { d.close(); dbForm(home); }),
+    own && !me && btn('Inloggen bij deze database', () => { d.close(); loginForm(home); }, { cls: 'al small' }),
+    (old || me) && now !== 'standaard' && h('div', { style: 'margin-top:12px' }, btn(me ? 'Verbinding van je account gebruiken' : 'Terug naar de standaardverbinding', () => use('standaard', 'Standaardverbinding staat weer aan'))),
+    me && h('div', { style: 'margin-top:18px' }, botL, h('p', { className: 'mut small' }, 'Zet je dit aan, dan kies je per show, bij het tandwiel van die show, of je chatbot hem mag lezen. Standaard mag dat niet.'))));
 }
 
-async function create(state, fields = dbFields(choice.get())) {
+/** [join]: naar je account; standaard als je bent ingelogd en niet voor offline koos. */
+async function create(state, fields = dbFields(choice.get()), join = choice.get() !== 'offline') {
   const keys = await newKeys();
   saved.put(keys.id, { keys, master: true, offset: 0, state, ...fields });
+  if (join && cloud()) { cloud().join(keys.id); sync(1000); }
   // Vraag de browser je shows niet op te ruimen. Firefox toont hier een vraag
   // voor, dus alleen als er iets te bewaren is en nooit op een kijkscherm.
   navigator.storage?.persist?.().catch(() => {});
@@ -195,8 +280,9 @@ async function awake(on = wantLock) {
   if (document.visibilityState !== 'visible' || (lock && !lock.released)) return;
   try { lock = await navigator.wakeLock?.request('screen'); } catch {}
 }
-document.addEventListener('visibilitychange', () => { if (wantLock) awake(); room?.live?.nudge(); });
-addEventListener('online', () => room?.live?.nudge());
+document.addEventListener('visibilitychange', () => { if (wantLock) awake(); if (document.visibilityState === 'visible') room?.check(); });
+// Ander netwerk, bijvoorbeeld van wifi naar 4G: meteen nagaan of we nog verbonden zijn.
+for (const [on, e] of [[globalThis, 'online'], [globalThis, 'offline'], [navigator.connection, 'change']]) on?.addEventListener?.(e, () => { room?.check(); room?.onChange(); });
 
 // ---------- Klokbeeld ----------
 function faceView() {
@@ -284,6 +370,8 @@ const countText = (s) => {
 // ---------- Schermen ----------
 let room, ticker;
 function leave() {
+  openShow?.close();
+  openShow = null;
   clearInterval(ticker);
   room?.close();
   room = null;
@@ -291,36 +379,107 @@ function leave() {
   document.querySelectorAll('dialog').forEach((d) => d.close());
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
-addEventListener('pagehide', () => room?.send({ t: 'bye', c: room.me }));
-addEventListener('pageshow', (e) => { if (e.persisted) { room?.live?.nudge(); room?.hello(); } });
+addEventListener('pagehide', () => room?.bye());
+addEventListener('pageshow', (e) => { if (e.persisted) { room?.check(); room?.hello(); } });
+
+/** Wat er met de verbinding is, voor kijkschermen: [kort, uitleg bij een leeg scherm, wat nu]. */
+const LINK = {
+  ok: ['verbonden', 'Verbinden met de show…', ''],
+  busy: ['verbinden…', 'Verbinden met de show…', ''],
+  alone: ['verbonden, maar de bediening staat niet open', 'Verbonden, maar de show staat niet open.', 'Open de show op het apparaat dat hem bedient en laat dat scherm aan. Dit scherm start dan vanzelf.'],
+  offline: ['geen internet', 'Geen internet.', 'Zodra er weer internet is, gaat dit scherm vanzelf verder.'],
+  blocked: ['dit netwerk houdt de verbinding tegen, probeer 4G of 5G', 'Dit netwerk houdt de verbinding tegen.', 'Er is wel internet. Probeer 4G of 5G, of een andere wifi.'],
+  unreachable: ['de show is niet te bereiken, probeer 4G of 5G', 'De show is niet te bereiken.', 'Er is wel internet. Misschien houdt dit netwerk het tegen: probeer 4G of 5G, of een andere wifi.'],
+};
+
+/** Eigen show naar het account. Delen gaat dan ook via die database. */
+function toAccount(id) {
+  const own = validDb(choice.get());
+  if (choice.get() === 'offline') choice.set('standaard');
+  cloud().join(id, { db: own ?? undefined });
+  sync(); home();
+}
+
+const LABEL = { offline: 'Wacht op internet', login: 'Log opnieuw in', soort: 'Nog niet in je account', tabel: 'Nog niet in je account' };
+/** Waar staat deze show? [tekst, kleur] */
+function whereText(x, c) {
+  if (x.gone) return ['Elders verwijderd', 'w'];
+  if (x.pend) return ['Nieuwere versie', 'w'];
+  if (x.newer) return ['Ververs ShowFriend', 'w'];
+  if (x.acc) return x.dirty ? [LABEL[c ? c.status : 'login'] ?? 'Bijwerken…', 'w'] : ['In je account', 'a'];
+  return c ? ['Alleen dit apparaat', ''] : null;
+}
+
+/** Regel boven de lijst: ben je ingelogd, en is alles bijgewerkt? */
+function accountLine(c, stray) {
+  const line = (dot, text, ...more) => h('div', { className: 'acc small' }, h('span', { role: 'status' }, h('i', { className: 'dot ' + dot }), text), ...more);
+  const small = (t, fn) => btn(t, fn, { cls: 'small' });
+  const clear = () => ask('Van dit apparaat halen?', 'De shows uit je account verdwijnen van dit apparaat. Wijzigingen die nog niet zijn bijgewerkt, raak je kwijt.', 'Weghalen', async () => { if (await forgetAll(stray)) home(); });
+  if (!c) {
+    if (stray.length) return line('off', 'Je bent niet meer ingelogd. De shows uit je account staan nog op dit apparaat.', small('Inloggen', () => loginForm(home)), small('Van dit apparaat halen', clear));
+    return choice.get() && choice.get() !== 'offline' ? line('', 'Niet ingelogd. Je shows staan alleen op dit apparaat.', small('Inloggen', () => loginForm(home))) : null;
+  }
+  const others = stray.length > 0 && small(`${stray.length} van een ander account weghalen`, clear), hidden = metas()[c.acc]?.hidden?.length;
+  const more = [others, hidden > 0 && small(hidden === 1 ? '1 verborgen show tonen' : `${hidden} verborgen shows tonen`, () => { c.unhide(); sync(); })];
+  if (c.status === 'login') return line('off', 'Log opnieuw in om bij te werken. Je shows staan veilig op dit apparaat.', small('Inloggen', () => loginForm(home)), more);
+  if (c.status === 'soort' || c.status === 'tabel') {
+    return line('off', 'Je database kan nog geen shows bewaren. Ze blijven zolang op dit apparaat.', h('a', { href: new URL('../database/#bijwerken', base()).href, target: '_blank', rel: 'noopener', style: 'color:var(--amber)' }, 'Zo werk je hem bij'), small('Opnieuw proberen', () => sync()), more);
+  }
+  if (c.status === 'offline' || !navigator.onLine) return line('off', 'Ingelogd, maar geen verbinding. Bijwerken volgt vanzelf.', more);
+  return line('on', !c.pulled || c.waiting ? 'Ingelogd · bijwerken…' : 'Ingelogd · alles bijgewerkt', more);
+}
+
+function deleteShow(id, x) {
+  if (!x.acc) return ask('Show verwijderen?', `"${x.state.name}" verdwijnt van dit apparaat. Dit kan niet ongedaan worden gemaakt.`, 'Verwijderen', () => { forget(id); home(); });
+  if (x.gone) { forget(id); return home(); }
+  const c = cloud();
+  dialog('Show verwijderen?', h('div', {}, h('p', { className: 'mut' }, `"${x.state.name}" staat in je account. "Overal verwijderen" kan niet ongedaan worden gemaakt.`),
+    x.dirty && h('p', { className: 'late', style: 'margin-top:8px' }, 'Je laatste wijzigingen staan nog niet in je account.')),
+  (close) => [btn('Annuleren', close), c && btn('Alleen hier weghalen', () => { close(); c.hide(id); forget(id); home(); }),
+    c && btn('Overal verwijderen', () => { close(); saved.set(id, { del: true }); sync(); home(); }, { cls: 'danger' })].filter(Boolean));
+}
+
+let homeSign = null;
+const signOf = () => { const c = cloud(); return JSON.stringify([c?.acc, c?.status, !!c?.pulled, c?.waiting, navigator.onLine, metas()[c?.acc]?.hidden, choice.get(), Object.entries(saved.all()).map(([id, x]) => [id, x.state.name, x.state.date, countText(x.state), x.acc, x.dirty && 1, !!x.pend, x.gone, x.newer, x.del])]); };
+/** Beginscherm opnieuw tekenen, alleen als dat openstaat en er iets anders is. */
+function refreshHome() { if (homeSign !== null && document.querySelector('.home') && !location.hash && homeSign !== signOf()) home(); }
 
 function home() {
   document.title = 'ShowFriend';
-  const shows = Object.entries(saved.all()).sort((a, b) => b[1].used - a[1].used);
-  const make = async () => go('s=' + await create(newShow()));
   // Al ingelogd bij EventFriend of NoteFriend in deze browser: niets vragen.
-  if (!shows.length && !choice.get() && account.session()) choice.set('standaard');
+  if (!Object.keys(saved.all()).length && !choice.get() && account.session()) { choice.set('standaard'); sync(); }
+  const c = cloud(), all = Object.entries(saved.all()).filter(([, x]) => !x.del), stray = all.filter(([, x]) => x.acc && x.acc !== c?.acc).map(([id]) => id);
+  // Shows van een ander account niet laten zien; ben je uitgelogd, dan wel.
+  const shows = all.filter(([id]) => !c || !stray.includes(id)).sort((a, b) => b[1].used - a[1].used);
+  homeSign = signOf();
+  const make = async () => go('s=' + await create(newShow()));
   if (!shows.length && !choice.get()) {
     return app.replaceChildren(h('div', { className: 'home' },
       h('header', {}, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', { className: 'brand' }, 'ShowFriend')),
       h('p', { className: 'mut', style: 'margin-bottom:16px' }, 'Hoe wil je ShowFriend gebruiken? Je kunt dit later wijzigen bij het tandwiel.'),
       options(() => { choice.set('offline'); home(); }, () => loginForm(home), () => dbForm(home)), readyLine()));
   }
+  const item = ([id, x]) => {
+    const where = whereText(x, c), day = x.state.date && dayText(x.state.date + 'T12:00');
+    return h('div', { className: 'item' },
+      h('button', { className: 'open', type: 'button', onclick: () => go('s=' + id) }, h('span', {}, x.state.name),
+        h('small', { className: 'mut', style: 'font-weight:400' }, [day, countText(x.state)].filter(Boolean).join(' · '))),
+      where && h('span', { className: 'where ' + where[1] }, where[0]),
+      x.gone ? btn('Toch bewaren', () => { c?.revive(id); sync(); home(); }, { cls: 'small' }) : c && !x.acc && btn('Naar mijn account', () => toAccount(id), { cls: 'small' }),
+      btn('', async () => {
+        const n = change(x.state, Date.now(), (s) => { act.restart(s); s.name += ' (kopie)'; s.assist = false; });
+        await create(n, 'db' in x ? { db: x.db } : {}, !!x.acc); home(); toast('Kopie gemaakt');
+      }, { ic: 'copy', cls: 'ic', title: `Kopie maken van ${x.state.name}` }),
+      btn('', () => deleteShow(id, x), { ic: 'trash', cls: 'ic', title: `${x.state.name} verwijderen` }));
+  };
   app.replaceChildren(h('div', { className: 'home' },
     h('header', {}, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', { className: 'brand' }, 'ShowFriend'),
       h('span', { className: 'spacer' }), btn('', dbSettings, { ic: 'gear', cls: 'ic', title: 'Database en account' })),
     h('p', { className: 'mut' }, 'Klok, timers en draaiboek op elk scherm. Jij bedient ze.'),
+    accountLine(c, stray) ?? '',
     h('div', { style: 'margin:18px 0 6px' }, btn('Nieuwe show', make, { ic: 'plus', cls: 'main' })),
-    shows.map(([id, x]) => h('div', { className: 'item' },
-      h('button', { className: 'open', type: 'button', onclick: () => go('s=' + id) }, h('span', {}, x.state.name),
-        h('small', { className: 'mut', style: 'font-weight:400' }, countText(x.state))),
-      btn('', async () => {
-        const c = change(x.state, Date.now(), (s) => { act.restart(s); s.name += ' (kopie)'; });
-        await create(c, 'db' in x ? { db: x.db } : {}); home(); toast('Kopie gemaakt');
-      }, { ic: 'copy', cls: 'ic', title: `Kopie maken van ${x.state.name}` }),
-      btn('', () => ask('Show verwijderen?', `"${x.state.name}" verdwijnt van dit apparaat. Dit kan niet ongedaan worden gemaakt.`, 'Verwijderen', () => { saved.remove(id); home(); }),
-        { ic: 'trash', cls: 'ic', title: `${x.state.name} verwijderen` }))),
-    !shows.length && h('p', { className: 'mut small', style: 'margin-top:14px' }, 'Een show blijft op dit apparaat staan. Bedienen vanaf een ander apparaat kan met een bedienlink.'), readyLine()));
+    shows.map(item),
+    !shows.length && h('p', { className: 'mut small', style: 'margin-top:14px' }, c ? 'Nieuwe shows komen in je account te staan.' : 'Een show blijft op dit apparaat staan. Bedienen vanaf een ander apparaat kan met een bedienlink.'), readyLine()));
 }
 
 // ---------- Zonder internet en als programma ----------
@@ -382,7 +541,7 @@ async function openLink() {
 // ---------- Bediening ----------
 function control(id) {
   const rec = saved.get(id);
-  if (!rec) return home();
+  if (!rec || rec.del) return home();
   awake(true);
   let s = rec.state, dragging = false;
   // Voorbereiden of Live. Een show met onderdelen begint bij Voorbereiden.
@@ -393,31 +552,70 @@ function control(id) {
   // Net binnen met een bedienlink: pas bedienen als de show er is.
   const wait = h('div', { className: 'wait', style: 'position:fixed;z-index:5' }, h('b', { className: 'brand' }, 'ShowFriend'), h('p', {}, 'Show ophalen…'),
     h('p', { className: 'mut small' }, 'Laat de show op je andere apparaat even open staan.'), btn('Alle shows', () => go('')));
+  // Shows in het account: het ondertekende bericht niet ook nog bewaren.
+  const pack = (packet) => (rec.acc ? {} : { packet });
+  let r;
+  /**
+   * Een ander apparaat ging los van dit apparaat verder, en die versie wint.
+   * Stond het draaiboek van hier nog niet in het account, dan blijft het als
+   * losse show bestaan. Stond het er wel, dan kiest de gebruiker later.
+   */
+  function keepOurs(state) {
+    const x = saved.get(id), c = cloud();
+    if (!x?.acc || !c || x.acc !== c.acc || !s.rev || !diverged(s, state)) return;
+    const ours = toRecord(s), mine = printOf(ours, false);
+    if (mine === printOf(toRecord(state), false)) return;
+    if (x.dirty && mine !== x.base) { saved.set(id, { dirty: null }); fork(ours, x, Date.parse(x.dirty)); }
+    else if (mine === x.base && Date.now() - c.pulled < 120_000) saved.set(id, { pend: ours });
+  }
   room = new Room({
     id, role: 'ctl', keys: rec.keys, master: rec.master, offset: rec.offset ?? 0, live: liveFor(rec, standard), packet: rec.packet,
     onState(state, packet) {
       if (state.closed) { saved.remove(id); leave(); return problem('Deze show is op een ander apparaat van nieuwe links voorzien. Open de nieuwe bedienlink.'); }
-      s = state; saved.put(id, { state, packet }); wait.remove(); render();
+      keepOurs(state);
+      s = state; saved.put(id, { state, ...pack(packet) }); wait.remove(); render();
     },
-    onChange: status, onOffset: (offset) => saved.put(id, { offset }),
+    onChange: () => status(), onOffset: (offset) => saved.put(id, { offset }),
     // Vinkje van de crew: alleen punten, nooit een timer.
     onTick(row, done) {
       const t = s.timers.find((x) => x.id === row);
       if (t && isTodo(t) && isDone(s, t) !== done) apply((c, now) => act.tick(c, now, row, done));
     },
   });
-  const r = room;
+  r = room;
   // Eigen laatste stand is leidend zolang er niets nieuwers binnenkomt.
-  r.ready.then(() => { if (rec.state.rev && (!r.state || r.state.rev < rec.state.rev)) return r.publish(rec.state).then(() => saved.put(id, { packet: r.packet })); });
+  r.ready.then(() => { if (rec.state.rev && (!r.state || r.state.rev < rec.state.rev)) return r.publish(rec.state).then(() => saved.put(id, pack(r.packet))); });
 
   const apply = (fn) => {
     const now = r.now();
     s = change(s, now, (c) => fn(c, now));
-    saved.put(id, { state: s });
+    saved.put(id, { state: s, ...(rec.acc ? { dirty: new Date().toISOString() } : {}) });
     render();
-    r.publish(s).then(() => { if (r.state === s) saved.put(id, { packet: r.packet }); });
+    r.publish(s).then(() => { if (r.state === s && !rec.acc) saved.put(id, { packet: r.packet }); });
+    if (rec.acc) sync(5000);
   };
   const on = (name, ...a) => () => apply((c, now) => act[name](c, now, ...a));
+
+  const notice = h('div', { className: 'notice', hidden: true, role: 'status' });
+  /** Melding uit het account: nieuwere versie, of elders verwijderd. */
+  function mark() {
+    const x = saved.get(id), c = cloud(), run = running(s), kind = !x || !c ? '' : x.gone ? 'gone' : x.pend ? 'pend' + run : '';
+    if (notice.dataset.kind === kind) return;
+    notice.dataset.kind = kind; notice.hidden = !kind;
+    const small = (t, fn, cls = '') => btn(t, fn, { cls: 'small ' + cls });
+    if (kind === 'gone') notice.replaceChildren(h('span', {}, 'Deze show is op een ander apparaat verwijderd. Hier blijft hij staan.'), small('Toch bewaren', () => { c.revive(id); sync(); mark(); }));
+    else if (kind) {
+      notice.replaceChildren(h('span', {}, 'In je account staat een andere versie van dit draaiboek.' + (run ? ' Overnemen kan als de klok stilstaat.' : '')),
+        ...(run ? [] : [small('Overnemen', async () => { await c.takePending(id); sync(); mark(); }, 'main')]), small('Deze houden', async () => { await c.keepMine(id); sync(); mark(); toast('De andere versie staat als losse show in je lijst'); }));
+    }
+  }
+  let unlock = () => {};
+  navigator.locks?.request(OPEN + id, { mode: 'shared' }, () => new Promise((done) => { unlock = done; }));
+  openShow = {
+    id, mark, close: () => { unlock(); sync(); },
+    /** Draaiboek uit het account overnemen; komt alleen als de show stilstaat. */
+    take(record) { s = adopt(s, r.now(), record); saved.set(id, { state: s }); render(); r.publish(s); },
+  };
 
   const pv = faceView(), name = h('button', { className: 'name', type: 'button', onclick: () => settings() }),
     net = h('span', { className: 'small mut net', role: 'status' }), tod = h('span', { className: 'num tod2' }), late = h('span'), list = h('div'), prep = h('div'), msgs = h('div'), log = h('div', { className: 'log' }),
@@ -467,7 +665,7 @@ function control(id) {
       btn('', () => settings(), { ic: 'gear', cls: 'ic', title: 'Instellingen van de show' }),
       btn('Tweede scherm', () => second(id, rec), { ic: 'screen', cls: 'txt', title: 'Klok op je tweede scherm' }),
       btn('Link delen', () => share(id, rec), { ic: 'share', cls: 'main txt', title: 'Link delen' })),
-    prepEl, liveEl));
+    notice, prepEl, liveEl));
 
   function setTab(k) { tab = k; saved.put(id, { tab }); scrollTo(0, 0); render(); }
 
@@ -482,8 +680,8 @@ function control(id) {
     const n = [...r.peers.values()].filter((p) => p.role !== 'ctl').length;
     // Zelf voor offline gekozen: dan is er niets mis en dus geen rode stip.
     net.replaceChildren(h('i', { className: `dot ${n ? 'on' : r.online || !r.live ? '' : 'off'}` }),
-      n ? `${n} ${n === 1 ? 'scherm' : 'schermen'}` : 'Geen schermen', r.online || !r.live ? '' : ' · offline');
-    net.title = !r.live ? 'Deze show staat alleen op dit apparaat' : r.online ? 'Verbonden met internet' : 'Geen internet: je tweede scherm werkt gewoon, links wachten';
+      n ? `${n} ${n === 1 ? 'scherm' : 'schermen'}` : 'Geen schermen', r.online || !r.live ? '' : { offline: ' · geen internet', blocked: ' · netwerk houdt links tegen', unreachable: ' · links niet bereikbaar' }[r.trouble ?? (navigator.onLine ? '' : 'offline')] ?? ' · verbinden…');
+    net.title = !r.live ? 'Deze show staat alleen op dit apparaat' : r.online ? 'Verbonden met internet' : 'Je tweede scherm werkt gewoon. Links wachten tot er weer verbinding is.' + (r.trouble === 'blocked' || r.trouble === 'unreachable' ? ' Probeer 4G of 5G, of een andere wifi.' : '');
   }
 
   function render() {
@@ -499,7 +697,7 @@ function control(id) {
     prepEl.hidden = tab !== 'prep'; liveEl.hidden = tab !== 'live';
     log.replaceChildren(...[...s.crew].reverse().map((m) => h('div', {}, h('span', { className: 'mut num' }, clockText(m.at) + '  '), m.text)));
     if (!dragging) rows();
-    status(); tick();
+    status(); tick(); mark();
   }
 
   let drawn = [];
@@ -807,19 +1005,20 @@ function control(id) {
 
   function settings() {
     const err = h('p', { className: 'err small', role: 'alert' }), n = h('input', { value: s.name, maxLength: 80 }), b = h('input', { type: 'time', value: s.begin }),
-      warn = h('input', { value: durText(s.warn) }), crit = h('input', { value: durText(s.crit) }), 
-
+      warn = h('input', { value: durText(s.warn) }), crit = h('input', { value: durText(s.crit) }), day = h('input', { type: 'date', value: s.date ?? '' }),
+      [assist, assistL] = check('Mijn chatbot mag deze show lezen', s.assist === true), bot = s.assist === true || (rec.acc && localStorage.getItem(ASSIST) === '1'),
       big = pick((s.v ?? 1) >= 2 ? s.big : 'hm', [['hm', '14:30 (zonder seconden)'], ['hms', '14:30:05 (met seconden)']]),
       corner = pick(s.clock === true ? 'hm' : s.clock || '', [['', 'Niet tonen'], ['hm', '14:30'], ['hms', '14:30:05']]);
     const save = () => {
       const w = parseDur(warn.value), k = parseDur(crit.value);
       if (w == null || k == null) { err.textContent = 'Vul tijden in als 2 of 0:30.'; return; }
-      apply((c) => { c.name = n.value.trim() || c.name; c.begin = b.value; c.warn = w; c.crit = k; c.big = big.value; c.clock = corner.value; });
+      apply((c) => { c.name = n.value.trim() || c.name; c.begin = b.value; c.date = day.value; c.assist = assist.checked; c.warn = w; c.crit = k; c.big = big.value; c.clock = corner.value; });
       d.close();
     };
-    const d = dialog('Instellingen van de show', h('form', { onsubmit: (e) => { e.preventDefault(); save(); } }, field('Naam', n), field('Geplande begintijd (dan zie je ook of je uitloopt)', b),
+    const d = dialog('Instellingen van de show', h('form', { onsubmit: (e) => { e.preventDefault(); save(); } }, field('Naam', n), h('div', { className: 'two' }, field('Datum (mag leeg)', day), field('Geplande begintijd', b)),
       field('Knop "Huidige tijd" toont (per timer aan te passen)', big), field('Kleine klok in de hoek', corner),
-      h('div', { className: 'two' }, field('Oranje vanaf (min:sec)', warn), field('Rood vanaf (min:sec)', crit)), err, h('button', { type: 'submit', hidden: true })),
+      h('div', { className: 'two' }, field('Oranje vanaf (min:sec)', warn), field('Rood vanaf (min:sec)', crit)),
+      bot && h('div', {}, assistL, h('p', { className: 'mut small', style: 'margin:-6px 0 10px' }, 'Dit is een afspraak met je chatbot, geen slot. Mag hij lezen, dan gaan namen, tijden en notities uit dit draaiboek naar de diensten die je chatbot gebruikt.')), err, h('button', { type: 'submit', hidden: true })),
     (close) => [btn('Annuleren', close), btn('Opslaan', save, { cls: 'main' })]);
     d.dataset.form = '1';
   }
@@ -987,7 +1186,7 @@ async function share(id, rec) {
       (close) => [btn('Sluiten', close), choice.get() !== 'standaard' && !validDb(choice.get()) && btn('Ik heb al een account', () => {
         d.close();
         const on = () => { saved.set(id, { db: undefined }); route(); toast('Je kunt nu links delen'); };
-        if (account.session()) { choice.set('standaard'); on(); } else loginForm(on);
+        if (account.session()) { choice.set('standaard'); on(); } else loginForm(on, true);
       }), choice.get() === 'standaard' ? btn('Links aanzetten', () => { d.close(); saved.set(id, { db: undefined }); route(); toast('Je kunt nu links delen'); }, { cls: 'main' }) : btn(validDb(choice.get()) ? 'Links aanzetten' : 'Eigen database toevoegen', () => {
         d.close();
         // Al een database gekoppeld voor nieuwe shows? Dan kan deze show er zo bij.
@@ -1013,10 +1212,10 @@ async function share(id, rec) {
       h('div', { className: 'r' }, btn('Nieuwe links maken', () => { d.close(); ask('Links intrekken?', 'Alle schermen die nu meekijken stoppen.', 'Intrekken', renew); }, { cls: 'danger' })))));
   async function renew() {
     const old = room, state = old.state ?? rec.state;
-    const next = await create(state, 'db' in rec ? { db: rec.db } : {});
+    const next = await create(state, 'db' in rec ? { db: rec.db } : {}, !!rec.acc);
     await old.publish({ ...state, rev: state.rev + 1, closed: true });
     await new Promise((r) => setTimeout(r, 300));
-    saved.remove(id);
+    if (rec.acc) { saved.set(id, { del: true }); sync(); } else saved.remove(id);
     go('s=' + next);
     toast('Nieuwe links zijn klaar');
   }
@@ -1028,7 +1227,7 @@ function watch(id, role, secret, rec) {
   const key = 'showfriend.kijk.' + id;
   let s = null, packet = null;
   try { packet = JSON.parse(localStorage.getItem(key)); } catch {}
-  const wait = h('div', { className: 'wait' }, h('b', { className: 'brand' }, 'ShowFriend'), h('p', {}, 'Verbinden met de show…'), h('p', { className: 'mut small' }, 'Dit scherm start vanzelf zodra de bediening open staat.'));
+  const wait = h('div', { className: 'wait' }, h('b', { className: 'brand' }, 'ShowFriend'), h('p', {}, LINK.busy[1]), h('p', { className: 'mut small', style: 'max-width:440px' }));
   const view = role === 'stage' ? stage(wait) : crew(wait, id, !!secret);
   awake(true);
   room = new Room({
@@ -1042,15 +1241,26 @@ function watch(id, role, secret, rec) {
       view.state(s);
       view.tick(s, room.now());
     },
-    onChange() { view.net?.(room); },
+    onChange: () => link(),
+    onLost(row, why) {
+      toast(why === 'alone' ? 'Niet aangekomen. De show staat niet open bij de bediening.' : 'Niet aangekomen, er was te lang geen verbinding. Vink het opnieuw af.');
+      if (s) view.state(s);
+    },
   });
   const r = room;
-  view.net?.(r);
+  /** Verbinding tonen, ook op het scherm dat nog wacht. */
+  function link() {
+    if (room !== r) return;
+    const [, big, more] = LINK[r.link], [, p, q] = wait.children;
+    if (p.textContent !== big) { p.textContent = big; q.textContent = more; }
+    view.net(r);
+  }
+  link();
   let n = 0;
   ticker = setInterval(() => {
     if (room !== r) return;
     if (s) view.tick(s, r.now());
-    if (role === 'stage' && ++n % 10 === 0) view.net(r);
+    if (++n % 10 === 0) link();
   }, 100);
 }
 
@@ -1064,7 +1274,7 @@ function stage(wait) {
   app.replaceChildren(out);
   return {
     state() {}, tick: (s, now) => f.draw(s, now),
-    net: (r) => { const t = r.linked ? 'Verbonden' : 'Geen verbinding, de klok loopt door'; if (net.textContent !== t) net.textContent = t; },
+    net: (r) => { const l = LINK[r.link][0], t = l[0].toUpperCase() + l.slice(1) + (r.link === 'ok' ? '' : '. De klok loopt door.'); if (net.textContent !== t) net.textContent = t; },
   };
 }
 
@@ -1073,33 +1283,19 @@ function crew(wait, id, can) {
   const f = faceView(), title = h('b', { className: 'nm' }), net = h('span', { className: 'small mut' }), news = h('div'), next = h('div', { className: 'next' }), todo = h('div'), list = h('div'), older = h('div', { className: 'log' }), tod = h('span', { className: 'num' });
   const todoBox = h('section', {}, h('div', { className: 'lb' }, 'TE DOEN'), todo), listBox = h('section', {}, h('div', { className: 'lb' }, 'DRAAIBOEK'), list), views = h('div'), KEY = 'showfriend.filter.' + id, VIEW = 'showfriend.beeld.' + id;
   let view = null, seen = localStorage.getItem(VIEW) ?? '', last, first = true, cells = {}, show = null, filter = localStorage.getItem(KEY) ?? '';
-  const pending = new Map();
   app.replaceChildren(h('div', { className: 'crew' }, h('div', { className: 'ctop' }, title, net, h('span', { className: 'spacer' }), tod),
     news, h('div', { className: 'two2' }, h('section', { className: 'nu' }, h('div', { className: 'pv' }, f.el), next, older),
       h('div', {}, views, todoBox, listBox))), wait);
   wait.style.position = 'fixed';
 
   /** Vinkje versturen. Pas echt klaar als de bediening het heeft verwerkt. */
-  function ask1(t, done) {
-    clearInterval(pending.get(t.id)?.timer);
-    let tries = 0;
-    const go = () => {
-      if (tries++ < 3) return void room?.tick(t.id, done);
-      clearInterval(pending.get(t.id)?.timer);
-      pending.delete(t.id);
-      toast('Niet aangekomen. Misschien staat ShowFriend bij de bediening niet open.');
-      if (show) draw(show);
-    };
-    pending.set(t.id, { done, timer: setInterval(go, 2500) });
-    go();
-    draw(show);
-  }
+  function ask1(t, done) { room?.ask(t.id, done); draw(show); }
 
   const pointRow = (s, t) => {
-    const wait = pending.get(t.id), done = wait ? wait.done : isDone(s, t), ck = tickBox(done, t.title, (v) => ask1(t, v));
+    const wait = room?.asks.get(t.id), done = wait ? wait.done : isDone(s, t), ck = tickBox(done, t.title, (v) => ask1(t, v));
     ck.disabled = !can;
     ck.classList.toggle('busy', !!wait);
-    return h('div', { className: 'row' + (done ? ' done' : '') }, ck, h('div', { className: 'txt' }, h('b', {}, t.title), h('small', {}, [t.at, t.speaker].filter(Boolean).join(' · ')), t.note && h('div', { className: 'note small' }, t.note)));
+    return h('div', { className: 'row' + (done ? ' done' : '') }, ck, h('div', { className: 'txt' }, h('b', {}, t.title), h('small', {}, [t.at, t.speaker, wait && (room.linked ? 'wordt verstuurd…' : 'wacht op verbinding')].filter(Boolean).join(' · ')), t.note && h('div', { className: 'note small' }, t.note)));
   };
   const headRow = (g) => g.sec && h('div', { className: 'lb sub' }, h('i', { className: 'bol', style: `background:${g.sec.color}` }), g.sec.name);
 
@@ -1140,7 +1336,7 @@ function crew(wait, id, can) {
   return {
     state(s) {
       show = s;
-      for (const [k, w] of pending) { const t = s.timers.find((x) => x.id === k); if (!t || isDone(s, t) === w.done) { clearInterval(w.timer); pending.delete(k); } }
+      for (const [k, w] of room?.asks ?? []) { const t = s.timers.find((x) => x.id === k); if (!t || isDone(s, t) === w.done) room.asks.delete(k); }
       title.textContent = s.name;
       const m = s.crew.at(-1);
       if (m?.id !== last) {
@@ -1167,7 +1363,13 @@ function crew(wait, id, can) {
         x.when.draw(p, t.id);
       }
     },
-    net: (r) => { net.replaceChildren(h('i', { className: 'dot ' + (r.online ? 'on' : 'off') }), r.online ? 'verbonden' : 'geen verbinding'); },
+    net(r) {
+      const l = r.link, sign = l + r.linked;
+      if (net.dataset.l === sign) return;
+      net.dataset.l = sign;
+      net.replaceChildren(h('i', { className: 'dot ' + (l === 'ok' ? 'on' : l === 'busy' ? '' : 'off') }), LINK[l][0]);
+      if (show && r.asks.size) draw(show);
+    },
   };
 }
 
@@ -1213,6 +1415,7 @@ if (wish) history.replaceState(null, '', base() + location.hash);
 if (wish === 'offline' && choice.get() !== 'standaard') choice.set('offline');
 route();
 if (wish === 'database' && !location.hash && !validDb(choice.get()) && choice.get() !== 'standaard') dbForm(home);
-if (wish === 'inloggen' && !location.hash && !account.session()) loginForm(home);
+if (wish === 'inloggen' && !location.hash && !account.session()) loginForm(home, true);
+sync();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('offline_sw.js').catch((e) => console.warn('Offline niet beschikbaar', e));

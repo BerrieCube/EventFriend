@@ -10,6 +10,8 @@
 // bericht echt van de bediening komt: met alleen een kijklink kun je de show
 // niet veranderen.
 
+import { diverged, running, sameClock } from './core.js';
+
 const EC = { name: 'ECDSA', namedCurve: 'P-256' }, SIG = { name: 'ECDSA', hash: 'SHA-256' };
 const enc = new TextEncoder();
 
@@ -91,8 +93,9 @@ export async function openTick(m, secret) {
 
 /** Kaal live-kanaal (Phoenix-protocol van Supabase Realtime). */
 export class Live {
-  constructor({ url, key, topic, onMessage, onStatus, Socket = globalThis.WebSocket }) {
-    Object.assign(this, { url, key, topic: 'realtime:' + topic, onMessage, onStatus, Socket });
+  /** pace: tijden korter maken, alleen voor tests. */
+  constructor({ url, key, topic, onMessage, onStatus, Socket = globalThis.WebSocket, pace = 1 }) {
+    Object.assign(this, { url, key, topic: 'realtime:' + topic, onMessage, onStatus, Socket, pace });
     this.joined = false; this.closed = false; this.tries = 0; this.ref = 0;
     this.connect();
   }
@@ -100,9 +103,10 @@ export class Live {
   connect() {
     if (this.closed) return;
     clearTimeout(this.retry);
+    this.began = Date.now();
     const ws = (this.ws = new this.Socket(`${this.url}?apikey=${encodeURIComponent(this.key)}&vsn=1.0.0`));
     // Een verbinding die blijft hangen telt ook als weg.
-    this.giveUp = setTimeout(() => this.drop(ws), 10_000);
+    this.giveUp = setTimeout(() => this.drop(ws), 10_000 * this.pace);
     ws.onopen = () => {
       this.joinRef = this.push('phx_join', {
         config: { broadcast: { self: false, ack: false }, presence: { key: '' }, postgres_changes: [], private: false },
@@ -111,16 +115,14 @@ export class Live {
     ws.onmessage = (e) => {
       if (ws !== this.ws) return;
       this.heard = Date.now();
+      clearTimeout(this.probe?.timer); this.probe = null;
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m.event === 'broadcast' && m.topic === this.topic) this.onMessage(m.payload?.payload);
       if (m.event === 'phx_reply' && m.ref === this.joinRef) {
         if (m.payload?.status !== 'ok') return this.drop(ws);
         clearTimeout(this.giveUp);
         this.joined = true; this.tries = 0;
-        this.beat = setInterval(() => {
-          if (Date.now() - this.heard > 45_000) return this.drop(ws);
-          this.push('heartbeat', {}, 'phoenix');
-        }, 20_000);
+        this.beat = setInterval(() => this.check(10_000), 20_000 * this.pace);
         this.onStatus(true);
       }
       if ((m.event === 'phx_error' || m.event === 'phx_close') && m.topic === this.topic) this.drop(ws);
@@ -129,20 +131,38 @@ export class Live {
     ws.onerror = () => {};
   }
 
-  drop(ws) {
+  /** [soon]: meteen opnieuw verbinden in plaats van steeds langer wachten. */
+  drop(ws, soon) {
     if (ws !== this.ws) return;
     this.ws = null;
-    clearTimeout(this.giveUp); clearInterval(this.beat);
+    clearTimeout(this.giveUp); clearTimeout(this.probe?.timer); this.probe = null; clearInterval(this.beat);
     try { ws.close(); } catch {}
     const was = this.joined;
     this.joined = false;
     if (this.closed) return;
-    this.retry = setTimeout(() => this.connect(), Math.min(15_000, 1000 * 2 ** this.tries++));
+    // Met een beetje toeval, zodat veel telefoons op één wifi niet tegelijk komen.
+    if (soon) this.tries = 0;
+    this.again(soon ? Math.random() * 400 : Math.min(10_000, 1000 * 2 ** this.tries++) * (0.5 + Math.random()));
     if (was) this.onStatus(false);
   }
 
-  /** Meteen opnieuw proberen (internet is terug). */
-  nudge() { if (!this.ws && !this.closed) { this.tries = 0; this.connect(); } }
+  again(ms) { clearTimeout(this.retry); this.retry = setTimeout(() => this.connect(), ms * this.pace); }
+
+  /**
+   * Leeft de verbinding nog? Wisselt een telefoon van wifi naar 4G, dan lijkt de
+   * oude verbinding nog open terwijl er niets meer aankomt. Daarom iets sturen
+   * waar de server op antwoordt; blijft het [within] ms stil, dan opnieuw.
+   */
+  check(within = 3000) {
+    if (this.closed) return;
+    const ws = this.ws, now = Date.now(), limit = within * this.pace;
+    if (!ws) { this.tries = 0; return this.again(Math.random() * 400); }
+    if (!this.joined) { if (now - this.began > limit) this.drop(ws, true); return; }
+    if (this.probe && this.probe.until <= now + limit) return; // loopt al
+    clearTimeout(this.probe?.timer);
+    this.push('heartbeat', {}, 'phoenix');
+    this.probe = { until: now + limit, timer: setTimeout(() => { this.probe = null; if (this.heard < now) this.drop(ws, true); }, limit) };
+  }
 
   push(event, payload, topic = this.topic) {
     const ref = String(++this.ref);
@@ -155,7 +175,10 @@ export class Live {
   close() { this.closed = true; clearTimeout(this.retry); if (this.ws) this.drop(this.ws); }
 }
 
-const HELLO = 25_000, GONE = 70_000;
+const HELLO = 25_000, GONE = 70_000, ASK = 2500, ASK_MAX = 5 * 60_000;
+
+/** Is dit adres te bereiken? Alleen of er antwoord komt telt, niet welk. */
+const reach = (url) => fetch(url, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(6000) }).then(() => true, () => false);
 
 /**
  * Eén show op dit scherm. role: 'ctl' (heeft keys), 'stage' of 'crew'
@@ -164,10 +187,10 @@ const HELLO = 25_000, GONE = 70_000;
  * rekenen hun eigen klok daarop om.
  */
 export class Room {
-  constructor({ id, role, keys, secret, master = false, offset = 0, packet = null, live, onState, onChange = () => {}, onOffset = () => {}, onTick }) {
+  constructor({ id, role, keys, secret, master = false, offset = 0, packet = null, live, onState, onChange = () => {}, onOffset = () => {}, onTick, onLost = () => {}, reachable = reach }) {
     // secret: van de crewlink; onTick(regel, klaar): vinkje van de crew bij de bediening.
-    Object.assign(this, { id, role, keys, secret, master, offset, onState, onChange, onOffset, onTick });
-    this.ticked = new Set();
+    Object.assign(this, { id, role, keys, secret, master, offset, onState, onChange, onOffset, onTick, onLost, reachable });
+    this.ticked = new Map(); this.asks = new Map(); this.pace = live?.pace ?? 1; this.downSince = Date.now(); this.ctlSeen = 0;
     this.me = b64(crypto.getRandomValues(new Uint8Array(6)));
     this.peers = new Map(); this.samples = []; this.state = null; this.packet = null; this.queue = Promise.resolve();
     if (globalThis.BroadcastChannel) {
@@ -178,18 +201,66 @@ export class Room {
       this.live = new Live({
         ...live, topic: 'show-' + id,
         onMessage: (m) => this.receive(m, 'live'),
-        onStatus: (on) => { if (on) this.hello(); this.onChange(); },
+        onStatus: (on) => {
+          this.trouble = null; this.downSince = on ? 0 : Date.now(); this.upSince = Date.now();
+          if (on) {
+            this.joinedAt = Date.now();
+            this.hello();
+            // Wat tijdens het wisselen is verstuurd, kan verloren zijn.
+            if (this.role === 'ctl') this.echo();
+            this.pump();
+          }
+          this.onChange();
+        },
       });
     }
     this.ready = packet ? this.receive(packet, 'saved') : Promise.resolve();
     this.ready.then(() => this.hello());
     this.timer = setInterval(() => { this.hello(); this.sweep(); }, HELLO);
+    this.pulse = setInterval(() => { this.pump(); this.diagnose(); }, ASK * this.pace);
   }
 
   get online() { return !!this.live?.joined; }
   /** Via internet, of met een venster op dezelfde computer. */
   get linked() { return this.online || Date.now() - (this.near ?? 0) < GONE; }
   now() { return Date.now() + this.offset; }
+
+  /**
+   * Hoe staat het met de verbinding?
+   * 'ok'; 'alone': verbonden, maar geen bediening; 'busy': bezig met verbinden;
+   * 'offline': geen internet; 'blocked': wel internet, maar het netwerk houdt de
+   * live-verbinding tegen; 'unreachable': wel internet, maar de server van de
+   * show is niet te bereiken.
+   */
+  get link() {
+    const now = Date.now(), at = this.pace;
+    if (this.online) return now - this.ctlSeen < GONE * at ? 'ok' : now - this.upSince < 5000 * at ? 'busy' : 'alone';
+    if (now - (this.near ?? 0) < GONE) return 'ok';
+    if (globalThis.navigator?.onLine === false) return 'offline';
+    return this.trouble ?? 'busy';
+  }
+
+  /** Lukt verbinden al even niet, zoek dan uit waar het aan ligt. */
+  async diagnose() {
+    if (!this.live || this.online || Date.now() - this.downSince < 7000 * this.pace || Date.now() - (this.looked ?? 0) < 20_000 * this.pace) return;
+    this.looked = Date.now();
+    const host = this.live.url.replace(/^ws/, 'http').replace(/(\/\/[^/]+).*/, '$1');
+    const trouble = (await this.reachable(host + '/auth/v1/health')) ? 'blocked' : (await this.reachable(globalThis.location?.href)) ? 'unreachable' : 'offline';
+    if (this.online || !this.timer) return;
+    this.trouble = trouble;
+    this.onChange();
+  }
+
+  /** Laatste stand nog eens sturen; vragen veel schermen erom, dan samen. */
+  echo() {
+    if (this.echoing) { this.more = true; return; }
+    if (!this.packet || !this.timer) return;
+    this.send(this.packet);
+    this.echoing = setTimeout(() => { this.echoing = null; if (this.more) { this.more = false; this.echo(); } }, 300);
+  }
+
+  /** Netwerk gewisseld, of terug in beeld: klopt de verbinding nog? */
+  check() { this.live?.check(); }
 
   send(m) { this.local?.postMessage(m); this.live?.send(m); }
 
@@ -201,25 +272,59 @@ export class Room {
   /** Nieuwe stand van de bediening: ondertekenen en overal laten zien. */
   publish(state) {
     this.state = state;
+    // Even niets gehoord? Dan nagaan of dit wel aankomt.
+    if (this.live?.joined && Date.now() - this.live.heard > 5000 * this.pace) this.live.check(4000);
     this.queue = this.queue.then(async () => {
-      this.packet = { t: 'state', ...(await sign(this.keys, { k: 'state', c: this.me, sent: this.now(), state })) };
+      this.packet = { t: 'state', ...(await sign(this.keys, { k: 'state', c: this.me, m: this.master, sent: this.now(), state })) };
       this.send(this.packet);
     });
     return this.queue;
   }
 
-  /** Crew: vraag de bediening om regel [row] op [done] te zetten. */
-  async tick(row, done) {
-    this.send(await signTick(this.secret, { id: this.id, n: b64(crypto.getRandomValues(new Uint8Array(9))), at: this.now(), row, done }));
+  /**
+   * Crew: vraag de bediening om regel [row] op [done] te zetten. Blijft proberen
+   * tot de app hem uit asks haalt (de stand klopt) of onLost volgt. Elke poging
+   * heeft hetzelfde nummer, zodat de bediening hem maar één keer verwerkt.
+   */
+  ask(row, done) {
+    this.asks.set(row, { done, n: b64(crypto.getRandomValues(new Uint8Array(9))), since: Date.now(), sent: 0, silent: 0 });
+    this.pump();
+  }
+
+  pump() {
+    const now = Date.now(), heard = Math.max(this.live?.heard ?? 0, this.near ?? 0);
+    // Net zelf terug? Dan is de bediening misschien ook nog aan het verbinden.
+    const patience = now - (this.joinedAt ?? 0) < 40_000 * this.pace ? 12 : 4;
+    for (const [row, a] of this.asks) {
+      // Alleen meetellen als de verbinding aantoonbaar werkte: dan luistert er
+      // echt niemand. Wisselt het netwerk, dan wacht het vinkje.
+      if (a.sent && this.linked && heard >= a.sent) a.silent++;
+      if (a.silent >= patience || now - a.since > ASK_MAX * this.pace) {
+        this.asks.delete(row);
+        this.onLost(row, a.silent >= patience ? 'alone' : 'late');
+        continue;
+      }
+      if (a.sent) this.live?.check();
+      if (!this.linked) continue;
+      a.sent = now;
+      // Ondertekenen met de tijd van nu: de bediening weigert oude vinkjes.
+      signTick(this.secret, { id: this.id, n: a.n, at: this.now(), row, done: a.done }).then((m) => { if (this.asks.get(row) === a) this.send(m); });
+    }
   }
 
   async onTickMessage(m) {
     this.secret ??= await crewSecret(this.keys);
     const b = await openTick(m, this.secret);
     // Oud, van een andere show of al gehad (komt langs twee wegen binnen).
-    if (!b || b.id !== this.id || Math.abs(b.at - this.now()) > 120_000 || this.ticked.has(b.n)) return;
-    this.ticked.add(b.n);
-    if (this.ticked.size > 1000) this.ticked = new Set([...this.ticked].slice(-500));
+    if (!b || b.id !== this.id || Math.abs(b.at - this.now()) > 120_000) return;
+    const before = this.ticked.get(b.n);
+    if (before) {
+      // Al verwerkt, maar blijkbaar kwam ons antwoord niet aan.
+      if (Date.now() - before > 1000 * this.pace) this.echo();
+      return;
+    }
+    this.ticked.set(b.n, Date.now());
+    if (this.ticked.size > 1000) this.ticked = new Map([...this.ticked].slice(-500));
     const go = () => this.timer && this.onTick(b.row, !!b.done);
     // Staan er meer bedieningen open, dan doet het hoofdapparaat het.
     if (this.master) go(); else setTimeout(go, 500);
@@ -231,8 +336,10 @@ export class Room {
   }
 
   async handle(m, via) {
+    const now = via === 'wait'; // gewacht, en niets nieuwers gekregen
     if (!m || typeof m !== 'object') return;
     if (via === 'local') this.near = Date.now();
+    if (m.t === 'hello' && m.role === 'ctl') this.ctlSeen = Date.now();
     if (m.t === 'hello' && m.c !== this.me) {
       const known = this.peers.has(m.c);
       if (this.peers.size < 500 || known) this.peers.set(m.c, { role: m.role, seen: Date.now(), via: via === 'local' || this.peers.get(m.c)?.via === 'local' ? 'local' : 'live' });
@@ -246,8 +353,7 @@ export class Room {
       }
       if (this.packet && (m.rev ?? 0) < this.state.rev) {
         // De bediening antwoordt meteen; een ander scherm alleen als dat uitblijft.
-        const packet = this.packet;
-        if (this.role === 'ctl') this.send(packet);
+        if (this.role === 'ctl') this.echo();
         else {
           clearTimeout(this.relay);
           this.relay = setTimeout(() => this.send(this.packet), 600 + Math.random() * 1200);
@@ -257,9 +363,13 @@ export class Room {
       if (this.role === 'ctl' && this.onTick) await this.onTickMessage(m);
     } else if (m.t === 'bye') {
       if (this.peers.delete(m.c)) this.onChange();
+      // De bediening ging dicht: is er nog een andere?
+      if (m.role === 'ctl') { this.ctlSeen = 0; this.upSince = Date.now(); this.hello(); }
     } else if (m.t === 'pong') {
       const b = await open(m, this.id);
-      if (b?.k !== 'pong' || b.to !== this.me || this.master) return;
+      if (b?.k !== 'pong') return;
+      this.ctlSeen = Date.now();
+      if (b.to !== this.me || this.master) return;
       // Bediening onderling: alleen de klok van het hoofdapparaat telt.
       if (this.role === 'ctl' && !b.m) return;
       const back = Date.now(), trip = back - b.t0;
@@ -272,10 +382,29 @@ export class Room {
       if (b?.k !== 'state' || !b.state || typeof b.state.rev !== 'number') return;
       clearTimeout(this.relay);
       const mine = this.state;
+      if (mine?.run && b.state.run && !b.state.closed && !now && diverged(mine, b.state) && !sameClock(mine, b.state)) {
+        // Een versie die los van deze is ontstaan, mag de klok niet verzetten.
+        // Het hoofdapparaat beslist; is dat er niet, dan wie de show laat lopen.
+        if (this.role !== 'ctl') {
+          if (running(mine) && !b.m) {
+            // Kijkscherm: even wachten of de bediening dit rechtzet.
+            this.held = m;
+            this.doubt ??= setTimeout(() => { this.doubt = null; if (this.timer) this.receive(this.held, 'wait'); }, 2500);
+            return;
+          }
+        } else if (this.master ? mine.begun != null : running(mine) && !running(b.state) && !b.m) {
+          if (b.state.rev >= mine.rev) {
+            await this.publish({ ...mine, rev: b.state.rev + 1 });
+            this.onState(this.state, this.packet);
+          }
+          return;
+        }
+      }
       if (mine && b.state.rev <= mine.rev) {
         // Twee bedieningen tegelijk op dezelfde versie: overal wint dezelfde.
         if (b.state.rev < mine.rev || !this.packet || m.s <= this.packet.s) return;
       }
+      clearTimeout(this.doubt); this.doubt = null;
       this.state = b.state;
       this.packet = m;
       // Nog geen meting: een vers bericht geeft een goede eerste schatting.
@@ -297,9 +426,11 @@ export class Room {
     if (n) this.onChange();
   }
 
+  bye() { this.send({ t: 'bye', c: this.me, role: this.role }); }
+
   close() {
-    this.send({ t: 'bye', c: this.me });
-    clearInterval(this.timer); this.timer = null; clearTimeout(this.relay);
+    this.bye();
+    clearInterval(this.timer); this.timer = null; clearInterval(this.pulse); clearTimeout(this.relay); clearTimeout(this.echoing); clearTimeout(this.doubt);
     this.live?.close(); this.local?.close();
   }
 }
