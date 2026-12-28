@@ -37,4 +37,17 @@ cp -R build/web build/site/notes
 # ShowFriend is een gewone webpagina, zonder Flutter: laadt snel op elke laptop.
 mkdir -p build/site/show
 cp -R web_show/*.html web_show/*.js web_show/*.css web_show/manifest.json web_show/icons build/site/show/
+# Naam van de bewaarde bestanden volgt uit de inhoud: verandert er iets, dan
+# halen telefoons en laptops vanzelf alles opnieuw op. Nooit met de hand ophogen.
+python3 - <<'PY'
+import hashlib, pathlib, re
+show = pathlib.Path('build/site/show')
+h = hashlib.sha256()
+for f in sorted(p for p in show.rglob('*') if p.is_file()):
+    h.update(str(f.relative_to(show)).encode() + f.read_bytes())
+sw = show / 'offline_sw.js'
+text, n = re.subn(r"const CACHE = 'showfriend-[^']*'", f"const CACHE = 'showfriend-{h.hexdigest()[:12]}'", sw.read_text())
+assert n == 1, 'offline_sw.js: CACHE niet gevonden'
+sw.write_text(text)
+PY
 echo "Klaar: build/site (startpagina), friend (EventFriend), notes (NoteFriend) en show (ShowFriend)"
