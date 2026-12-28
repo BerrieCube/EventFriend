@@ -6,6 +6,7 @@ import '../app_mode.dart';
 import '../background.dart';
 import '../config.dart';
 import '../format.dart';
+import '../moneybird.dart';
 import '../store.dart';
 import '../sync.dart';
 import '../travel.dart';
@@ -16,6 +17,7 @@ import 'common.dart';
 import 'database.dart';
 import 'expenses.dart';
 import 'notes_settings.dart';
+import 'moneybird.dart';
 import 'rates.dart';
 
 /// Vanaf deze breedte staan de onderdelen links en de inhoud rechts.
@@ -249,6 +251,14 @@ List<Widget> _accountItems(BuildContext context) => [
 List<Widget> _jobItems(BuildContext context) => [
       _link(Icons.euro, 'Tarieven', '${ratesStatus(null)} · voor je voorbeeldfactuur',
           () => _push(context, const RatesScreen())),
+      _gap,
+      _link(
+          Icons.receipt_long_outlined,
+          'Moneybird',
+          moneybird.linked
+              ? 'Conceptfacturen naar ${moneybird.adminName}'
+              : 'Niet gekoppeld',
+          () => _push(context, const MoneybirdScreen())),
       _gap,
       _link(
           Icons.event_available_outlined,

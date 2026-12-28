@@ -144,6 +144,11 @@ class SyncService extends ChangeNotifier {
     store.remoteIcalFetch = loggedIn ? _fetchIcal : null;
   }
 
+  /// Roept een eigen functie op de server aan. Bij een foutantwoord volgt een
+  /// FunctionException.
+  Future<Object?> callFunction(String name, Map<String, Object?> body) async =>
+      (await _db.functions.invoke(name, body: body)).data;
+
   Future<String> _fetchIcal(String url) async {
     final res = await _db.functions.invoke('ical', body: {'url': url});
     final data = res.data;

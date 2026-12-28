@@ -58,6 +58,7 @@ void main() {
     ],
     'Klussen en reistijd': [
       'Tarieven',
+      'Moneybird',
       'Agenda\'s',
       'Thuisadres',
       'Vertrektijd berekenen',

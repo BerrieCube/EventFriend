@@ -734,6 +734,12 @@ class Store extends ChangeNotifier {
   Future<void> setPref(String key, dynamic value) =>
       _put('setting', key, {'v': value});
 
+  Future<void> removePref(String key) => _del('setting', key);
+
+  /// Namen van instellingen die zo beginnen.
+  List<String> prefKeys(String prefix) =>
+      [for (final k in _prefs.keys) if ('$k'.startsWith(prefix)) '$k'];
+
   String get homeAddress => '${pref('home', '')}';
 
   /// Minuten vóór de start van een klus voor de calltime-herinnering (0 = uit).
