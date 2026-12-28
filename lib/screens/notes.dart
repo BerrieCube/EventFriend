@@ -110,6 +110,7 @@ Future<void> editNote(BuildContext context,
     String space = 'work',
     bool checklist = false,
     bool photo = false,
+    bool camera = false,
     SharedContent? shared}) {
   final editor = _NoteEditor(
       note: note,
@@ -117,7 +118,8 @@ Future<void> editNote(BuildContext context,
       tag: tag,
       space: space,
       checklist: checklist,
-      photo: photo,
+      photo: photo || camera,
+      camera: camera,
       shared: shared);
   final path =
       note == null ? '/notities' : '/notitie/${Uri.encodeComponent(note.id)}';
@@ -150,6 +152,9 @@ class _NoteEditor extends StatefulWidget {
   final bool checklist;
   final bool photo;
 
+  /// Met [photo]: meteen de camera, zonder eerst te kiezen.
+  final bool camera;
+
   /// Uit een andere app gedeeld. Wordt pas bewaard als je dat kiest, zodat
   /// iets voor Privé niet eerst in Werk terechtkomt.
   final SharedContent? shared;
@@ -160,6 +165,7 @@ class _NoteEditor extends StatefulWidget {
       this.space = 'work',
       this.checklist = false,
       this.photo = false,
+      this.camera = false,
       this.shared});
 
   @override
@@ -260,7 +266,8 @@ class _NoteEditorState extends State<_NoteEditor> {
     _locked = widget.note != null && _isPrivate && !privateUnlocked;
     device.setPrivate(this, _isPrivate);
     if (widget.photo) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _addImage());
+      WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _addImage(widget.camera ? ImageSource.camera : null));
     } else if (shared != null) {
       if (shared.failed > 0) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -637,13 +644,17 @@ class _NoteEditorState extends State<_NoteEditor> {
     }();
   }
 
+  /// Niets ingevuld; een checklist met alleen lege vakjes telt ook als leeg.
+  static bool _blank(String plain) =>
+      plain.replaceAll(RegExp('[☐☑]'), '').trim().isEmpty;
+
   Future<void> _writeNow() async {
     if (_deleted) return;
     final content = _content;
     final plain = deltaToPlain(content);
     final title = _title.text.trim();
     // Leeg: pas bij het sluiten beslissen wat ermee gebeurt.
-    if (plain.trim().isEmpty &&
+    if (_blank(plain) &&
         title.isEmpty &&
         store.noteImages(_id).isEmpty) {
       return;
@@ -716,7 +727,7 @@ class _NoteEditorState extends State<_NoteEditor> {
       return;
     }
     final content = _content;
-    if (deltaToPlain(content).trim().isEmpty &&
+    if (_blank(deltaToPlain(content)) &&
         _title.text.trim().isEmpty &&
         store.noteImages(_id).isEmpty) {
       final cur = store.note(_id);
@@ -738,8 +749,8 @@ class _NoteEditorState extends State<_NoteEditor> {
     if (mounted) Navigator.pop(context);
   }
 
-  Future<void> _addImage() async {
-    final source = await showModalBottomSheet<ImageSource>(
+  Future<void> _addImage([ImageSource? from]) async {
+    final source = from ?? await showModalBottomSheet<ImageSource>(
       context: context,
       showDragHandle: true,
       builder: (c) => SafeArea(

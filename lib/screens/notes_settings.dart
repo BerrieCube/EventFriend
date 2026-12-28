@@ -7,6 +7,7 @@ import '../keep_import.dart';
 import '../store.dart';
 import 'common.dart';
 import 'notes.dart';
+import 'quick.dart';
 
 const _palette = [
   0xFFEF9F27, // amber
@@ -70,6 +71,7 @@ List<Widget> notesSettingsItems(BuildContext context) => [
           },
         ),
       ),
+      const QuickNoteCard(),
       const SectionTitle('Google Keep'),
       Card(
         child: ListTile(

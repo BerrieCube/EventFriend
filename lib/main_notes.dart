@@ -17,6 +17,7 @@ import 'device.dart';
 import 'screens/common.dart' show tabBack;
 import 'screens/login_gate.dart';
 import 'screens/notes.dart';
+import 'screens/quick.dart';
 import 'screens/web_extras.dart';
 import 'shared.dart';
 import 'store.dart';
@@ -69,7 +70,7 @@ class NoteFriendHome extends StatefulWidget {
   State<NoteFriendHome> createState() => _NoteFriendHomeState();
 }
 
-class _NoteFriendHomeState extends State<NoteFriendHome> {
+class _NoteFriendHomeState extends State<NoteFriendHome> with QuickNotes {
   /// Gedeelde inhoud die al openstaat.
   final _openShares = <String>{};
   late final AppLifecycleListener _life;

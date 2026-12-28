@@ -11,6 +11,7 @@ import 'screens/hours.dart';
 import 'screens/job_detail.dart';
 import 'screens/jobs.dart';
 import 'screens/notes.dart';
+import 'screens/quick.dart';
 import 'screens/tools.dart';
 import 'screens/login_gate.dart';
 import 'screens/search.dart';
@@ -75,7 +76,7 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with QuickNotes {
   String? _tabId;
 
   /// (id, label, icoon) van alle tabs.
