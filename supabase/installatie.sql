@@ -2,9 +2,10 @@
 -- Plak alles in de SQL Editor en klik op Run. Nog een keer uitvoeren kan geen
 -- kwaad: er wordt niets gewist of overschreven.
 --
--- Voor nieuwe databases. Zelfde eindresultaat als de bestanden in migrations/,
--- met uitdrukkelijk toegang voor ingelogde gebruikers. Wijzigt daar iets, pas
--- dit bestand dan ook aan (test/database_test.dart let daarop).
+-- Voor nieuwe databases, en om een bestaande bij te werken. Zelfde
+-- eindresultaat als de bestanden in migrations/, met uitdrukkelijk toegang voor
+-- ingelogde gebruikers. Wijzigt daar iets, pas dit bestand dan ook aan
+-- (test/database_test.dart let daarop).
 
 -- Alle gegevens staan in één tabel. Iedere gebruiker ziet alleen de eigen rijen.
 create table if not exists public.records (
@@ -18,8 +19,15 @@ create table if not exists public.records (
   primary key (user_id, kind, id),
   constraint records_kind_check
     check (kind in ('calendar', 'job', 'note', 'photo', 'hours', 'doc', 'app',
-                    'jobmeta', 'setting'))
+                    'jobmeta', 'setting', 'show', 'showprive'))
 );
+
+-- Bestond de tabel al van een eerdere keer, dan krijgt hij hier dezelfde lijst
+-- met toegestane soorten. Je gegevens blijven staan.
+alter table public.records drop constraint if exists records_kind_check;
+alter table public.records add constraint records_kind_check
+  check (kind in ('calendar', 'job', 'note', 'photo', 'hours', 'doc', 'app',
+                  'jobmeta', 'setting', 'show', 'showprive'));
 
 create index if not exists records_user_server_updated
   on public.records (user_id, server_updated_at);
