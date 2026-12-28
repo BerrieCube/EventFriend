@@ -10,7 +10,7 @@
 // bericht echt van de bediening komt: met alleen een kijklink kun je de show
 // niet veranderen.
 
-import { diverged, running, sameClock } from './core.js';
+import { diverged, running, sameClock, takeOf } from './core.js';
 
 const EC = { name: 'ECDSA', namedCurve: 'P-256' }, SIG = { name: 'ECDSA', hash: 'SHA-256' };
 const enc = new TextEncoder();
@@ -381,8 +381,17 @@ export class Room {
       const b = await open(m, this.id);
       if (b?.k !== 'state' || !b.state || typeof b.state.rev !== 'number') return;
       clearTimeout(this.relay);
-      const mine = this.state;
-      if (mine?.run && b.state.run && !b.state.closed && !now && diverged(mine, b.state) && !sameClock(mine, b.state)) {
+      const mine = this.state, over = mine && !b.state.closed ? takeOf(b.state) - takeOf(mine) : 0;
+      if (over < 0) { // van vóór een overname: laten weten hoe het nu staat
+        if (this.role === 'ctl') this.echo();
+        return;
+      }
+      if (over > 0) {
+        // Een ander apparaat heeft de bediening overgenomen: dat is nu de baas.
+        this.master = false;
+        this.samples = [];
+        setTimeout(() => this.timer && this.hello(), 50);
+      } else if (mine?.run && b.state.run && !b.state.closed && !now && diverged(mine, b.state) && !sameClock(mine, b.state)) {
         // Een versie die los van deze is ontstaan, mag de klok niet verzetten.
         // Het hoofdapparaat beslist; is dat er niet, dan wie de show laat lopen.
         if (this.role !== 'ctl') {
@@ -400,7 +409,7 @@ export class Room {
           return;
         }
       }
-      if (mine && b.state.rev <= mine.rev) {
+      if (mine && !over && b.state.rev <= mine.rev) {
         // Twee bedieningen tegelijk op dezelfde versie: overal wint dezelfde.
         if (b.state.rev < mine.rev || !this.packet || m.s <= this.packet.s) return;
       }

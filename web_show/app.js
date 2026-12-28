@@ -1,8 +1,8 @@
 import { adopt, Cloud, printOf, toRecord } from './cloud.js';
-import { act, change, clocks, clockText, COLORS, cornerText, diverged, durText, face, groups, isDone, isTodo, newId, newSec, newShow, newTimer, newTodo, parseDur, plan, running, settle } from './core.js';
+import { act, ahead, change, clocks, clockText, COLORS, cornerText, diverged, durText, face, groups, isDone, isTodo, newId, newSec, newShow, newTimer, newTodo, parseDur, plan, running, settle, takeOf, takeOver } from './core.js';
 import { Account } from './account.js';
 import { live as standard } from './config.js';
-import { dbFields, isSecret, liveFor, mayUse, packDb, parseHost, parseOpen, readChoice, unpackDb, validDb } from './db.js';
+import { dbFields, isSecret, liveFor, mayUse, packDb, parseHost, parseNew, parseOpen, readChoice, unpackDb, validDb } from './db.js';
 import { build, combine, FIELDS, findHeader, guessColumns, guessPair, hm, overview, parseCsv, readFile, sections, suggestPoints } from './import.js';
 import { crewSecret, Live, newKeys, packKeys, Room, unpackKeys } from './net.js';
 import { qrSvg } from './qr.js';
@@ -99,6 +99,8 @@ const choice = {
 const account = new Account(standard); // van de standaardverbinding
 const META = 'showfriend.account', OPEN = 'showfriend-open-';
 const ASSIST = 'showfriend.assistent'; // gebruikt iemand hier een eigen chatbot?
+/** Kenmerk van deze browser: van welk apparaat komt de bediening? */
+const DEVICE = (() => { try { let v = localStorage.getItem('showfriend.apparaat'); if (!v) localStorage.setItem('showfriend.apparaat', v = newId() + newId()); return v; } catch { return newId(); } })();
 const metas = () => { try { return JSON.parse(localStorage.getItem(META)) ?? {}; } catch { return {}; } };
 const clouds = new Map();
 let openShow = null; // de show die in dit venster openstaat
@@ -137,7 +139,7 @@ const dayText = (d) => new Date(d).toLocaleDateString('nl-NL', { day: 'numeric',
 /** Andere versie van een show, als losse show ernaast. */
 async function fork(record, x, at) {
   const when = at && (new Date(at).toDateString() === new Date().toDateString() ? clockText(at) : `${dayText(at)} ${clockText(at)}`);
-  const state = adopt(newShow(), Date.now(), { ...record, assistant: false, ...(at ? { name: `${String(record.name).slice(0, 50)} (versie van ${when})` } : {}) });
+  const state = adopt(newShow(), Date.now(), { ...record, assistant: false, jobKey: null, ...(at ? { name: `${String(record.name).slice(0, 50)} (versie van ${when})` } : {}) });
   return create(state, !x ? dbFields(choice.get()) : 'db' in x ? { db: x.db } : {}, true);
 }
 
@@ -440,7 +442,7 @@ function deleteShow(id, x) {
 }
 
 let homeSign = null;
-const signOf = () => { const c = cloud(); return JSON.stringify([c?.acc, c?.status, !!c?.pulled, c?.waiting, navigator.onLine, metas()[c?.acc]?.hidden, choice.get(), Object.entries(saved.all()).map(([id, x]) => [id, x.state.name, x.state.date, countText(x.state), x.acc, x.dirty && 1, !!x.pend, x.gone, x.newer, x.del])]); };
+const signOf = () => { const c = cloud(); return JSON.stringify([c?.acc, c?.status, !!c?.pulled, c?.waiting, navigator.onLine, metas()[c?.acc]?.hidden, choice.get(), Object.entries(saved.all()).map(([id, x]) => [id, x.state.name, x.state.date, countText(x.state), !!x.state.jobKey, x.acc, x.dirty && 1, !!x.pend, x.gone, x.newer, x.del])]); };
 /** Beginscherm opnieuw tekenen, alleen als dat openstaat en er iets anders is. */
 function refreshHome() { if (homeSign !== null && document.querySelector('.home') && !location.hash && homeSign !== signOf()) home(); }
 
@@ -463,11 +465,11 @@ function home() {
     const where = whereText(x, c), day = x.state.date && dayText(x.state.date + 'T12:00');
     return h('div', { className: 'item' },
       h('button', { className: 'open', type: 'button', onclick: () => go('s=' + id) }, h('span', {}, x.state.name),
-        h('small', { className: 'mut', style: 'font-weight:400' }, [day, countText(x.state)].filter(Boolean).join(' · '))),
+        h('small', { className: 'mut', style: 'font-weight:400' }, [day, countText(x.state), x.state.jobKey && 'bij een klus'].filter(Boolean).join(' · '))),
       where && h('span', { className: 'where ' + where[1] }, where[0]),
       x.gone ? btn('Toch bewaren', () => { c?.revive(id); sync(); home(); }, { cls: 'small' }) : c && !x.acc && btn('Naar mijn account', () => toAccount(id), { cls: 'small' }),
       btn('', async () => {
-        const n = change(x.state, Date.now(), (s) => { act.restart(s); s.name += ' (kopie)'; s.assist = false; });
+        const n = change(x.state, Date.now(), (s) => { act.restart(s); s.name += ' (kopie)'; s.assist = false; s.jobKey = null; });
         await create(n, 'db' in x ? { db: x.db } : {}, !!x.acc); home(); toast('Kopie gemaakt');
       }, { ic: 'copy', cls: 'ic', title: `Kopie maken van ${x.state.name}` }),
       btn('', () => deleteShow(id, x), { ic: 'trash', cls: 'ic', title: `${x.state.name} verwijderen` }));
@@ -480,6 +482,50 @@ function home() {
     h('div', { style: 'margin:18px 0 6px' }, btn('Nieuwe show', make, { ic: 'plus', cls: 'main' })),
     shows.map(item),
     !shows.length && h('p', { className: 'mut small', style: 'margin-top:14px' }, c ? 'Nieuwe shows komen in je account te staan.' : 'Een show blijft op dit apparaat staan. Bedienen vanaf een ander apparaat kan met een bedienlink.'), readyLine()));
+}
+
+// ---------- Vanuit een klus in EventFriend ----------
+/** Nieuwe show, of de show die al bij deze klus hoort. */
+async function openNew({ name, job, date }) {
+  const make = async () => location.replace(base() + '#s=' + await create({ ...newShow(name || undefined), jobKey: job, date }));
+  if (!job) return make();
+  const acc = () => cloud()?.acc, list = () => Object.entries(saved.all()).filter(([, x]) => !x.del && !x.gone && (!x.acc || !acc() || x.acc === acc())).sort((a, b) => b[1].used - a[1].used);
+  const find = () => list().find(([, x]) => x.state.jobKey === job);
+  history.replaceState(null, '', base());
+  home();
+  let hit = find();
+  if (!hit && cloud()) { // misschien op een ander apparaat gemaakt
+    toast('Show bij deze klus zoeken…');
+    await Promise.race([cloud().run(), new Promise((r) => setTimeout(r, 8000))]);
+    hit = find();
+    if (location.hash) return; // intussen zelf iets geopend
+    home();
+  }
+  if (hit) {
+    const [id, x] = hit, old = x.state.date, open = () => go('s=' + id);
+    if (!date || !old || old === date || x.keepDate === date) return open();
+    const d = dialog('Klus verplaatst?', h('p', { className: 'mut' }, `De klus staat op ${dayText(date + 'T12:00')}, deze show op ${dayText(old + 'T12:00')}. Tijden in het draaiboek veranderen niet.`), (close) => [
+      btn(`${dayText(old + 'T12:00')} houden`, () => { saved.set(id, { keepDate: date }); close(); open(); }),
+      btn(`${dayText(date + 'T12:00')} overnemen`, () => { edit(id, (c) => { c.date = date; }); close(); open(); }, { cls: 'main' })]);
+    d.dataset.form = '1';
+    return;
+  }
+  const free = list().filter(([, x]) => !x.state.jobKey), lost = cloud() && cloud().status !== 'ok';
+  if (!free.length && !lost) return make();
+  const d = dialog('Show bij deze klus', h('div', {},
+    lost && h('p', { className: 'late', style: 'margin-bottom:10px' }, 'Je account is nu niet bereikbaar. Had je op een ander apparaat al een show bij deze klus, dan is die hier niet te zien.'),
+    big('Nieuwe show', name || 'Leeg draaiboek', () => { d.close(); make(); }, true),
+    free.length > 0 && h('p', { className: 'mut small', style: 'margin:14px 0 2px' }, 'Of koppel een show die je al hebt:'),
+    h('div', { className: 'kieslijst' }, free.map(([id, x]) => h('button', { type: 'button', className: 'keus', onclick: () => {
+      edit(id, (c) => { c.jobKey = job; if (!c.date) c.date = date; }); d.close(); go('s=' + id);
+    } }, h('b', {}, x.state.name), h('span', {}, [x.state.date && dayText(x.state.date + 'T12:00'), countText(x.state)].filter(Boolean).join(' · ')))))),
+  (close) => [btn('Annuleren', close)]);
+}
+/** Een show wijzigen die niet openstaat. */
+function edit(id, fn) {
+  const x = saved.get(id);
+  saved.set(id, { state: change(x.state, Date.now(), fn), ...(x.acc ? { dirty: new Date().toISOString() } : {}) });
+  if (x.acc) sync(1000);
 }
 
 // ---------- Zonder internet en als programma ----------
@@ -520,7 +566,7 @@ async function openLink() {
   if (!link) return home();
   let note = null;
   try { note = JSON.parse(localStorage.getItem(NOTE)); localStorage.removeItem(NOTE); } catch {}
-  const next = async () => { if (link.name === null) return home(); location.replace(base() + '#s=' + await create(newShow(link.name || undefined))); };
+  const next = () => (link.name === null ? home() : openNew(link));
   const { want } = link, now = choice.get(), id = JSON.stringify(want), may = mayUse(want, now, note, Date.now());
   if (may === 'yes') choice.set(want);
   if (may !== 'ask' || localStorage.getItem(NO) === id) return next();
@@ -554,7 +600,7 @@ function control(id) {
     h('p', { className: 'mut small' }, 'Laat de show op je andere apparaat even open staan.'), btn('Alle shows', () => go('')));
   // Shows in het account: het ondertekende bericht niet ook nog bewaren.
   const pack = (packet) => (rec.acc ? {} : { packet });
-  let r;
+  let r, boss = !!rec.master;
   /**
    * Een ander apparaat ging los van dit apparaat verder, en die versie wint.
    * Stond het draaiboek van hier nog niet in het account, dan blijft het als
@@ -573,7 +619,10 @@ function control(id) {
     onState(state, packet) {
       if (state.closed) { saved.remove(id); leave(); return problem('Deze show is op een ander apparaat van nieuwe links voorzien. Open de nieuwe bedienlink.'); }
       keepOurs(state);
-      s = state; saved.put(id, { state, ...pack(packet) }); wait.remove(); render();
+      const lost = boss && !room.master; // een ander apparaat nam de bediening over
+      boss = room.master;
+      s = state; saved.put(id, { state, ...pack(packet), ...(lost ? { master: false, lost: true } : {}) }); wait.remove(); render();
+      if (boss) keepLive();
     },
     onChange: () => status(), onOffset: (offset) => saved.put(id, { offset }),
     // Vinkje van de crew: alleen punten, nooit een timer.
@@ -593,17 +642,92 @@ function control(id) {
     render();
     r.publish(s).then(() => { if (r.state === s && !rec.acc) saved.put(id, { packet: r.packet }); });
     if (rec.acc) sync(5000);
+    keepLive();
   };
   const on = (name, ...a) => () => apply((c, now) => act[name](c, now, ...a));
+
+  // ---------- Noodkopie ----------
+  let liveTimer, liveAt = 0, sending = Promise.resolve();
+  /** Stand naar het account, hooguit elke 5 seconden; de laatste altijd. */
+  function keepLive(wait = 300) {
+    if (!rec.acc || (s.begun == null && !saved.get(id)?.lv)) return;
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(sendLive, Math.max(wait, liveAt + 5000 - Date.now()));
+  }
+  function sendLive() {
+    clearTimeout(liveTimer); liveTimer = null;
+    sending = sending.then(async () => {
+      const c = cloud(), now = s, on = now.begun != null;
+      if (!c || c.acc !== rec.acc) return;
+      liveAt = Date.now();
+      try {
+        const out = await c.saveLive(id, on ? now : null, takeOf(now), () => r.now());
+        if (out.lost) overtaken(out.lost.state); else if (out.at) saved.set(id, { lv: on });
+      } catch (e) {
+        if (openShow?.id === id && !liveTimer) keepLive(['offline', undefined].includes(e.status) ? 10_000 : 60_000);
+      }
+    });
+  }
+  /** Via het account gehoord dat een ander apparaat nu bedient. */
+  function overtaken(state) {
+    if (takeOf(state) <= takeOf(s) || room !== r) return;
+    keepOurs(state);
+    boss = r.master = false; r.state = s = state; r.packet = null;
+    saved.put(id, { state, master: false, lost: true }); render(); r.hello();
+  }
+  /** Vanaf nu bedient dit apparaat. */
+  function takeHere(from, shift, restart = false) {
+    if (from !== s) keepOurs(from);
+    s = takeOver(from, Date.now(), { by: DEVICE, shift, restart, rev: Math.max(s.rev, r.state?.rev ?? 0) });
+    boss = r.master = true; r.offset = 0; r.samples = [];
+    saved.put(id, { state: s, master: true, offset: 0, lost: null, lv: true, dirty: new Date().toISOString() });
+    tab = s.begun != null ? 'live' : tab;
+    render(); r.publish(s); r.hello(); keepLive(); sync(5000);
+  }
+  /** Liep deze show nog op een ander apparaat? */
+  async function resume() {
+    const c = cloud();
+    if (!rec.acc || !c || c.acc !== rec.acc) return;
+    let found;
+    try { found = await c.readLive(id); } catch { return; }
+    const live = found?.live, here = () => room === r;
+    if (!here() || !live || !ahead(s, live.state) || Date.now() - Date.parse(live.at) > 12 * 3_600_000) return;
+    const look = dialog('Even kijken…', h('p', { className: 'mut' }, 'Loopt deze show al op een ander apparaat?'), () => []);
+    look.dataset.form = '1'; look.oncancel = (e) => e.preventDefault();
+    // Kan er een ander antwoorden, geef die dan even de tijd.
+    for (let n = 0, up = 0; here() && !r.ctlSeen && n < 32 && up < 14; n++) { await new Promise((ok) => setTimeout(ok, 250)); if (r.online) up++; }
+    if (!here()) return;
+    look.close();
+    // Een kijkscherm kan een nog nieuwere stand hebben doorgegeven.
+    const from = ahead(s, live.state) ? live.state : s, now = settle(from, r.now()), t = now.timers.find((x) => x.id === now.cur);
+    if (r.ctlSeen) {
+      dialog('Deze show loopt al', h('p', { className: 'mut' }, 'Een ander apparaat bedient hem nu. Jij kunt meebedienen; de klok loopt gewoon door.'),
+        (close) => [btn('Terug', () => { close(); go(''); }), btn('Meebedienen', () => { setTab('live'); close(); }, { cls: 'main' })]).dataset.form = '1';
+      return;
+    }
+    const start = async (restart) => {
+      let shift = 0;
+      try { shift = await c.claim(id, found, DEVICE); } catch { /* geen internet: dan zonder correctie */ }
+      if (!here()) return;
+      if (shift === null) return resume(); // een ander apparaat was net eerder
+      takeHere(from, shift, restart);
+      toast('Je bedient de show nu hier');
+    };
+    dialog('Deze show liep nog', h('div', {},
+      h('p', {}, `Laatste stand van ${clockText(Date.parse(live.at))}: ${t ? `"${t.title || 'Timer'}" ${running(from) ? 'loopt' : 'staat stil'}` : 'geen timer'}. ${r.online ? 'Er is nu geen ander apparaat dat de show bedient.' : 'Er is geen live-verbinding, dus niet te zien of een ander apparaat hem nog bedient.'}`),
+      h('p', { className: 'mut small', style: 'margin-top:8px' }, 'Loopt de show nog op je eerste laptop? Ga dan daar verder.')),
+    (close) => [btn('Terug', () => { close(); go(''); }), h('span', { className: 'spacer' }), btn('Vanaf het begin', () => { close(); start(true); }), btn('Hier verdergaan', () => { close(); start(false); }, { cls: 'main' })]).dataset.form = '1';
+  }
 
   const notice = h('div', { className: 'notice', hidden: true, role: 'status' });
   /** Melding uit het account: nieuwere versie, of elders verwijderd. */
   function mark() {
-    const x = saved.get(id), c = cloud(), run = running(s), kind = !x || !c ? '' : x.gone ? 'gone' : x.pend ? 'pend' + run : '';
+    const x = saved.get(id), c = cloud(), run = running(s), kind = x?.lost ? 'lost' : !x || !c ? '' : x.gone ? 'gone' : x.pend ? 'pend' + run : '';
     if (notice.dataset.kind === kind) return;
     notice.dataset.kind = kind; notice.hidden = !kind;
     const small = (t, fn, cls = '') => btn(t, fn, { cls: 'small ' + cls });
-    if (kind === 'gone') notice.replaceChildren(h('span', {}, 'Deze show is op een ander apparaat verwijderd. Hier blijft hij staan.'), small('Toch bewaren', () => { c.revive(id); sync(); mark(); }));
+    if (kind === 'lost') notice.replaceChildren(h('span', {}, 'Deze show wordt nu bediend vanaf een ander apparaat. Je ziet hier de stand van dat apparaat.'), small('Hier weer overnemen', () => takeHere(s, -r.offset)));
+    else if (kind === 'gone') notice.replaceChildren(h('span', {}, 'Deze show is op een ander apparaat verwijderd. Hier blijft hij staan.'), small('Toch bewaren', () => { c.revive(id); sync(); mark(); }));
     else if (kind) {
       notice.replaceChildren(h('span', {}, 'In je account staat een andere versie van dit draaiboek.' + (run ? ' Overnemen kan als de klok stilstaat.' : '')),
         ...(run ? [] : [small('Overnemen', async () => { await c.takePending(id); sync(); mark(); }, 'main')]), small('Deze houden', async () => { await c.keepMine(id); sync(); mark(); toast('De andere versie staat als losse show in je lijst'); }));
@@ -612,7 +736,7 @@ function control(id) {
   let unlock = () => {};
   navigator.locks?.request(OPEN + id, { mode: 'shared' }, () => new Promise((done) => { unlock = done; }));
   openShow = {
-    id, mark, close: () => { unlock(); sync(); },
+    id, mark, close: () => { unlock(); if (liveTimer) sendLive(); sync(); },
     /** Draaiboek uit het account overnemen; komt alleen als de show stilstaat. */
     take(record) { s = adopt(s, r.now(), record); saved.set(id, { state: s }); render(); r.publish(s); },
   };
@@ -1006,18 +1130,19 @@ function control(id) {
   function settings() {
     const err = h('p', { className: 'err small', role: 'alert' }), n = h('input', { value: s.name, maxLength: 80 }), b = h('input', { type: 'time', value: s.begin }),
       warn = h('input', { value: durText(s.warn) }), crit = h('input', { value: durText(s.crit) }), day = h('input', { type: 'date', value: s.date ?? '' }),
-      [assist, assistL] = check('Mijn chatbot mag deze show lezen', s.assist === true), bot = s.assist === true || (rec.acc && localStorage.getItem(ASSIST) === '1'),
+      [assist, assistL] = check('Mijn chatbot mag deze show lezen', s.assist === true), [linked, linkedL] = check('Hoort bij een klus in EventFriend', true), bot = s.assist === true || (rec.acc && localStorage.getItem(ASSIST) === '1'),
       big = pick((s.v ?? 1) >= 2 ? s.big : 'hm', [['hm', '14:30 (zonder seconden)'], ['hms', '14:30:05 (met seconden)']]),
       corner = pick(s.clock === true ? 'hm' : s.clock || '', [['', 'Niet tonen'], ['hm', '14:30'], ['hms', '14:30:05']]);
     const save = () => {
       const w = parseDur(warn.value), k = parseDur(crit.value);
       if (w == null || k == null) { err.textContent = 'Vul tijden in als 2 of 0:30.'; return; }
-      apply((c) => { c.name = n.value.trim() || c.name; c.begin = b.value; c.date = day.value; c.assist = assist.checked; c.warn = w; c.crit = k; c.big = big.value; c.clock = corner.value; });
+      apply((c) => { c.name = n.value.trim() || c.name; c.begin = b.value; c.date = day.value; c.assist = assist.checked; if (!linked.checked) c.jobKey = null; c.warn = w; c.crit = k; c.big = big.value; c.clock = corner.value; });
       d.close();
     };
     const d = dialog('Instellingen van de show', h('form', { onsubmit: (e) => { e.preventDefault(); save(); } }, field('Naam', n), h('div', { className: 'two' }, field('Datum (mag leeg)', day), field('Geplande begintijd', b)),
       field('Knop "Huidige tijd" toont (per timer aan te passen)', big), field('Kleine klok in de hoek', corner),
       h('div', { className: 'two' }, field('Oranje vanaf (min:sec)', warn), field('Rood vanaf (min:sec)', crit)),
+      s.jobKey && linkedL,
       bot && h('div', {}, assistL, h('p', { className: 'mut small', style: 'margin:-6px 0 10px' }, 'Dit is een afspraak met je chatbot, geen slot. Mag hij lezen, dan gaan namen, tijden en notities uit dit draaiboek naar de diensten die je chatbot gebruikt.')), err, h('button', { type: 'submit', hidden: true })),
     (close) => [btn('Annuleren', close), btn('Opslaan', save, { cls: 'main' })]);
     d.dataset.form = '1';
@@ -1032,6 +1157,7 @@ function control(id) {
   if (!s.rev) app.append(wait);
   render();
   ticker = setInterval(tick, 100);
+  resume();
 }
 addEventListener('keydown', (e) => { if (location.hash.startsWith('#s=')) control.keys?.(e); });
 
@@ -1388,9 +1514,8 @@ async function route() {
     if ('kvcb'.includes(k) && location.hash[2] === '=') ({ show: v, rec } = unpackDb(v));
   } catch { return problem('Deze link klopt niet. Vraag om een nieuwe.'); }
   if (location.hash.startsWith('#nieuw=')) {
-    const name = decodeURIComponent(location.hash.slice(7)).slice(0, 80);
-    const id = await create(newShow(name || undefined));
-    return location.replace(base() + '#s=' + id);
+    const link = parseNew(location.hash);
+    return link ? openNew(link) : problem('Deze link klopt niet. Open ShowFriend opnieuw vanuit je klus.');
   }
   if (k === 'k') return watch(v, 'stage', undefined, rec);
   if (k === 'v') return watch(v, 'crew', undefined, rec); // links van vóór de crewlink: alleen kijken

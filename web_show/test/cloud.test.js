@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Account } from '../account.js';
 import { adopt, Cloud, fromRecord, printOf, toRecord } from '../cloud.js';
-import { act, change, diverged, newSec, newShow, newTimer, newTodo, plan, running } from '../core.js';
+import { act, ahead, change, diverged, newSec, newShow, newTimer, newTodo, plan, remaining, running, takeOver } from '../core.js';
 import { newKeys, Room } from '../net.js';
 import { Fake } from './hulp/server.mjs';
 
@@ -279,4 +279,50 @@ test('inlog: weigering, uitloggen tijdens vernieuwen en geen internet loggen nie
   srv.revoked = true; old(); const kept = b.map.get(b.name); assert.deepEqual(await a.access(), { error: 'login' }); assert.equal(b.map.get(b.name), kept);
   srv.revoked = false; const q = a.access(); b.map.delete(b.name); assert.deepEqual(await q, { error: 'login' }); assert.equal(b.map.size, 0, 'uitgelogd blijft uitgelogd');
   assert.ok(!b.sent.includes('SIGNED_OUT'));
+});
+
+// ---------- Noodkopie ----------
+/** Apparaat met een echte klok die [skew] ms verkeerd staat. */
+const skewed = (srv, skew) => { const d = device(srv); Object.defineProperty(d, 'time', { get: () => Date.now() + skew, set() {} }); return d; };
+
+test('noodkopie: verder op een andere laptop, ook als de klokken verschillen', async () => {
+  const srv = new Fake(), a = skewed(srv, -300_000), b = skewed(srv, 40_000);
+  await a.login(); await b.login();
+  const id = await a.make(show('Opening', 'Keynote'));
+  a.edit(id, (c, now) => act.start(c, now)); await a.sync(); await b.sync();
+  assert.equal(b.shows[id].state.begun, null, 'de klok komt niet vanzelf mee');
+  await a.cloud.saveLive(id, a.shows[id].state, 0, () => a.time);
+  assert.ok(!JSON.stringify(srv.data('show', id)).includes('"run"'), 'niet in het leesbare deel');
+  assert.deepEqual(srv.data('showprive', id).data.keys, { d: a.shows[id].keys.d, pub: a.shows[id].keys.pub });
+  const found = await b.cloud.readLive(id);
+  assert.ok(ahead(b.shows[id].state, found.live.state)); assert.ok(!ahead(a.shows[id].state, found.live.state), 'zelf herladen vraagt niets');
+  const shift = await b.cloud.claim(id, found, 'b');
+  assert.ok(Math.abs(shift - 340_000) < 1000, 'verschil ' + shift);
+  const s = takeOver(found.live.state, b.time, { by: 'b', shift });
+  assert.ok(Math.abs(remaining(s, b.time) - remaining(a.shows[id].state, a.time)) < 1000); assert.ok(running(s));
+  await b.cloud.saveLive(id, s, 1, () => b.time);
+  // De eerste laptop mag de noodkopie nu niet meer overschrijven, en een derde is te laat.
+  assert.equal((await a.cloud.saveLive(id, a.shows[id].state, 0, () => a.time)).lost.state.boss, 'b');
+  assert.equal(await a.cloud.claim(id, found, 'a'), null);
+  assert.equal(srv.data('showprive', id).data.live.state.boss, 'b');
+});
+
+test('noodkopie: weg na opnieuw beginnen, en zonder rij in het account eerst die maken', async () => {
+  const srv = new Fake(), a = skewed(srv, 0); await a.login();
+  const id = await a.make(show('A')); a.edit(id, (c, now) => act.start(c, now));
+  assert.ok((await a.cloud.saveLive(id, a.shows[id].state)).at, 'nog nooit bijgewerkt');
+  assert.ok(await a.cloud.readLive(id));
+  await a.cloud.saveLive(id, null, 0); assert.equal(await a.cloud.readLive(id), null);
+  assert.ok(srv.data('showprive', id).data.keys.d);
+  srv.down = true; await assert.rejects(a.cloud.saveLive(id, a.shows[id].state)); srv.down = false;
+  a.store.set(id, { del: true }); await a.sync(); assert.equal(await a.cloud.readLive(id), null);
+});
+
+test('overnemen: tijden schuiven mee, "tot 12:00" niet, en vanaf het begin', () => {
+  const s0 = show('A', 'B'); s0.timers[0].mode = 'until'; s0.timers[0].until = '14:00';
+  const s = change(s0, T0, (c) => act.start(c, T0)), n = takeOver(s, T0 + 60_000, { by: 'x', shift: 5000, rev: 900 });
+  assert.deepEqual([n.begun, n.run.start, n.run.target, n.take, n.boss, n.rev], [T0 + 5000, T0 + 5000, s.run.target, 1, 'x', 100_900]);
+  assert.equal(s.begun, T0, 'het origineel blijft heel');
+  const r = takeOver(n, T0 + 70_000, { by: 'y', restart: true });
+  assert.deepEqual([r.begun, running(r), r.take], [null, false, 2]);
 });

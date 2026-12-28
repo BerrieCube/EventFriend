@@ -45,6 +45,7 @@ export class Fake {
     const hit = (r) => r.user_id === user && [...q].every(([k, v]) => {
       if (['select', 'order', 'limit', 'columns', 'offset'].includes(k)) return true;
       const i = v.indexOf('.'), op = v.slice(0, i), arg = v.slice(i + 1), c = String(r[k]), at = k.endsWith('_at');
+      if (op === 'is') return c === arg;
       if (op === 'eq') return at ? Date.parse(c) === Date.parse(arg) : c === arg;
       if (op === 'gt') return Date.parse(c) > Date.parse(arg);
       if (op === 'in') return arg.slice(1, -1).split(',').map((x) => x.replace(/^"|"$/g, '')).includes(c);

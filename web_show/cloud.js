@@ -3,13 +3,13 @@
 // Een show staat altijd eerst op het apparaat; dit bestand houdt de versie in
 // het account gelijk. Per show twee rijen in de tabel records, met dezelfde id:
 // - show: leesbaar draaiboek, zie toRecord;
-// - showprive: de sleutels om te bedienen. Apart, zodat iets dat alleen het
-//   draaiboek leest die nooit meekrijgt.
+// - showprive: de sleutels om te bedienen en de noodkopie (zie saveLive).
+//   Apart, zodat iets dat alleen het draaiboek leest die nooit meekrijgt.
 //
 // Regels: niets wordt stil overschreven, en een show die is begonnen verandert
 // nooit vanzelf.
 
-import { change, clockText, COLORS, isDone, isTodo, modern, newShow, newTimer, plan } from './core.js';
+import { change, clockText, COLORS, isDone, isTodo, modern, newShow, newTimer, plan, takeOf } from './core.js';
 
 // ---------- Opbouw, versie 1 ----------
 const MODES = ['down', 'up', 'until', 'clock', 'todo'], TIME = /^([01]\d|2[0-3]):[0-5]\d$/, DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -114,6 +114,7 @@ export class Cloud {
   constructor({ account, store, meta, fork, open = () => null, elsewhere = async () => false, onChange = () => {}, now = Date.now }) {
     Object.assign(this, { account, store, meta, fork, open, elsewhere, onChange, now });
     this.status = 'ok';
+    this.secrets = new Map(); // laatst gelezen geheime deel per show
     this.url = account.url.replace(/\/auth\/v1$/, '/rest/v1/records');
     this.host = new URL(account.url).host;
   }
@@ -307,6 +308,7 @@ export class Cloud {
       const row = { data: secret, deleted: false, updated_at: new Date(this.now()).toISOString() };
       const old = await this.api('PATCH', `kind=eq.showprive&id=eq.${showId}`, row);
       if (!old.length) await this.api('POST', '', { kind: 'showprive', id: showId, ...row });
+      this.secrets.delete(showId);
       this.store.set(showId, { priv: sp });
     }
     // De server weigert een ouder tijdstip dan wat er al staat.
@@ -326,6 +328,65 @@ export class Cloud {
   done(showId, x, set) {
     const now = this.store.get(showId);
     if (now) this.store.set(showId, { ...set, ...(now.dirty === x.dirty ? { dirty: null } : {}) });
+  }
+
+  // ---------- Noodkopie ----------
+  /** De rij met het geheime deel, of null als die er (nog) niet is. */
+  async secret(showId) {
+    const [row] = await this.api('GET', `select=data,updated_at,server_updated_at&kind=eq.showprive&id=eq.${showId}&deleted=is.false`);
+    if (row?.data) this.secrets.set(showId, row); else this.secrets.delete(showId);
+    return row?.data ? row : null;
+  }
+
+  /** De laatst bewaarde stand van een begonnen show: { live, at } of null. */
+  async readLive(showId) {
+    this.who = this.acc;
+    if (!this.who) return null;
+    const row = await this.secret(showId), live = row?.data.live;
+    return live?.state?.run && Array.isArray(live.state.timers) ? { live, at: Date.parse(row.server_updated_at) } : null;
+  }
+
+  /**
+   * Stand van een begonnen show bewaren; [state] null haalt hem weg. clock()
+   * geeft de tijd van de show op het moment van versturen: het verschil met de
+   * servertijd vertelt een ander apparaat later hoe de klokken verschillen.
+   * Geeft { at, mid } (tijd van de server en hier), of { lost } als een ander
+   * apparaat de bediening intussen overnam: dan is er niets bewaard.
+   */
+  async saveLive(showId, state, take = takeOf(state), clock = null) {
+    this.who = this.acc;
+    if (!this.who || this.store.get(showId)?.acc !== this.who) return {};
+    for (let n = 0; n < 3; n++) {
+      let row = this.secrets.get(showId) ?? await this.secret(showId);
+      if (!row) { // staat nog niet in het account
+        await this.run();
+        if (!(row = await this.secret(showId))) return {};
+      }
+      if (takeOf(row.data.live?.state) > take) {
+        // Kan een oude lezing zijn: zeker weten.
+        row = await this.secret(showId);
+        if (takeOf(row?.data.live?.state) > take) return { lost: row.data.live };
+        continue;
+      }
+      await this.account.access(); // zo nodig nu vernieuwen, niet tussen meten en versturen
+      const t0 = this.now(), live = state && { state, sent: clock ? clock() : null, at: new Date(t0).toISOString() };
+      const [done] = await this.api('PATCH', `kind=eq.showprive&id=eq.${showId}&server_updated_at=eq.${encodeURIComponent(row.server_updated_at)}`,
+        { data: { ...row.data, live }, deleted: false, updated_at: new Date(Math.max(t0, (Date.parse(row.updated_at) || 0) + 1)).toISOString() });
+      if (done) { this.secrets.set(showId, done); return { at: Date.parse(done.server_updated_at), mid: (t0 + this.now()) / 2 }; }
+      this.secrets.delete(showId); // iemand was eerder: opnieuw lezen
+    }
+    throw new Stop('offline');
+  }
+
+  /**
+   * Bediening opeisen met de noodkopie [found]. Geeft hoeveel ms de klok van dit
+   * apparaat voorloopt op die van het vorige, of null als een ander eerder was.
+   */
+  async claim(showId, found, by) {
+    const { live, at } = found, out = await this.saveLive(showId, { ...live.state, take: takeOf(live.state) + 1, boss: by }, takeOf(live.state));
+    if (out.lost) return null;
+    const shift = out.at && Number.isFinite(live.sent) ? Math.round((out.mid - out.at) - (live.sent - at)) : 0;
+    return Math.abs(shift) < 1500 ? 0 : shift; // kleiner is niet te onderscheiden van traag internet
   }
 
   // ---------- Vanuit de schermen ----------

@@ -509,3 +509,31 @@ function tone(s, left) {
   if (left <= s.crit) return 'crit';
   return left <= s.warn ? 'warn' : 'ok';
 }
+
+// ---------- Noodkopie: verder op een ander apparaat ----------
+/**
+ * Hoe vaak is de bediening overgenomen? Een hoger getal wint altijd, ook van een
+ * apparaat dat intussen los verder ging.
+ */
+export const takeOf = (s) => s?.take ?? 0;
+/** Liep de show uit de noodkopie [live] verder dan de stand [mine] van hier? */
+export const ahead = (mine, live) => live?.begun != null && takeOf(live) >= takeOf(mine) && !!live.log?.length && !mine.log?.includes(live.log.at(-1));
+
+/**
+ * Neem de bediening over met stand [base]. [shift]: zoveel ms loopt de klok van
+ * dit apparaat voor op de klok waarmee [base] is gemaakt; de tijden schuiven
+ * mee. Een "tot 12:00" blijft gewoon 12:00.
+ */
+export function takeOver(base, now, { by, shift = 0, restart = false, rev = 0 }) {
+  const c = structuredClone(base), move = (v) => (v == null ? v : v + shift);
+  if (shift) {
+    c.run.start = move(c.run.start);
+    c.begun = move(c.begun);
+    for (const x of Object.values(c.hist)) { if (x.s != null) x.s = move(x.s); if (x.e != null) x.e = move(x.e); }
+    for (const x of c.crew ?? []) x.at = move(x.at);
+  }
+  const s = change(c, now, (x) => { if (restart) act.restart(x); x.take = takeOf(base) + 1; x.boss = by; });
+  // Ruime sprong, zodat ook schermen met een oudere ShowFriend volgen.
+  s.rev = Math.max(base.rev, rev) + 100_000;
+  return s;
+}

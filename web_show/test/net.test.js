@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { act, change, newShow, takeOver } from '../core.js';
 import { crewSecret, newKeys, open, packKeys, Room, sign, signTick, unpackKeys } from '../net.js';
 
 // Nagemaakt live-kanaal: stuurt door naar alle anderen, nooit terug.
@@ -252,4 +253,27 @@ test('vijftig telefoons komen tegelijk terug: geen stormloop', async (t) => {
   await wait(2500);
   assert.ok(all.every((r) => r.state?.rev === 9));
   const states = hub.log.filter((m) => m.t === 'state').length; assert.ok(states < 25, `${states} keer de hele stand`);
+});
+
+test('overnemen: het nieuwe apparaat wint, ook van een baas die los verder ging', async (t) => {
+  const hub = new Hub(), k = await newKeys(), T = Date.now();
+  const s0 = change({ ...newShow(), rev: 5 }, T, (c) => act.start(c, T));
+  const mk = (master) => new Room({ id: k.id, role: 'ctl', keys: k, master, live: live(hub), onState() {} });
+  const a = mk(true), b = mk(false), kijk = new Room({ id: k.id, role: 'stage', live: live(hub), onState() {} });
+  t.after(() => { a.close(); b.close(); kijk.close(); });
+  await wait(20); await a.publish(s0); await wait(60);
+  // a gaat zonder verbinding verder; b neemt intussen over.
+  hub.swap(a);
+  await a.publish(change(s0, T + 1, (c) => act.add(c, T + 1, 60_000)));
+  const n = takeOver(b.state, Date.now(), { by: 'b' }); b.master = true; await b.publish(n); await wait(60);
+  assert.equal(kijk.state.boss, 'b');
+  // a is terug: zijn stand telt niet meer, en hij hoort dat hij het niet meer is.
+  hub.log.length = 0;
+  await b.handle(a.packet); await wait(500);
+  assert.equal(b.state.boss, 'b');
+  await a.handle(b.packet);
+  assert.deepEqual([a.master, a.state.boss, a.state.rev], [false, 'b', n.rev]);
+  // Terugnemen kan ook.
+  const back = takeOver(a.state, Date.now(), { by: 'a' }); a.master = true; await b.handle((await a.publish(back), a.packet));
+  assert.deepEqual([b.master, b.state.boss, b.state.take], [false, 'a', 2]);
 });

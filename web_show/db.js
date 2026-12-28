@@ -77,20 +77,31 @@ export function readChoice(raw, shows) {
 /** Is dit dezelfde keuze? */
 export const sameChoice = (a, b) => (typeof a === 'string' || typeof b === 'string' ? a === b : a?.host === b?.host && a?.key === b?.key);
 
+const fieldsOf = (hash) => new Map(hash.slice(1).split('&').map((x) => { const i = x.indexOf('='); return [x.slice(0, i), decodeURIComponent(x.slice(i + 1))]; }));
+/** Naam voor een nieuwe show, en de klus en datum waar hij bij hoort. */
+const showOf = (f) => ({
+  name: f.has('nieuw') ? f.get('nieuw').trim().slice(0, 80) : null,
+  job: f.get('klus')?.slice(0, 300) || null, date: /^\d{4}-\d{2}-\d{2}$/.test(f.get('datum') ?? '') ? f.get('datum') : '',
+});
+/** Link zonder verbinding: #nieuw=naam&klus=sleutel&datum=2027-03-18. Of null. */
+export function parseNew(hash) {
+  if (!hash.startsWith('#nieuw=')) return null;
+  try { return showOf(fieldsOf(hash)); } catch { return null; }
+}
+
 /**
  * Link vanuit EventFriend: #open=standaard of #open=host!sleutel, met
- * eventueel &nieuw=naam van de show. Geeft { want, name }; want is de keuze die
- * de link meegeeft. null = geen geldige link. Een link kan van iedereen komen:
+ * eventueel &nieuw=naam van de show, &klus= en &datum=. Geeft { want, name,
+ * job, date }; want is de keuze die de link meegeeft. null = geen geldige link. Een link kan van iedereen komen:
  * wat ermee mag, bepaalt mayUse.
  */
 export function parseOpen(hash) {
   if (!hash.startsWith('#open=')) return null;
   try {
-    const f = new Map(hash.slice(1).split('&').map((x) => { const i = x.indexOf('='); return [x.slice(0, i), decodeURIComponent(x.slice(i + 1))]; }));
-    const open = f.get('open'), name = f.has('nieuw') ? f.get('nieuw').trim().slice(0, 80) : null;
-    if (open === 'standaard') return { want: open, name };
+    const f = fieldsOf(hash), open = f.get('open'), show = showOf(f);
+    if (open === 'standaard') return { want: open, ...show };
     const want = unpackDb('x!' + open).rec.db;
-    return want ? { want, name } : null;
+    return want ? { want, ...show } : null;
   } catch { return null; }
 }
 
