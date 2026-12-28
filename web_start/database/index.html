@@ -18,6 +18,7 @@
 <h1>Je eigen database koppelen</h1>
 <p class="zin">Je maakt een gratis database bij Supabase en koppelt die aan de apps. Reken op een kwartier. Doe het op een computer, dat gaat het makkelijkst.</p>
 <p class="mut">Gebruik je alleen ShowFriend? Dan heb je genoeg aan stap 1 en stap 4.</p>
+<p class="mut">Heb je al een database? Dan hoef je hem alleen <a href="#bijwerken">bij te werken</a>.</p>
 </header>
 
 <ol class="gidsstappen">
@@ -41,6 +42,7 @@
 <li>Plak alles in het lege vak en klik op <b>Run</b>.</li>
 </ol>
 <div class="knoppen"><button type="button" class="knop vol" data-kopieer="installatie.sql">Bestand kopiëren</button><a class="knop" href="https://supabase.com/dashboard/project/_/sql/new" target="_blank" rel="noopener">SQL Editor openen</a></div>
+<p class="mut">Vraagt Supabase of je het zeker weet? Ga dan door. Het bestand vervangt één controleregel en laat je gegevens staan.</p>
 <p class="mut">Staat er <b>Success</b>, dan is het gelukt. Je kunt het bestand gerust nog een keer uitvoeren: het wist niets. <a href="installatie.sql" target="_blank">Bekijk wat erin staat</a></p>
 </li>
 
@@ -80,6 +82,18 @@
 <div class="knoppen"><button type="button" class="knop vol" data-kopieer="ical.txt">Code kopiëren</button><a class="knop" href="https://supabase.com/dashboard/project/_/functions" target="_blank" rel="noopener">Edge Functions openen</a></div>
 </li>
 </ol>
+
+<section class="deel" id="bijwerken">
+<h2>Had je al een database?</h2>
+<p class="smal">Soms krijgen de apps iets nieuws waarvoor je database een kleine aanpassing nodig heeft. Dan voer je het bestand uit stap 2 nog een keer uit. Nu is dat nodig om straks ook je shows uit ShowFriend te kunnen bewaren.</p>
+<ol class="stappen">
+<li>Kopieer het bestand met de knop hieronder. Gebruik geen oude kopie, want daar zit de aanpassing niet in.</li>
+<li>Open de SQL Editor en kies het project dat je al gebruikt.</li>
+<li>Plak alles in een leeg vak en klik op <b>Run</b>. Staat er <b>Success</b>, dan is je database bijgewerkt.</li>
+</ol>
+<p class="mut smal">Vraagt Supabase of je het zeker weet? Ga dan door. Er wordt niets gewist: je klussen, notities, uren, foto’s en documenten blijven staan. Je account en de koppeling met de apps blijven ook hetzelfde.</p>
+<div class="knoppen"><button type="button" class="knop vol" data-kopieer="installatie.sql">Bestand kopiëren</button><a class="knop" href="https://supabase.com/dashboard/project/_/sql/new" target="_blank" rel="noopener">SQL Editor openen</a></div>
+</section>
 
 <section class="deel">
 <h2>Goed om te weten</h2>
