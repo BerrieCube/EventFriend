@@ -276,8 +276,9 @@ async function awake(on = wantLock) {
   if (document.visibilityState !== 'visible' || (lock && !lock.released)) return;
   try { lock = await navigator.wakeLock?.request('screen'); } catch {}
 }
-document.addEventListener('visibilitychange', () => { if (wantLock) awake(); room?.live?.nudge(); });
-addEventListener('online', () => room?.live?.nudge());
+document.addEventListener('visibilitychange', () => { if (wantLock) awake(); if (document.visibilityState === 'visible') room?.check(); });
+// Ander netwerk, bijvoorbeeld van wifi naar 4G: meteen nagaan of we nog verbonden zijn.
+for (const [on, e] of [[globalThis, 'online'], [globalThis, 'offline'], [navigator.connection, 'change']]) on?.addEventListener?.(e, () => { room?.check(); room?.onChange(); });
 
 // ---------- Klokbeeld ----------
 function faceView() {
@@ -374,8 +375,18 @@ function leave() {
   document.querySelectorAll('dialog').forEach((d) => d.close());
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
-addEventListener('pagehide', () => room?.send({ t: 'bye', c: room.me }));
-addEventListener('pageshow', (e) => { if (e.persisted) { room?.live?.nudge(); room?.hello(); } });
+addEventListener('pagehide', () => room?.bye());
+addEventListener('pageshow', (e) => { if (e.persisted) { room?.check(); room?.hello(); } });
+
+/** Wat er met de verbinding is, voor kijkschermen: [kort, uitleg bij een leeg scherm, wat nu]. */
+const LINK = {
+  ok: ['verbonden', 'Verbinden met de show…', ''],
+  busy: ['verbinden…', 'Verbinden met de show…', ''],
+  alone: ['verbonden, maar de bediening staat niet open', 'Verbonden, maar de show staat niet open.', 'Open de show op het apparaat dat hem bedient en laat dat scherm aan. Dit scherm start dan vanzelf.'],
+  offline: ['geen internet', 'Geen internet.', 'Zodra er weer internet is, gaat dit scherm vanzelf verder.'],
+  blocked: ['dit netwerk houdt de verbinding tegen, probeer 4G of 5G', 'Dit netwerk houdt de verbinding tegen.', 'Er is wel internet. Probeer 4G of 5G, of een andere wifi.'],
+  unreachable: ['de show is niet te bereiken, probeer 4G of 5G', 'De show is niet te bereiken.', 'Er is wel internet. Misschien houdt dit netwerk het tegen: probeer 4G of 5G, of een andere wifi.'],
+};
 
 /** Eigen show naar het account. Delen gaat dan ook via die database. */
 function toAccount(id) {
@@ -665,8 +676,8 @@ function control(id) {
     const n = [...r.peers.values()].filter((p) => p.role !== 'ctl').length;
     // Zelf voor offline gekozen: dan is er niets mis en dus geen rode stip.
     net.replaceChildren(h('i', { className: `dot ${n ? 'on' : r.online || !r.live ? '' : 'off'}` }),
-      n ? `${n} ${n === 1 ? 'scherm' : 'schermen'}` : 'Geen schermen', r.online || !r.live ? '' : ' · offline');
-    net.title = !r.live ? 'Deze show staat alleen op dit apparaat' : r.online ? 'Verbonden met internet' : 'Geen internet: je tweede scherm werkt gewoon, links wachten';
+      n ? `${n} ${n === 1 ? 'scherm' : 'schermen'}` : 'Geen schermen', r.online || !r.live ? '' : { offline: ' · geen internet', blocked: ' · netwerk houdt links tegen', unreachable: ' · links niet bereikbaar' }[r.trouble ?? (navigator.onLine ? '' : 'offline')] ?? ' · verbinden…');
+    net.title = !r.live ? 'Deze show staat alleen op dit apparaat' : r.online ? 'Verbonden met internet' : 'Je tweede scherm werkt gewoon. Links wachten tot er weer verbinding is.' + (r.trouble === 'blocked' || r.trouble === 'unreachable' ? ' Probeer 4G of 5G, of een andere wifi.' : '');
   }
 
   function render() {
@@ -1210,7 +1221,7 @@ function watch(id, role, secret, rec) {
   const key = 'showfriend.kijk.' + id;
   let s = null, packet = null;
   try { packet = JSON.parse(localStorage.getItem(key)); } catch {}
-  const wait = h('div', { className: 'wait' }, h('b', { className: 'brand' }, 'ShowFriend'), h('p', {}, 'Verbinden met de show…'), h('p', { className: 'mut small' }, 'Dit scherm start vanzelf zodra de bediening open staat.'));
+  const wait = h('div', { className: 'wait' }, h('b', { className: 'brand' }, 'ShowFriend'), h('p', {}, LINK.busy[1]), h('p', { className: 'mut small', style: 'max-width:440px' }));
   const view = role === 'stage' ? stage(wait) : crew(wait, id, !!secret);
   awake(true);
   room = new Room({
@@ -1224,15 +1235,26 @@ function watch(id, role, secret, rec) {
       view.state(s);
       view.tick(s, room.now());
     },
-    onChange() { view.net?.(room); },
+    onChange: () => link(),
+    onLost(row, why) {
+      toast(why === 'alone' ? 'Niet aangekomen. De show staat niet open bij de bediening.' : 'Niet aangekomen, er was te lang geen verbinding. Vink het opnieuw af.');
+      if (s) view.state(s);
+    },
   });
   const r = room;
-  view.net?.(r);
+  /** Verbinding tonen, ook op het scherm dat nog wacht. */
+  function link() {
+    if (room !== r) return;
+    const [, big, more] = LINK[r.link], [, p, q] = wait.children;
+    if (p.textContent !== big) { p.textContent = big; q.textContent = more; }
+    view.net(r);
+  }
+  link();
   let n = 0;
   ticker = setInterval(() => {
     if (room !== r) return;
     if (s) view.tick(s, r.now());
-    if (role === 'stage' && ++n % 10 === 0) view.net(r);
+    if (++n % 10 === 0) link();
   }, 100);
 }
 
@@ -1246,7 +1268,7 @@ function stage(wait) {
   app.replaceChildren(out);
   return {
     state() {}, tick: (s, now) => f.draw(s, now),
-    net: (r) => { const t = r.linked ? 'Verbonden' : 'Geen verbinding, de klok loopt door'; if (net.textContent !== t) net.textContent = t; },
+    net: (r) => { const l = LINK[r.link][0], t = l[0].toUpperCase() + l.slice(1) + (r.link === 'ok' ? '' : '. De klok loopt door.'); if (net.textContent !== t) net.textContent = t; },
   };
 }
 
@@ -1255,33 +1277,19 @@ function crew(wait, id, can) {
   const f = faceView(), title = h('b', { className: 'nm' }), net = h('span', { className: 'small mut' }), news = h('div'), next = h('div', { className: 'next' }), todo = h('div'), list = h('div'), older = h('div', { className: 'log' }), tod = h('span', { className: 'num' });
   const todoBox = h('section', {}, h('div', { className: 'lb' }, 'TE DOEN'), todo), listBox = h('section', {}, h('div', { className: 'lb' }, 'DRAAIBOEK'), list), views = h('div'), KEY = 'showfriend.filter.' + id, VIEW = 'showfriend.beeld.' + id;
   let view = null, seen = localStorage.getItem(VIEW) ?? '', last, first = true, cells = {}, show = null, filter = localStorage.getItem(KEY) ?? '';
-  const pending = new Map();
   app.replaceChildren(h('div', { className: 'crew' }, h('div', { className: 'ctop' }, title, net, h('span', { className: 'spacer' }), tod),
     news, h('div', { className: 'two2' }, h('section', { className: 'nu' }, h('div', { className: 'pv' }, f.el), next, older),
       h('div', {}, views, todoBox, listBox))), wait);
   wait.style.position = 'fixed';
 
   /** Vinkje versturen. Pas echt klaar als de bediening het heeft verwerkt. */
-  function ask1(t, done) {
-    clearInterval(pending.get(t.id)?.timer);
-    let tries = 0;
-    const go = () => {
-      if (tries++ < 3) return void room?.tick(t.id, done);
-      clearInterval(pending.get(t.id)?.timer);
-      pending.delete(t.id);
-      toast('Niet aangekomen. Misschien staat ShowFriend bij de bediening niet open.');
-      if (show) draw(show);
-    };
-    pending.set(t.id, { done, timer: setInterval(go, 2500) });
-    go();
-    draw(show);
-  }
+  function ask1(t, done) { room?.ask(t.id, done); draw(show); }
 
   const pointRow = (s, t) => {
-    const wait = pending.get(t.id), done = wait ? wait.done : isDone(s, t), ck = tickBox(done, t.title, (v) => ask1(t, v));
+    const wait = room?.asks.get(t.id), done = wait ? wait.done : isDone(s, t), ck = tickBox(done, t.title, (v) => ask1(t, v));
     ck.disabled = !can;
     ck.classList.toggle('busy', !!wait);
-    return h('div', { className: 'row' + (done ? ' done' : '') }, ck, h('div', { className: 'txt' }, h('b', {}, t.title), h('small', {}, [t.at, t.speaker].filter(Boolean).join(' · ')), t.note && h('div', { className: 'note small' }, t.note)));
+    return h('div', { className: 'row' + (done ? ' done' : '') }, ck, h('div', { className: 'txt' }, h('b', {}, t.title), h('small', {}, [t.at, t.speaker, wait && (room.linked ? 'wordt verstuurd…' : 'wacht op verbinding')].filter(Boolean).join(' · ')), t.note && h('div', { className: 'note small' }, t.note)));
   };
   const headRow = (g) => g.sec && h('div', { className: 'lb sub' }, h('i', { className: 'bol', style: `background:${g.sec.color}` }), g.sec.name);
 
@@ -1322,7 +1330,7 @@ function crew(wait, id, can) {
   return {
     state(s) {
       show = s;
-      for (const [k, w] of pending) { const t = s.timers.find((x) => x.id === k); if (!t || isDone(s, t) === w.done) { clearInterval(w.timer); pending.delete(k); } }
+      for (const [k, w] of room?.asks ?? []) { const t = s.timers.find((x) => x.id === k); if (!t || isDone(s, t) === w.done) room.asks.delete(k); }
       title.textContent = s.name;
       const m = s.crew.at(-1);
       if (m?.id !== last) {
@@ -1349,7 +1357,13 @@ function crew(wait, id, can) {
         x.when.draw(p, t.id);
       }
     },
-    net: (r) => { net.replaceChildren(h('i', { className: 'dot ' + (r.online ? 'on' : 'off') }), r.online ? 'verbonden' : 'geen verbinding'); },
+    net(r) {
+      const l = r.link, sign = l + r.linked;
+      if (net.dataset.l === sign) return;
+      net.dataset.l = sign;
+      net.replaceChildren(h('i', { className: 'dot ' + (l === 'ok' ? 'on' : l === 'busy' ? '' : 'off') }), LINK[l][0]);
+      if (show && r.asks.size) draw(show);
+    },
   };
 }
 
