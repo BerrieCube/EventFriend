@@ -9,6 +9,7 @@ import '../pdf_export.dart' show receiptPages;
 import '../pdf_theme.dart';
 import '../store.dart';
 import 'common.dart';
+import 'invoice.dart';
 import 'job_detail.dart';
 import 'year.dart';
 
@@ -378,7 +379,19 @@ class ClientCard extends StatelessWidget {
               padding: const EdgeInsets.only(right: 8),
               child: Align(
                 alignment: Alignment.centerRight,
-                child: allInvoiced
+                child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.end,
+                    children: [
+                  TextButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                              builder: (_) => InvoiceScreen(
+                                  client: client, jobs: jobs))),
+                      icon: const Icon(Icons.request_quote_outlined, size: 18),
+                      label: const Text('Voorbeeldfactuur')),
+                  allInvoiced
                     ? TextButton.icon(
                         onPressed: () => store.setInvoiced(jobs, false),
                         icon: const Icon(Icons.undo, size: 18),
@@ -397,6 +410,7 @@ class ClientCard extends StatelessWidget {
                         },
                         icon: const Icon(Icons.task_alt, size: 18),
                         label: const Text('Markeer als gefactureerd')),
+                ]),
               ),
             ),
           ]),

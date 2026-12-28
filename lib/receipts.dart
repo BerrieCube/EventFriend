@@ -26,12 +26,31 @@ enum ReceiptKind {
       values.where((k) => k.name == name).firstOrNull ?? other;
 }
 
+/// Welk btw-tarief er in het bedrag op de bon zit.
+enum ReceiptVat {
+  high('21% btw', 21, 21),
+  low('9% btw', 9, 9),
+  zero('0% btw', 0, 0),
+  ex('Al zonder btw', null, 'ex');
+
+  final String label;
+  final int? percent;
+  final Object stored;
+  const ReceiptVat(this.label, this.percent, this.stored);
+
+  static ReceiptVat? of(Object? v) =>
+      values.where((x) => x.stored == v).firstOrNull;
+}
+
 class Receipt {
   final String id; // bon:<id>
   final String jobKey;
   double amount;
   ReceiptKind kind;
   String note;
+
+  /// null = nog niet gekozen.
+  ReceiptVat? vat;
   final DateTime created;
 
   /// Velden van een nieuwere versie: ongewijzigd meebewaren.
@@ -43,6 +62,7 @@ class Receipt {
       required this.amount,
       required this.kind,
       this.note = '',
+      this.vat,
       required this.created,
       Map<String, dynamic> all = const {}})
       : _all = all;
@@ -59,6 +79,7 @@ class Receipt {
             ? _all['category'] ?? kind.name
             : kind.name,
         'note': note,
+        if (vat != null) 'vat': vat!.stored,
         'created': created.toIso8601String(),
       };
 
@@ -71,6 +92,7 @@ class Receipt {
         },
         kind: ReceiptKind.of(m['category']),
         note: m['note'] is String ? m['note'] as String : '',
+        vat: ReceiptVat.of(m['vat']),
         created: DateTime.tryParse('${m['created']}') ?? DateTime(2000),
         all: m,
       );

@@ -57,6 +57,7 @@ void main() {
       'Reservekopie',
     ],
     'Klussen en reistijd': [
+      'Tarieven',
       'Agenda\'s',
       'Thuisadres',
       'Vertrektijd berekenen',

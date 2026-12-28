@@ -127,6 +127,7 @@ class _ReceiptDialogState extends State<_ReceiptDialog> {
       text: widget.receipt == null ? '' : nf(widget.receipt!.amount, 2));
   late final _note = TextEditingController(text: widget.receipt?.note);
   late ReceiptKind _kind = widget.receipt?.kind ?? ReceiptKind.parking;
+  late ReceiptVat? _vat = widget.receipt?.vat;
   late Uint8List? _photo = widget.photo;
   String? _error;
   bool _busy = false;
@@ -196,6 +197,7 @@ class _ReceiptDialogState extends State<_ReceiptDialog> {
     r
       ..amount = amount
       ..kind = _kind
+      ..vat = _vat
       ..note = _note.text.trim();
     try {
       await store.saveReceipt(r, photo: _photo);
@@ -299,6 +301,19 @@ class _ReceiptDialogState extends State<_ReceiptDialog> {
                         selected: _kind == k,
                         onSelected: (_) => setState(() => _kind = k)),
                 ]),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<ReceiptVat?>(
+                initialValue: _vat,
+                decoration: const InputDecoration(
+                    labelText: 'Btw op de bon', helperText: 'Voor je factuur'),
+                items: [
+                  if (_vat == null)
+                    const DropdownMenuItem(child: Text('Nog niet gekozen')),
+                  for (final v in ReceiptVat.values)
+                    DropdownMenuItem(value: v, child: Text(v.label)),
+                ],
+                onChanged: (v) => setState(() => _vat = v),
               ),
               const SizedBox(height: 12),
               TextField(
