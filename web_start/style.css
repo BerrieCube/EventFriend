@@ -61,7 +61,8 @@ body::before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:1200p
 .schermen img{border-radius:16px;border:1px solid var(--line)}
 .kan{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:34px 56px;padding:clamp(48px,8vw,88px) 0}
 .kan h2{font-size:22px;margin-bottom:8px}
-.kan p{color:var(--mut)}
+.kan p{color:var(--mut)}.kan p+p{margin-top:8px}
+.kan div:last-child:nth-child(odd){grid-column:1/-1;max-width:62ch}
 .rij{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;padding-bottom:clamp(48px,8vw,88px)}
 .rij figure img{border-radius:18px;border:1px solid var(--line)}
 .rij figcaption{margin-top:10px;color:var(--mut);font-size:15.5px}
@@ -73,7 +74,10 @@ body::before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:1200p
 .twee p+p{margin-top:10px}
 .twee p,.stappen{color:var(--mut)}
 .stappen{padding-left:22px;max-width:62ch}.stappen li{margin-bottom:10px;padding-left:6px}
-.deel .knoppen{margin-top:30px}
+.deel .knoppen{margin-top:30px}.deel .knoppen+.mut{margin-top:14px}
+.deel>h3{font-size:21px;margin:34px 0 12px}
+.deel>.stappen+.twee{margin-top:34px}
+.deel>.let{margin-top:24px;max-width:66ch}
 .smal{max-width:62ch}
 footer{position:relative;background:#10151f;border-top:1px solid var(--line);margin-top:clamp(44px,7vw,76px);padding:26px 0 44px;color:var(--mut);font-size:15.5px}
 .deel+footer{margin-top:0}

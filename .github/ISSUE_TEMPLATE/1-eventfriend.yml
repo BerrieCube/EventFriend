@@ -7,7 +7,7 @@ body:
       value: |
         Fijn dat je meedenkt. **Wat je hier schrijft is openbaar.** Zet er dus geen namen, telefoonnummers, agendalinks, wachtwoorden of sleutels in. Controleer dat ook bij schermafbeeldingen.
 
-        EventFriend wordt in vrije tijd gemaakt. Alles wordt gelezen, maar een antwoord of aanpassing is niet beloofd.
+        EventFriend wordt in vrije tijd gemaakt. Een antwoord of aanpassing is niet beloofd.
   - type: dropdown
     id: soort
     attributes:

@@ -10,6 +10,7 @@ cd "$(dirname "$0")/.."
 BASE="${1:-/}"
 VERSION="${APP_VERSION:-ontwikkelversie}"
 
+python3 tool/companion.py --controle
 rm -rf build/site
 mkdir -p build/site
 cp -R web_start/. build/site/
