@@ -4,6 +4,7 @@ library;
 import 'dart:typed_data';
 
 import 'format.dart';
+import 'receipts.dart';
 import 'store.dart';
 import 'xlsx.dart';
 
@@ -20,7 +21,7 @@ class YearRow {
     hours += j.hours;
     if (!j.clocked) planned += j.hours;
     km += j.km;
-    costs += j.meta.expenses;
+    costs += j.costs.total;
   }
 }
 
@@ -30,9 +31,11 @@ class YearJob {
   final Duration hours;
   final bool clocked;
   final double km;
-  final JobMeta meta;
+  final JobCosts costs;
   const YearJob(
-      this.job, this.client, this.hours, this.clocked, this.km, this.meta);
+      this.job, this.client, this.hours, this.clocked, this.km, this.costs);
+
+  DateTime? get invoiced => costs.meta.invoiced;
 }
 
 class YearOverview {
@@ -79,7 +82,7 @@ YearOverview yearOverview(int year) {
     if (j.start.year != year || j.start.isAfter(now)) continue;
     final c = clocked[j.key];
     final y = YearJob(j, store.clientName(j), c ?? j.end.difference(j.start),
-        c != null, store.kmFor(j), store.meta(j.key));
+        c != null, store.kmFor(j), store.costsFor(j.key));
     jobs.add(y);
     months[j.start.month - 1].add(y);
     (clients[y.client] ??= YearRow()).add(y);
@@ -136,14 +139,35 @@ Uint8List yearXlsx(YearOverview y) {
               _h(j.hours),
               j.clocked ? 'ja' : 'nee',
               j.km.toDouble(),
-              j.meta.parking,
-              j.meta.costs,
-              j.meta.costNote,
-              j.meta.invoiced == null ? null : XlsxDate(j.meta.invoiced!),
+              j.costs.parking,
+              j.costs.other,
+              j.costs.otherNote,
+              j.invoiced == null ? null : XlsxDate(j.invoiced!),
             ]
         ],
         widths: const [
           12, 7, 24, 34, 34, 8, 8, 8, 9, 12, 13, 12, 24, 16 //
         ]),
+    if (y.jobs.any((j) => j.costs.receipts.isNotEmpty))
+      XlsxSheet(
+          'Bonnetjes',
+          const [
+            'Datum klus', 'Opdrachtgever', 'Project', 'Soort', 'Omschrijving',
+            'Bedrag (€)', 'Gefactureerd op', //
+          ],
+          [
+            for (final j in y.jobs)
+              for (final r in j.costs.receipts)
+                [
+                  XlsxDate(j.job.start),
+                  j.client,
+                  j.job.title,
+                  r.kind.label,
+                  r.note,
+                  r.amount,
+                  j.invoiced == null ? null : XlsxDate(j.invoiced!),
+                ]
+          ],
+          widths: const [12, 24, 34, 14, 34, 12, 16]),
   ]);
 }

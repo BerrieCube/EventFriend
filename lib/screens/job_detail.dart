@@ -16,6 +16,7 @@ import 'hours.dart';
 import 'jobs.dart';
 import 'media.dart';
 import 'notes.dart';
+import 'receipts.dart';
 import 'web_extras.dart';
 
 /// Klus die in het tabblad Klussen naast de lijst moet openen.
@@ -124,14 +125,21 @@ class JobDetailScreen extends StatelessWidget {
                   if (v == 'edit') editManualJob(context, job: job);
                   if (v == 'del' &&
                       await confirm(context, 'Klus verwijderen?',
-                          'De klus wordt verwijderd. Notities en foto\'s blijven in de app.')) {
+                          [
+                            'De klus wordt verwijderd. Notities en foto\'s blijven in de app.',
+                            if (store.receiptsFor(job.key).length case final n
+                                when n > 0)
+                              n == 1
+                                  ? 'Het bonnetje wordt wel verwijderd.'
+                                  : 'De $n bonnetjes worden wel verwijderd.',
+                          ].join(' '))) {
                     await store.deleteJob(job.key);
                     if (context.mounted && !embedded) Navigator.pop(context);
                   }
                 },
                 itemBuilder: (_) => [
                   const PopupMenuItem(
-                      value: 'pdf', child: Text('Notities en foto\'s als PDF')),
+                      value: 'pdf', child: Text('Notities, foto\'s en bonnetjes als PDF')),
                   if (job.isManual) ...const [
                     PopupMenuItem(value: 'edit', child: Text('Klus wijzigen')),
                     PopupMenuItem(value: 'del', child: Text('Verwijderen')),
@@ -296,6 +304,7 @@ class JobDetailScreen extends StatelessWidget {
       if (!personal) ...[
         const SectionTitle('Kilometers en onkosten'),
         ExpensesCard(job: job),
+        ReceiptsSection(job: job),
       ],
     ]);
   }

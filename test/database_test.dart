@@ -67,16 +67,25 @@ void main() {
       ..sort((a, b) => a.path.compareTo(b.path));
     final old = all.map((f) => f.readAsStringSync()).join('\n');
     final install = File('supabase/installatie.sql').readAsStringSync();
-    String kinds(String s) => RegExp(r"kind in \(([^)]*)\)")
-        .allMatches(s)
-        .last[1]!
-        .replaceAll(RegExp(r'\s'), '');
-    expect(kinds(install), kinds(old));
+    List<Set<String>> kinds(String s) => [
+          for (final m in RegExp(r"kind in \(([^)]*)\)").allMatches(s))
+            {for (final k in RegExp(r"'(\w+)'").allMatches(m[1]!)) k[1]!}
+        ];
+    final now = kinds(old).last;
+    // Nieuwe tabel én bijwerken van een bestaande.
+    expect(kinds(install), [now, now]);
+    expect(now, containsAll([...Store.kinds, 'show', 'showprive']));
     for (final m in RegExp(r'create policy "([^"]+)"').allMatches(old)) {
       expect(install, contains('create policy "${m[1]}"'));
     }
     expect(install, contains('to authenticated;'));
-    expect(install, isNot(contains(RegExp(r'\b(drop|truncate)\b'))));
+    // Er gaat niets weg, behalve de lijst met soorten die er meteen na komt.
+    const swap = 'alter table public.records '
+        'drop constraint if exists records_kind_check;\n'
+        'alter table public.records add constraint records_kind_check\n';
+    expect(install, contains(swap));
+    expect(install.replaceFirst(swap, '').toLowerCase(),
+        isNot(contains(RegExp(r'\b(drop|truncate|delete from)\b'))));
   });
 
   group('overstappen', () {

@@ -16,6 +16,7 @@ import 'common.dart';
 import 'database.dart';
 import 'expenses.dart';
 import 'notes_settings.dart';
+import 'rates.dart';
 
 /// Vanaf deze breedte staan de onderdelen links en de inhoud rechts.
 const settingsSideWidth = 800.0;
@@ -246,6 +247,9 @@ List<Widget> _accountItems(BuildContext context) => [
     ];
 
 List<Widget> _jobItems(BuildContext context) => [
+      _link(Icons.euro, 'Tarieven', '${ratesStatus(null)} · voor je voorbeeldfactuur',
+          () => _push(context, const RatesScreen())),
+      _gap,
       _link(
           Icons.event_available_outlined,
           'Agenda\'s',

@@ -5,9 +5,11 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../format.dart';
+import '../pdf_export.dart' show receiptPages;
 import '../pdf_theme.dart';
 import '../store.dart';
 import 'common.dart';
+import 'invoice.dart';
 import 'job_detail.dart';
 import 'year.dart';
 
@@ -179,17 +181,18 @@ class ClientCard extends StatelessWidget {
   String get _period => 'week $weeksText';
 
   double get _km => jobs.fold(0.0, (s, j) => s + store.kmFor(j));
-  double get _exp => jobs.fold(0.0, (s, j) => s + store.meta(j.key).expenses);
+  double get _exp => jobs.fold(0.0, (s, j) => s + store.costsFor(j.key).total);
   Duration get _total => jobs.fold(Duration.zero, (s, j) => s + _planned(j));
 
   String _extras(Job j) {
-    final m = store.meta(j.key);
+    final c = store.costsFor(j.key);
     final km = store.kmFor(j);
     return [
       if (km > 0) '${kmText(km)} km',
-      if (m.parking > 0) 'parkeren ${euro(m.parking)}',
-      if (m.costs > 0)
-        '${m.costNote.isEmpty ? 'onkosten' : m.costNote} ${euro(m.costs)}',
+      for (final (name, amount) in c.lines)
+        '${name == c.meta.costNote ? name : name.toLowerCase()} ${euro(amount)}',
+      if (c.receipts.isNotEmpty)
+        count(c.receipts.length, 'bonnetje', 'bonnetjes'),
     ].join(' · ');
   }
 
@@ -218,6 +221,15 @@ class ClientCard extends StatelessWidget {
   }
 
   Future<void> _pdf() async {
+    final safe = client.replaceAll(RegExp(r'[^A-Za-z0-9 _-]'), '').trim();
+    await Printing.sharePdf(
+        bytes: await buildPdf(), filename: 'Overzicht $safe $_period.pdf');
+  }
+
+  Future<Uint8List> buildPdf() async {
+    final receipts = await receiptPages(
+        [for (final j in jobs) (j, store.receiptsFor(j.key))],
+        titles: true);
     final doc = pw.Document(title: '$client $_period');
     final grey = PdfColor.fromInt(0xFF666666);
     final withKm = _km > 0, withExp = _exp > 0;
@@ -252,8 +264,8 @@ class ClientCard extends StatelessWidget {
                 duration(_planned(j)),
                 if (withKm) store.kmFor(j) > 0 ? kmText(store.kmFor(j)) : '',
                 if (withExp)
-                  store.meta(j.key).expenses > 0
-                      ? euro(store.meta(j.key).expenses)
+                  store.costsFor(j.key).total > 0
+                      ? euro(store.costsFor(j.key).total)
                       : '',
               ]
           ],
@@ -273,20 +285,19 @@ class ClientCard extends StatelessWidget {
         pw.SizedBox(height: 10),
         pw.Text('Totaal: ${_totals()}',
             style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
-        if (jobs.any((j) => store.meta(j.key).costNote.isNotEmpty)) ...[
+        if (jobs.any((j) => store.costsFor(j.key).otherNote.isNotEmpty)) ...[
           pw.SizedBox(height: 10),
           pw.Text('Onkosten',
               style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
           for (final j in jobs)
-            if (store.meta(j.key).expenses > 0)
+            if (store.costsFor(j.key).total > 0)
               pw.Text('${dateShort(j.start)} ${j.title}: ${_extras(j)}',
                   style: const pw.TextStyle(fontSize: 9)),
         ],
+        ...receipts,
       ],
     ));
-    final safe = client.replaceAll(RegExp(r'[^A-Za-z0-9 _-]'), '').trim();
-    await Printing.sharePdf(
-        bytes: await doc.save(), filename: 'Overzicht $safe $_period.pdf');
+    return doc.save();
   }
 
   @override
@@ -368,7 +379,19 @@ class ClientCard extends StatelessWidget {
               padding: const EdgeInsets.only(right: 8),
               child: Align(
                 alignment: Alignment.centerRight,
-                child: allInvoiced
+                child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.end,
+                    children: [
+                  TextButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                              builder: (_) => InvoiceScreen(
+                                  client: client, jobs: jobs))),
+                      icon: const Icon(Icons.request_quote_outlined, size: 18),
+                      label: const Text('Voorbeeldfactuur')),
+                  allInvoiced
                     ? TextButton.icon(
                         onPressed: () => store.setInvoiced(jobs, false),
                         icon: const Icon(Icons.undo, size: 18),
@@ -387,6 +410,7 @@ class ClientCard extends StatelessWidget {
                         },
                         icon: const Icon(Icons.task_alt, size: 18),
                         label: const Text('Markeer als gefactureerd')),
+                ]),
               ),
             ),
           ]),

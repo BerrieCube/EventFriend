@@ -17,6 +17,7 @@ import 'ical.dart';
 import 'job_changes.dart';
 import 'merge.dart';
 import 'note_text.dart';
+import 'receipts.dart';
 import 'route.dart' show Place;
 import 'travel.dart' show Travel;
 
@@ -664,6 +665,7 @@ class Store extends ChangeNotifier {
     _sync = await _openBox('sync');
     _apps = await _openBox('apps');
     _meta = await _openBox('jobmeta');
+    _receiptIndex = null;
     _prefs = await _openBox('prefs');
     if (media) await ensureMedia();
     await _repairHours();
@@ -1201,6 +1203,48 @@ class Store extends ChangeNotifier {
 
   Future<void> saveMeta(JobMeta m) => _put('jobmeta', m.id, m.toMap());
 
+  // ---------- Bonnetjes (zie receipts.dart) ----------
+  Map<String, List<Receipt>>? _receiptIndex;
+
+  /// Bonnetjes bij een klus, oudste eerst.
+  List<Receipt> receiptsFor(String jobKey) {
+    final index = _receiptIndex ??= () {
+      final m = <String, List<Receipt>>{};
+      for (final k in _meta.keys) {
+        if (!'$k'.startsWith(receiptPrefix)) continue;
+        final r = _read(_meta, k, _meta.get(k), Receipt.fromMap);
+        if (r != null) m.putIfAbsent(r.jobKey, () => []).add(r);
+      }
+      for (final l in m.values) {
+        l.sort((a, b) => a.created.compareTo(b.created));
+      }
+      return m;
+    }();
+    return List.of(index[jobKey] ?? const <Receipt>[]);
+  }
+
+  JobCosts costsFor(String jobKey) =>
+      JobCosts(meta(jobKey), receiptsFor(jobKey));
+
+  /// Bewaart een bonnetje, met [photo] als er een nieuwe foto is.
+  Future<void> saveReceipt(Receipt r, {Uint8List? photo}) async {
+    if (photo != null) {
+      final old = photosFor(r.id);
+      await addPhoto(r.id, photo);
+      for (final p in old) {
+        await deletePhoto(p.id);
+      }
+    }
+    await _put('jobmeta', r.id, r.toMap());
+  }
+
+  Future<void> deleteReceipt(Receipt r) async {
+    await _del('jobmeta', r.id);
+    for (final p in photosFor(r.id)) {
+      await deletePhoto(p.id);
+    }
+  }
+
   bool isInvoiced(Job j) => meta(j.key).invoiced != null;
 
   Future<void> setInvoiced(Iterable<Job> jobs, bool invoiced) async {
@@ -1243,7 +1287,13 @@ class Store extends ChangeNotifier {
 
   Future<void> saveManualJob(Job j) => _put('job', j.key, j.toMap());
 
-  Future<void> deleteJob(String key) => _del('job', key);
+  /// Bonnetjes zijn zonder hun klus nergens meer te zien; die gaan mee.
+  Future<void> deleteJob(String key) async {
+    for (final r in receiptsFor(key)) {
+      await deleteReceipt(r);
+    }
+    await _del('job', key);
+  }
 
   // ---------- Contacten per opdrachtgever ----------
   // Zelf bewaarde contacten staan als gewone instelling, per agenda.
@@ -1803,6 +1853,7 @@ class Store extends ChangeNotifier {
     final marked = _markDirty(kind, id);
     final saved = _box(kind).put(id, m);
     if (kind == 'photo') _invalidatePhotos();
+    if (kind == 'jobmeta') _receiptIndex = null;
     await Future.wait([marked, saved, if (version != null) version]);
     notifyListeners();
     onLocalChange?.call();
@@ -1812,6 +1863,7 @@ class Store extends ChangeNotifier {
     final marked = _markDirty(kind, id);
     final saved = _box(kind).delete(id);
     if (kind == 'photo') _invalidatePhotos();
+    if (kind == 'jobmeta') _receiptIndex = null;
     await Future.wait([marked, saved, _dropBlob(kind, id)]);
     notifyListeners();
     onLocalChange?.call();
@@ -1852,6 +1904,7 @@ class Store extends ChangeNotifier {
     }
     final base = _sync.put('base', _bases..[key] = {'d': remote});
     final saved = _box(kind).put(id, merged.data);
+    if (kind == 'jobmeta') _receiptIndex = null;
     await Future.wait([base, saved, if (copy != null) copy]);
     notifyListeners();
     return true;
@@ -1916,6 +1969,7 @@ class Store extends ChangeNotifier {
       {Uint8List? bytes, String? at}) async {
     if (!kinds.contains(kind)) return; // nieuwere app-versie: overslaan
     if (kind == 'photo') _invalidatePhotos();
+    if (kind == 'jobmeta') _receiptIndex = null;
     final box = _box(kind);
     if (data == null) {
       await box.delete(id);
@@ -1988,7 +2042,23 @@ class Store extends ChangeNotifier {
   }
 
   String? get lastPull => _sync.get('lastPull') as String?;
-  Future<void> setLastPull(String? v) => _sync.put('lastPull', v);
+
+  /// De leeswijzer, maar alleen als hij voor precies deze [kinds] is gezet.
+  /// Anders null: dan wordt alles één keer opnieuw doorgenomen. Dat gebeurt als
+  /// een nieuwere versie een soort erbij kent, en ook als een versie die nog
+  /// niets van [kinds] wist de leeswijzer intussen heeft verzet.
+  String? lastPullFor(Iterable<String> kinds) {
+    final v = lastPull;
+    return v != null && _sync.get('lastPullFor') == _pullMark(v, kinds)
+        ? v
+        : null;
+  }
+
+  Future<void> setLastPull(String? v, [Iterable<String> kinds = const []]) =>
+      _sync.putAll({'lastPull': v, 'lastPullFor': _pullMark(v, kinds)});
+
+  static String _pullMark(String? at, Iterable<String> kinds) =>
+      '$at|${(kinds.toList()..sort()).join(',')}';
   DateTime? get lastSyncTime {
     final v = _sync.get('lastSyncTime') as String?;
     return v == null ? null : DateTime.parse(v);
@@ -2015,6 +2085,7 @@ class Store extends ChangeNotifier {
     await (await _versionBox()).clear();
     await _sync.clear();
     _invalidatePhotos();
+    _receiptIndex = null;
     unreadable.clear();
     notifyListeners();
   }
