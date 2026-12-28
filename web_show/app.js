@@ -706,10 +706,11 @@ function control(id) {
     look.close();
     // Een kijkscherm kan een nog nieuwere stand hebben doorgegeven.
     const from = ahead(s, live.state) ? live.state : s, now = settle(from, r.now()), t = now.timers.find((x) => x.id === now.cur);
+    const main = (d) => { d.dataset.form = '1'; d.querySelector('.main').focus(); };
     if (r.ctlSeen) {
       if (saved.get(id)?.lost) return; // staat al boven de show
-      dialog('Deze show loopt al', h('p', { className: 'mut' }, 'Een ander apparaat bedient hem nu. Jij kunt meebedienen; de klok loopt gewoon door.'),
-        (close) => [btn('Terug', () => { close(); go(''); }), btn('Meebedienen', () => { setTab('live'); close(); }, { cls: 'main' })]).dataset.form = '1';
+      main(dialog('Deze show loopt al', h('p', { className: 'mut' }, 'Een ander apparaat bedient hem nu. Jij kunt meebedienen; de klok loopt gewoon door.'),
+        (close) => [btn('Terug', () => { close(); go(''); }), btn('Meebedienen', () => { setTab('live'); close(); }, { cls: 'main' })]));
       return;
     }
     const start = async (restart) => {
@@ -720,10 +721,10 @@ function control(id) {
       takeHere(from, shift, restart);
       toast('Je bedient de show nu hier');
     };
-    dialog('Deze show liep nog', h('div', {},
+    main(dialog('Deze show liep nog', h('div', {},
       h('p', {}, `Laatste stand van ${clockText(Date.parse(live.at))}: ${t ? `"${t.title || 'Timer'}" ${running(from) ? 'loopt' : 'staat stil'}` : 'geen timer'}. ${r.online ? 'Er is nu geen ander apparaat dat de show bedient.' : 'Er is geen live-verbinding, dus niet te zien of een ander apparaat hem nog bedient.'}`),
       h('p', { className: 'mut small', style: 'margin-top:8px' }, 'Loopt de show nog op je eerste laptop? Ga dan daar verder.')),
-    (close) => [btn('Terug', () => { close(); go(''); }), h('span', { className: 'spacer' }), btn('Vanaf het begin', () => { close(); start(true); }), btn('Hier verdergaan', () => { close(); start(false); }, { cls: 'main' })]).dataset.form = '1';
+    (close) => [btn('Terug', () => { close(); go(''); }), h('span', { className: 'spacer' }), btn('Vanaf het begin', () => { close(); start(true); }), btn('Hier verdergaan', () => { close(); start(false); }, { cls: 'main' })]));
   }
 
   const notice = h('div', { className: 'notice', hidden: true, role: 'status' });
