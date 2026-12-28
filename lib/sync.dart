@@ -425,7 +425,10 @@ class SyncService extends ChangeNotifier {
     final uid = user!.id;
     final newCalendars = <String>[];
     var hold = false; // iets kon nu niet worden opgehaald
-    var since = store.lastPull;
+    // De server geeft alleen wat deze app kent; de rest (zoals shows van
+    // ShowFriend) blijft daar staan en komt hier nooit binnen.
+    final kinds = isNoteFriend ? noteFriendKinds : Store.kinds.toSet();
+    var since = store.lastPullFor(kinds);
     String? seen; // tot hier is alles binnen
     if (since != null) {
       // Twee wijzigingen die bijna tegelijk zijn opgeslagen kunnen in een
@@ -437,7 +440,7 @@ class SyncService extends ChangeNotifier {
     }
 
     while (true) {
-      var q = _db.from('records').select();
+      var q = _db.from('records').select().inFilter('kind', kinds.toList());
       if (since != null) q = q.gt('server_updated_at', since);
       final rows = await q.order('server_updated_at').limit(_pageSize);
       _check();
@@ -452,10 +455,10 @@ class SyncService extends ChangeNotifier {
         since = r['server_updated_at'] as String;
         if (!hold) seen = since;
       }
-      final last = store.lastPull;
+      final last = store.lastPullFor(kinds);
       if (seen != null &&
           (last == null || DateTime.parse(seen).isAfter(DateTime.parse(last)))) {
-        await store.setLastPull(seen);
+        await store.setLastPull(seen, kinds);
       }
       _check();
       if (rows.length < _pageSize) return newCalendars;

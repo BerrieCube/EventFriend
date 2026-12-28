@@ -1988,7 +1988,23 @@ class Store extends ChangeNotifier {
   }
 
   String? get lastPull => _sync.get('lastPull') as String?;
-  Future<void> setLastPull(String? v) => _sync.put('lastPull', v);
+
+  /// De leeswijzer, maar alleen als hij voor precies deze [kinds] is gezet.
+  /// Anders null: dan wordt alles één keer opnieuw doorgenomen. Dat gebeurt als
+  /// een nieuwere versie een soort erbij kent, en ook als een versie die nog
+  /// niets van [kinds] wist de leeswijzer intussen heeft verzet.
+  String? lastPullFor(Iterable<String> kinds) {
+    final v = lastPull;
+    return v != null && _sync.get('lastPullFor') == _pullMark(v, kinds)
+        ? v
+        : null;
+  }
+
+  Future<void> setLastPull(String? v, [Iterable<String> kinds = const []]) =>
+      _sync.putAll({'lastPull': v, 'lastPullFor': _pullMark(v, kinds)});
+
+  static String _pullMark(String? at, Iterable<String> kinds) =>
+      '$at|${(kinds.toList()..sort()).join(',')}';
   DateTime? get lastSyncTime {
     final v = _sync.get('lastSyncTime') as String?;
     return v == null ? null : DateTime.parse(v);

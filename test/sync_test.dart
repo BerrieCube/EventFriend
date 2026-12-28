@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:eventfriend/app_mode.dart';
 import 'package:eventfriend/store.dart';
 import 'package:eventfriend/sync.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -207,6 +209,93 @@ void main() {
     await sync.run();
     expect(store.hasLocal('app', 'app0'), isTrue);
     expect(store.hasLocal('app', 'app1202'), isTrue);
+  });
+
+  test('shows blijven op de server, ook tussen veel andere gegevens', () async {
+    for (var i = 0; i < 700; i++) {
+      server.assistant(i.isEven ? 'show' : 'showprive', 'show$i',
+          {'v': 1, 'name': 'Geheim $i', 'start': '13:00'});
+    }
+    server.assistant('note', 'erna', {...server.data('note', 'a')!, 'id': 'erna'});
+    server.assistant('show', 'weg', null);
+    await store.saveNote(note('eigen', 'nog niet verzonden'));
+    Map<String, String> shows() => {
+          for (final e in server.records.entries)
+            if (e.key.startsWith('show')) e.key: jsonEncode(e.value)
+        };
+    final before = shows();
+    final local = {for (final k in Store.kinds) k: store.backupRecords()[k]!.length};
+    final sent = <String>[];
+    server.before = (r) async {
+      if (r.method == 'GET' && !r.uri.queryParameters.containsKey('id')) {
+        sent.add(r.uri.queryParameters['kind'] ?? 'alles');
+      }
+    };
+    await sync.run();
+    expect(sync.lastError, isNull);
+    expect(sent, isNotEmpty);
+    expect(sent.where((k) => k == 'alles' || k.contains('show')), isEmpty,
+        reason: 'er wordt niet eens om gevraagd');
+    expect(store.note('erna'), isNotNull);
+    expect(server.data('note', 'eigen')!['text'], 'nog niet verzonden');
+    for (final k in Store.kinds) {
+      expect(store.backupRecords()[k]!.length, local[k]! + (k == 'note' ? 1 : 0),
+          reason: k);
+    }
+    expect(shows(), before);
+    expect(store.unreadable, isEmpty);
+  });
+
+  test('NoteFriend vraagt alleen om de eigen soorten', () async {
+    appMode = AppMode.noteFriend;
+    addTearDown(() => appMode = AppMode.eventFriend);
+    String? asked;
+    server.before = (r) async => asked ??= r.uri.queryParameters['kind'];
+    await sync.run();
+    for (final k in [...Store.kinds, 'show', 'showprive']) {
+      expect(asked!.contains(RegExp('\\b$k\\b')), noteFriendKinds.contains(k),
+          reason: k);
+    }
+  });
+
+  test('leeswijzer: nieuwe soort of oudere versie leest één keer alles', () async {
+    await sync.run();
+    final at = store.lastPull!;
+    expect(store.lastPullFor(Store.kinds), at);
+    expect(store.lastPullFor(Store.kinds.reversed), at, reason: 'volgorde');
+    expect(store.lastPullFor([...Store.kinds, 'nieuw']), isNull);
+
+    // Een versie die 'app' nog niet kende heeft de leeswijzer verzet, met
+    // intussen een tegel en een eigen, nog niet verzonden wijziging.
+    server.assistant('app', 'gemist', {'id': 'gemist', 'name': 'Gemist'});
+    server.assistant('note', 'later', {...server.data('note', 'a')!, 'id': 'later'});
+    final top = server.records['note|later']!['server_updated_at'] as String;
+    await store.setLastPull(
+        DateTime.parse(top).add(const Duration(minutes: 5)).toIso8601String(),
+        Store.kinds.where((k) => k != 'app'));
+    await store.saveNote(note('a', 'hier gewijzigd'));
+    await sync.run();
+    expect(store.hasLocal('app', 'gemist'), isTrue);
+    expect(store.note('later'), isNotNull);
+    expect(server.data('note', 'a')!['text'], 'hier gewijzigd');
+    expect(store.lastPullFor(Store.kinds), isNotNull);
+
+    // Daarna weer gewoon alleen het nieuwe.
+    final since = <String?>[];
+    server.before =
+        (r) async => since.add(r.uri.queryParameters['server_updated_at']);
+    await sync.run();
+    expect(since, isNotEmpty);
+    expect(since, everyElement(isNotNull));
+  });
+
+  test('leeswijzer van vóór deze versie: niets kwijt', () async {
+    await store.setLastPull(store.lastPull); // zonder soorten, zoals vroeger
+    server.assistant('app', 'oud', {'id': 'oud', 'name': 'Oud'});
+    expect(store.lastPullFor(Store.kinds), isNull);
+    await sync.run();
+    expect(store.hasLocal('app', 'oud'), isTrue);
+    expect(store.lastPullFor(Store.kinds), isNotNull);
   });
 
   test('terugkeren: hooguit eens per 30 seconden', () async {
