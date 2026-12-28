@@ -53,6 +53,20 @@ void main() {
     }
   });
 
+  test('vanuit een klus: sleutel en datum gaan heel mee', () {
+    const job = 'cal1|a&b=c#1@rentman';
+    String at(bool loggedIn, String title) => showFriendUrl(
+            title: title,
+            jobKey: job,
+            date: DateTime(2027, 3, 18, 8),
+            loggedIn: loggedIn)
+        .toString();
+    final rest = '&klus=${Uri.encodeComponent(job)}&datum=2027-03-18';
+    expect(at(true, 'Gala'), '$show#open=standaard&nieuw=Gala$rest');
+    expect(at(false, 'Gala'), '$show#nieuw=Gala$rest');
+    expect(at(false, ' '), '$show#nieuw=$rest');
+  });
+
   test('lege titel maakt geen naamloze show', () {
     expect(link(title: ' '), '$show#open=standaard');
     expect(link(title: '', loggedIn: false), show);

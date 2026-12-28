@@ -26,13 +26,17 @@ Uri startPageUrl(String page, {bool web = false, String part = ''}) {
 }
 
 /// ShowFriend: klok en draaiboek, een losse webpagina naast EventFriend.
-/// [title] maakt meteen een nieuwe show met die naam. Wie is ingelogd, geeft
+/// [title] maakt meteen een nieuwe show met die naam. Met [jobKey] opent
+/// ShowFriend de show die al bij die klus hoort; [date] is de dag van de klus.
+/// Wie is ingelogd, geeft
 /// ook mee via welke database: [own], of null voor de standaardverbinding.
 /// Nooit een wachtwoord, sessie of geheime sleutel. Alles na het hekje blijft
 /// op het apparaat en gaat niet naar de server.
-/// De ontvangende kant is `parseOpen` in web_show/db.js.
+/// De ontvangende kant is `parseOpen` en `parseNew` in web_show/db.js.
 Uri showFriendUrl(
     {String? title,
+    String? jobKey,
+    DateTime? date,
     bool web = false,
     bool loggedIn = false,
     DatabaseLink? own}) {
@@ -49,10 +53,14 @@ Uri showFriendUrl(
           : note == null
               ? null
               : '${note.host}!${note.key}';
+  final named = title != null && title.trim().isNotEmpty;
   final parts = [
     if (open != null) 'open=${Uri.encodeComponent(open)}',
-    if (title != null && title.trim().isNotEmpty)
-      'nieuw=${Uri.encodeComponent(title)}',
+    if (named || jobKey != null)
+      'nieuw=${named ? Uri.encodeComponent(title) : ''}',
+    if (jobKey != null) 'klus=${Uri.encodeComponent(jobKey)}',
+    if (jobKey != null && date != null)
+      'datum=${date.toIso8601String().substring(0, 10)}',
   ];
   return parts.isEmpty ? base : Uri.parse('$base#${parts.join('&')}');
 }

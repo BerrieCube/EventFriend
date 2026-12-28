@@ -117,7 +117,7 @@ class JobDetailScreen extends StatelessWidget {
                 IconButton(
                     tooltip: 'Klok en draaiboek in ShowFriend',
                     icon: const ShowFriendLogo(),
-                    onPressed: () => openShowFriend(title: job.title)),
+                    onPressed: () => openShowFriend(job: job)),
               PopupMenuButton<String>(
                 tooltip: 'Meer',
                 onSelected: (v) async {

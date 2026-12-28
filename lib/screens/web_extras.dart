@@ -199,12 +199,18 @@ void readWebStart() {
   ];
 }
 
-/// Opent ShowFriend, zo nodig met een nieuwe show [title].
-Future<void> openShowFriend({String? title}) async {
+/// Opent ShowFriend, bij een [job] met de show van die klus.
+Future<void> openShowFriend({Job? job}) async {
   final loggedIn = sync.loggedIn, own = store.database;
   final note = kIsWeb && loggedIn && own != null ? showFriendNote(own) : null;
   if (note != null) bridge.leaveShowFriendNote(note.host, note.key);
   await launchUrl(
-      showFriendUrl(title: title, web: kIsWeb, loggedIn: loggedIn, own: own),
+      showFriendUrl(
+          title: job?.title,
+          jobKey: job?.key,
+          date: job?.start,
+          web: kIsWeb,
+          loggedIn: loggedIn,
+          own: own),
       mode: LaunchMode.externalApplication);
 }
