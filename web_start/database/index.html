@@ -17,7 +17,7 @@
 <header>
 <h1>Je eigen database koppelen</h1>
 <p class="zin">Je maakt een gratis database bij Supabase en koppelt die aan de apps. Reken op een kwartier. Doe het op een computer, dat gaat het makkelijkst.</p>
-<p class="mut">Gebruik je alleen ShowFriend? Dan heb je genoeg aan stap 1 en stap 4.</p>
+<p class="mut">Wil je met ShowFriend alleen links delen? Dan heb je genoeg aan stap 1 en stap 4. Wil je er ook je shows bewaren, doe dan ook stap 2 en 3.</p>
 <p class="mut">Heb je al een database? Dan hoef je hem alleen <a href="#bijwerken">bij te werken</a>.</p>
 </header>
 
@@ -62,12 +62,12 @@
 <ol class="stappen">
 <li>Open het venster <b>Connect</b> van je project. Daar staan het adres en de openbare sleutel.</li>
 <li>Het adres ziet eruit als <code>https://….supabase.co</code>. De openbare sleutel begint met <code>sb_publishable_</code>.</li>
-<li>Vul ze in de app in, samen met het e-mailadres en wachtwoord uit stap 3. ShowFriend vraagt alleen het adres en de sleutel. Kies daar <b>Eigen database toevoegen</b>; inloggen hoeft niet.</li>
+<li>Vul ze in de app in, samen met het e-mailadres en wachtwoord uit stap 3. In ShowFriend kies je <b>Eigen database toevoegen</b> en vul je eerst alleen het adres en de sleutel in. Wil je je shows ook bewaren, log dan daarna in via het tandwiel.</li>
 </ol>
 <p class="let"><b>Gebruik nooit de geheime sleutel.</b> Die begint met <code>sb_secret_</code> en geeft toegang tot alles in je database. Deel hem met niemand.</p>
 <div class="knoppen"><a class="knop" href="https://supabase.com/dashboard/project/_?showConnect=true" target="_blank" rel="noopener">Adres en sleutel bekijken</a></div>
 <div class="knoppen"><a class="knop vol event" data-koppel="event">EventFriend koppelen</a><a class="knop vol note" data-koppel="note">NoteFriend koppelen</a><a class="knop vol show" data-koppel="show">ShowFriend koppelen</a></div>
-<p class="mut">Op je telefoon doe je dit in de app zelf: tik op het tandwiel, dan op Account en gegevens en dan op Database. In ShowFriend is het tandwiel op het beginscherm genoeg. Had je al gegevens op dat apparaat, dan gaan die mee naar je database.</p>
+<p class="mut">Op je telefoon doe je dit in de app zelf: tik op het tandwiel, dan op Account en gegevens en dan op Database. In ShowFriend is het tandwiel op het beginscherm genoeg. Had je in EventFriend of NoteFriend al gegevens op dat apparaat, dan gaan die mee naar je database. Een show die je al had, zet je zelf over met de knop <b>Naar mijn account</b>.</p>
 </li>
 
 <li id="agenda">
@@ -85,7 +85,7 @@
 
 <section class="deel" id="bijwerken">
 <h2>Had je al een database?</h2>
-<p class="smal">Soms krijgen de apps iets nieuws waarvoor je database een kleine aanpassing nodig heeft. Dan voer je het bestand uit stap 2 nog een keer uit. Nu is dat nodig om straks ook je shows uit ShowFriend te kunnen bewaren.</p>
+<p class="smal">Soms krijgen de apps iets nieuws waarvoor je database een kleine aanpassing nodig heeft. Dan voer je het bestand uit stap 2 nog een keer uit. Nu is dat nodig om ook je shows uit ShowFriend te kunnen bewaren.</p>
 <ol class="stappen">
 <li>Kopieer het bestand met de knop hieronder. Gebruik geen oude kopie, want daar zit de aanpassing niet in.</li>
 <li>Open de SQL Editor en kies het project dat je al gebruikt.</li>
@@ -100,7 +100,7 @@
 <div class="twee">
 <div><h3>Gebruik je hem een week bijna niet?</h3><p>Dan zet Supabase een gratis project op pauze. Je krijgt daar eerst een mail over. In het dashboard zet je het weer aan. Ondertussen werken de apps door met wat er op je apparaat staat.</p></div>
 <div><h3>Wat is er gratis?</h3><p>Je kunt twee gratis projecten hebben. Voor foto’s en documenten is er samen 1 GB ruimte. Eén project is genoeg voor alle drie de apps.</p></div>
-<div><h3>Jij beheert je gegevens</h3><p>Ze staan in jouw project en de maker van de apps kan er niet bij. Maak wel af en toe een reservekopie, via het tandwiel in EventFriend of NoteFriend.</p></div>
+<div><h3>Jij beheert je gegevens</h3><p>Ze staan in jouw project en de maker van de apps kan er niet bij. Maak wel af en toe een reservekopie, via het tandwiel in EventFriend of NoteFriend. Shows uit ShowFriend zitten daar niet in.</p></div>
 <div><h3>Lukt inloggen niet?</h3><p>Controleer of je het wachtwoord uit stap 3 gebruikt, en niet dat van de database uit stap 1. Zegt de app dat de tabel ontbreekt, doe dan stap 2 opnieuw.</p></div>
 </div>
 </section>

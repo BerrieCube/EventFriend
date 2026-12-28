@@ -33,7 +33,7 @@ Verder: zoeken in alles, reservekopie maken en terugzetten, en meldingen als een
 De apps zijn gratis te gebruiken, zonder account. Bij het eerste gebruik kies je:
 
 - **Offline:** alles blijft op je apparaat.
-- **Eigen database:** je telefoon en laptop houden dezelfde gegevens via een eigen (gratis) project bij Supabase. ShowFriend deelt shows dan via dat project.
+- **Eigen database:** je telefoon en laptop houden dezelfde gegevens via een eigen (gratis) project bij Supabase. ShowFriend deelt shows dan via dat project en bewaart ze er ook, als je inlogt.
 
 Later wijzigen kan via het tandwiel: in EventFriend en NoteFriend onder **Account en gegevens → Database**, in ShowFriend op het beginscherm. De uitleg staat op de website onder `eventfriend.app/database`. Een nieuw project maak je klaar met `supabase/installatie.sql`. Wijzigt er iets in `supabase/migrations/`, pas dat bestand dan ook aan.
 
