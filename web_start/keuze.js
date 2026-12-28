@@ -2,7 +2,7 @@
 // ShowFriend staat er een linkje bij voor wie al een account heeft.
 // Hij wordt per app in deze browser onthouden en gaat via de link mee naar de
 // app (?gebruik=…), zodat dit ook werkt als de app op een ander domein staat.
-import { apps, code } from './adressen.js';
+import { apps, code, companion, companionVersie } from './adressen.js';
 
 const id = document.body.dataset.app;
 const key = 'friend.gebruik.' + id;
@@ -14,6 +14,8 @@ const lees = () => {
 const bewaar = (v) => { try { localStorage.setItem(key, v); } catch { /* privévenster: dan de volgende keer opnieuw vragen */ } };
 
 for (const a of document.querySelectorAll('[data-code]')) a.href = code;
+for (const a of document.querySelectorAll('[data-companion]')) a.href = companion;
+for (const s of document.querySelectorAll('[data-companion-versie]')) s.textContent = companionVersie;
 // Op de uitlegpagina: meteen naar het koppelen in de app.
 for (const a of document.querySelectorAll('[data-koppel]')) a.href = apps[a.dataset.koppel].web + '?gebruik=database';
 

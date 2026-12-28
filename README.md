@@ -26,7 +26,7 @@ Verder: zoeken in alles, reservekopie maken en terugzetten, en meldingen als een
 
 ## ShowFriend
 
-**ShowFriend** (`web_show/`, online op `eventfriend.app/show`) is een klok met draaiboek voor op locatie: bedienen vanaf je laptop of telefoon, tonen op een tweede scherm of via een link. Een gewone webpagina zonder Flutter; het tweede scherm werkt ook zonder internet. Eén draaiboek met twee schermen: **Voorbereiden** (onderdelen en punten om af te vinken) en **Live** (klok, timers en berichten). De crew krijgt een eigen link en kan alleen punten afvinken. Draaiboeken lees je in uit Excel of CSV, ook lijsten uit Cubelist.
+**ShowFriend** (`web_show/`, online op `eventfriend.app/show`) is een klok met draaiboek voor op locatie: bedienen vanaf je laptop of telefoon, tonen op een tweede scherm of via een link. Een gewone webpagina zonder Flutter; het tweede scherm werkt ook zonder internet. Eén draaiboek met twee schermen: **Voorbereiden** (onderdelen en punten om af te vinken) en **Live** (klok, timers en berichten). De crew krijgt een eigen link en kan alleen punten afvinken. Draaiboeken lees je in uit Excel of CSV, ook lijsten uit Cubelist. Met de module voor Companion bedien je de show vanaf een Stream Deck. Een nieuwe versie van die module zet je klaar als download met `tool/companion.py`.
 
 ## Offline of met je eigen database
 
