@@ -1,0 +1,27 @@
+{
+  "name": "showfriend",
+  "version": "0.2.0",
+  "description": "ShowFriend bedienen vanuit Bitfocus Companion",
+  "main": "src/main.js",
+  "type": "module",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BerrieCube/EventFriend.git"
+  },
+  "scripts": {
+    "test": "node --test --test-force-exit",
+    "package": "companion-module-build"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@companion-module/base": "~2.1.3",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@companion-module/tools": "^3.1.1"
+  }
+}

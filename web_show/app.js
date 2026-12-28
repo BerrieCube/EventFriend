@@ -1,4 +1,5 @@
 import { adopt, Cloud, printOf, toRecord } from './cloud.js';
+import { cleanCode, Companion, PORT, showCode } from './companion.js';
 import { act, ahead, change, clocks, clockText, COLORS, cornerText, diverged, durText, face, groups, isDone, isTodo, newId, newSec, newShow, newTimer, newTodo, parseDur, plan, running, settle, takeOf, takeOver } from './core.js';
 import { Account } from './account.js';
 import { live as standard } from './config.js';
@@ -630,7 +631,7 @@ function control(id) {
       s = state; saved.put(id, { state, ...pack(packet), ...(lost ? { master: false, lost: true } : {}) }); wait.remove(); render();
       if (boss) keepLive();
     },
-    onChange: () => status(), onOffset: (offset) => saved.put(id, { offset }),
+    onChange: () => status(), onOffset: (offset) => { saved.put(id, { offset }); openShow?.comp?.push(); },
     // Vinkje van de crew: alleen punten, nooit een timer.
     onTick(row, done) {
       const t = s.timers.find((x) => x.id === row);
@@ -741,10 +742,15 @@ function control(id) {
         ...(run ? [] : [small('Overnemen', async () => { await c.takePending(id); sync(); mark(); }, 'main')]), small('Deze houden', async () => { await c.keepMine(id); sync(); mark(); toast('De andere versie staat als losse show in je lijst'); }));
     }
   }
+  // Stream Deck: één keer ingesteld op dit apparaat, dan voor elke show die je opent.
+  const comp = new Companion({
+    snapshot: () => ({ state: s, now: r.now() }), onStatus: () => { status(); compChanged?.(); },
+    onCommand: (fn) => { if (s.rev) apply(fn); },
+  });
   let unlock = () => {};
   navigator.locks?.request(OPEN + id, { mode: 'shared' }, () => new Promise((done) => { unlock = done; }));
   openShow = {
-    id, mark, close: () => { unlock(); if (liveTimer) sendLive(); sync(); },
+    id, mark, comp, close: () => { comp.close(); unlock(); if (liveTimer) sendLive(); sync(); },
     /** Draaiboek uit het account overnemen; komt alleen als de show stilstaat. */
     take(record) { s = adopt(s, r.now(), record); saved.set(id, { state: s }); render(); r.publish(s); },
   };
@@ -812,7 +818,7 @@ function control(id) {
     const n = [...r.peers.values()].filter((p) => p.role !== 'ctl').length;
     // Zelf voor offline gekozen: dan is er niets mis en dus geen rode stip.
     net.replaceChildren(h('i', { className: `dot ${n ? 'on' : r.online || !r.live ? '' : 'off'}` }),
-      n ? `${n} ${n === 1 ? 'scherm' : 'schermen'}` : 'Geen schermen', r.online || !r.live ? '' : { offline: ' · geen internet', blocked: ' · netwerk houdt links tegen', unreachable: ' · links niet bereikbaar' }[r.trouble ?? (navigator.onLine ? '' : 'offline')] ?? ' · verbinden…');
+      n ? `${n} ${n === 1 ? 'scherm' : 'schermen'}` : 'Geen schermen', r.online || !r.live ? '' : { offline: ' · geen internet', blocked: ' · netwerk houdt links tegen', unreachable: ' · links niet bereikbaar' }[r.trouble ?? (navigator.onLine ? '' : 'offline')] ?? ' · verbinden…', comp.status === 'on' ? ' · Companion' : '');
     net.title = !r.live ? 'Deze show staat alleen op dit apparaat' : r.online ? 'Verbonden met internet' : 'Je tweede scherm werkt gewoon. Links wachten tot er weer verbinding is.' + (r.trouble === 'blocked' || r.trouble === 'unreachable' ? ' Probeer 4G of 5G, of een andere wifi.' : '');
   }
 
@@ -829,7 +835,7 @@ function control(id) {
     prepEl.hidden = tab !== 'prep'; liveEl.hidden = tab !== 'live';
     log.replaceChildren(...[...s.crew].reverse().map((m) => h('div', {}, h('span', { className: 'mut num' }, clockText(m.at) + '  '), m.text)));
     if (!dragging) rows();
-    status(); tick(); mark();
+    status(); tick(); mark(); comp.push();
   }
 
   let drawn = [];
@@ -1164,6 +1170,7 @@ function control(id) {
   };
   if (!s.rev) app.append(wait);
   render();
+  comp.use(compSaved());
   ticker = setInterval(tick, 100);
   resume();
 }
@@ -1313,11 +1320,54 @@ function importer(show, done) {
 }
 function tick2(label, checked, fn) { const [i, l] = check(label, checked); i.onchange = () => fn(i.checked); return l; }
 
+// ---------- Companion ----------
+const COMP = 'showfriend.companion';
+const compSaved = () => { try { return JSON.parse(localStorage.getItem(COMP)); } catch { return null; } };
+let compChanged = null; // venster bijwerken als de verbinding verandert
+
+/** Bedienen vanaf een Stream Deck, via de ShowFriend-module in Companion. */
+function companionForm(id, rec) {
+  const comp = openShow?.comp, now = compSaved(), fox = /Firefox\//.test(navigator.userAgent);
+  if (!comp) return;
+  const code = h('input', { value: now ? showCode(now.code) : '', placeholder: 'ABCD-2345', maxLength: 12, autocomplete: 'off', spellcheck: false, className: 'num', style: 'text-transform:uppercase' }),
+    host = h('input', { value: now?.host ?? '', placeholder: 'leeg = deze computer', autocomplete: 'off', spellcheck: false, inputMode: 'decimal' }), port = h('input', { value: String(now?.port ?? PORT), inputMode: 'numeric', maxLength: 5 }),
+    line = h('p', { className: 'small', role: 'status', style: 'margin:4px 0 12px' }), err = h('p', { className: 'err small', role: 'alert' });
+  const WORDS = {
+    off: 'Niet verbonden.', on: 'Verbonden met Companion.', busy: 'Zoeken… Vraagt je browser of ShowFriend mag verbinden met apps op dit apparaat? Kies dan Toestaan.',
+    code: 'De code klopt niet. Hij staat in Companion bij de ShowFriend-module. Na vaak proberen moet je een minuut wachten.',
+    taken: 'Een ander venster van ShowFriend gebruikt Companion nu. Klik op Verbinden om hem hier te gebruiken.',
+    none: 'Companion is niet gevonden. Staat hij aan, met de ShowFriend-module op "Op deze computer"? Heb je eerder op Blokkeren geklikt, sta het dan alsnog toe via het icoon links in de adresbalk. ShowFriend blijft zoeken.',
+    denied: fox ? 'Firefox staat een ander adres op je netwerk niet toe. Laat dat vak leeg, of gebruik Chrome, Edge of de verbinding via internet.' : 'Je browser staat dit adres niet toe. Gebruik het IP-adres van de computer met Companion.',
+  };
+  const connect = () => {
+    err.textContent = '';
+    const c = cleanCode(code.value), p = Number(port.value), to = host.value.trim();
+    if (c.length < 6) { err.textContent = 'Vul de code uit Companion in.'; return code.focus(); }
+    if (!(p >= 1024 && p <= 65535) || (to && !/^[\w.-]{1,100}$/.test(to))) { err.textContent = `Vul een IP-adres in, zoals 192.168.1.20, en een poort zoals ${PORT}.`; return; }
+    const cfg = { code: c, port: p, host: to };
+    localStorage.setItem(COMP, JSON.stringify(cfg)); comp.use(cfg);
+  };
+  const off = btn('Loskoppelen', () => { localStorage.removeItem(COMP); comp.use(null); }), live = liveFor(rec, standard);
+  const draw = () => { line.replaceChildren(h('i', { className: 'dot ' + (comp.status === 'on' ? 'on' : ['off', 'busy'].includes(comp.status) ? '' : 'off') }), WORDS[comp.status === 'none' && fox && comp.cfg?.host ? 'denied' : comp.status]); off.hidden = comp.status === 'off'; };
+  const d = dialog('Companion', h('div', {},
+    h('p', { className: 'mut small', style: 'margin-bottom:14px' }, 'Bedien je shows vanaf een Stream Deck. Daarvoor zet je eerst de ShowFriend-module in Companion.'),
+    h('form', { onsubmit: (e) => { e.preventDefault(); connect(); } }, h('b', {}, 'Op deze computer'), h('p', { className: 'mut small', style: 'margin:2px 0 10px' }, 'Werkt ook zonder internet, voor elke show die je op dit apparaat opent.'),
+      field('Code uit Companion', code), line, err, h('div', { className: 'bar2' }, btn('Verbinden', null, { type: 'submit', cls: 'main' }), off),
+      h('details', { open: !!now?.host, style: 'margin-bottom:14px' }, h('summary', { className: 'small', style: 'cursor:pointer;padding:6px 0' }, 'Andere computer in je netwerk'),
+        h('p', { className: 'mut small', style: 'margin:4px 0 10px' }, fox ? 'Dit kan niet in Firefox. Open ShowFriend in Chrome of Edge, of gebruik de verbinding via internet.' : 'Zet dit in Companion eerst aan bij de module. Gebruik het niet op een openbaar netwerk.'),
+        h('div', { className: 'two' }, field('IP-adres', host), field('Poort', port)))),
+    live && h('div', { className: 'share' }, h('b', {}, 'Via internet'), h('p', { className: 'mut small' }, 'Voor Companion op een andere computer. Kies in de module "Ergens anders, via internet" en plak daar deze link. Wie hem heeft, kan alles bedienen.'),
+      h('div', { className: 'r' }, btn('Link kopiëren', async () => { const link = base() + '#b=' + packKeys(rec.keys) + packDb(rec); try { await navigator.clipboard.writeText(link); toast('Link gekopieerd'); } catch { prompt('Kopieer deze link:', link); } }, { ic: 'copy' })))));
+  d.dataset.form = '1';
+  compChanged = draw; d.addEventListener('close', () => { if (compChanged === draw) compChanged = null; });
+  draw();
+}
+
 async function share(id, rec) {
   if (rec.db === null) {
     const d = dialog('Link delen', h('p', { className: 'mut' }, 'Deze show staat alleen op dit apparaat. Een tweede scherm aan deze computer werkt gewoon. Voor een link naar een ander apparaat '
       + (choice.get() === 'standaard' || validDb(choice.get()) ? 'zet je hier links aan voor deze show.' : 'koppel je een eigen database, of log je in met je EventFriend-account.')),
-      (close) => [btn('Sluiten', close), choice.get() !== 'standaard' && !validDb(choice.get()) && btn('Ik heb al een account', () => {
+      (close) => [btn('Sluiten', close), btn('Companion', () => { close(); companionForm(id, rec); }), choice.get() !== 'standaard' && !validDb(choice.get()) && btn('Ik heb al een account', () => {
         d.close();
         const on = () => { saved.set(id, { db: undefined }); route(); toast('Je kunt nu links delen'); };
         if (account.session()) { choice.set('standaard'); on(); } else loginForm(on, true);
@@ -1342,6 +1392,8 @@ async function share(id, rec) {
     block('Klok', 'Voor het scherm van de spreker. Kan alleen kijken.', base() + '#k=' + id + db),
     block('Crew', 'Klok, draaiboek, jouw berichten en taken. Kan punten afvinken, maar de show niet bedienen.', base() + '#c=' + id + '.' + secret + db),
     block('Bedienen', 'Voor je eigen telefoon of laptop. Wie deze link heeft, kan alles bedienen. Deel hem dus niet.', base() + '#b=' + packKeys(rec.keys) + db),
+    h('div', { className: 'share' }, h('b', {}, 'Companion'), h('p', { className: 'mut small' }, 'Bedien je shows vanaf een Stream Deck, ook zonder internet.'),
+      h('div', { className: 'r' }, btn(openShow?.comp.status === 'on' ? 'Verbonden' : 'Instellen', () => { d.close(); companionForm(id, rec); }))),
     h('div', { className: 'share' }, h('b', {}, 'Links intrekken'), h('p', { className: 'mut small' }, 'De oude links stoppen, ook op je eigen andere apparaten. Daarna deel je nieuwe.'),
       h('div', { className: 'r' }, btn('Nieuwe links maken', () => { d.close(); ask('Links intrekken?', 'Alle schermen die nu meekijken stoppen.', 'Intrekken', renew); }, { cls: 'danger' })))));
   async function renew() {
@@ -1551,4 +1603,29 @@ if (wish === 'database' && !location.hash && !validDb(choice.get()) && choice.ge
 if (wish === 'inloggen' && !location.hash && !account.session()) loginForm(home, true);
 sync();
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('offline_sw.js').catch((e) => console.warn('Offline niet beschikbaar', e));
+// ---------- Nieuwe versie ----------
+// Een telefoon kan de crewlink dagen open hebben staan. Daarom kijkt ShowFriend
+// ook tussendoor of er een nieuwe versie is, en ververst op een rustig moment.
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker, opened = Date.now();
+  let before = !!sw.controller, newer = false, touched = 0, looked = Date.now(), reg = null;
+  const calm = () => {
+    if (document.querySelector('dialog') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return false;
+    if (Date.now() - opened < 10_000) return !room?.asks.size; // net geopend: merk je niet
+    if (!room) return true; // beginscherm
+    // De crew: niet terwijl iemand bezig is of een vinkje onderweg is. Een
+    // klok op het podium en de bediening blijven staan tot je ze zelf opent.
+    return room.role === 'crew' && !room.asks.size && Date.now() - touched > 20_000;
+  };
+  const renew = () => { if (newer && calm()) { newer = false; location.reload(); } };
+  const look = () => { if (reg && Date.now() - looked > 10 * 60_000) { looked = Date.now(); reg.update().catch(() => {}); } };
+  addEventListener('pointerdown', () => { touched = Date.now(); }, true);
+  sw.addEventListener('controllerchange', () => {
+    if (!before) { before = true; return; } // allereerste bezoek
+    newer = true; renew();
+    if (newer && room?.role === 'ctl') toast('Er is een nieuwe versie van ShowFriend.', 'Verversen', () => location.reload());
+  });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (room?.role === 'crew') touched = 0; renew(); look(); } });
+  setInterval(() => { renew(); look(); }, 15_000);
+  sw.register('offline_sw.js').then((r) => { reg = r; }).catch((e) => console.warn('Offline niet beschikbaar', e));
+}
