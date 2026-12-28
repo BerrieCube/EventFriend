@@ -1,0 +1,18 @@
+{
+  "$schema": "../node_modules/@companion-module/base/assets/manifest.schema.json",
+  "type": "connection",
+  "id": "showfriend",
+  "name": "ShowFriend",
+  "shortname": "showfriend",
+  "description": "ShowFriend bedienen: klok, timers en berichten",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "repository": "git+https://github.com/BerrieCube/EventFriend.git",
+  "bugs": "https://github.com/BerrieCube/EventFriend/issues",
+  "maintainers": [{ "name": "BerrieCube", "email": "344960508+BerrieCube@users.noreply.github.com" }],
+  "runtime": { "type": "node22", "api": "nodejs-ipc", "apiVersion": "0.0.0", "entrypoint": "../src/main.js" },
+  "legacyIds": [],
+  "manufacturer": "BerrieCube",
+  "products": ["ShowFriend"],
+  "keywords": ["timer", "klok", "draaiboek", "stage timer"]
+}
