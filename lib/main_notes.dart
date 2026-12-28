@@ -18,6 +18,7 @@ import 'screens/common.dart' show tabBack;
 import 'screens/login_gate.dart';
 import 'screens/notes.dart';
 import 'screens/web_extras.dart';
+import 'shared.dart';
 import 'store.dart';
 import 'sync.dart';
 import 'theme.dart';
@@ -69,9 +70,15 @@ class NoteFriendHome extends StatefulWidget {
 }
 
 class _NoteFriendHomeState extends State<NoteFriendHome> {
+  /// Gedeelde inhoud die al openstaat.
+  final _openShares = <String>{};
+  late final AppLifecycleListener _life;
+
   @override
   void initState() {
     super.initState();
+    listenShares(_takeShares);
+    _life = AppLifecycleListener(onResume: _takeShares);
     device.openRequest.addListener(_open);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final p = webStart;
@@ -81,12 +88,30 @@ class _NoteFriendHomeState extends State<NoteFriendHome> {
         if (n != null && mounted) editNote(context, note: n);
       }
       _open();
+      _takeShares();
     });
+  }
+
+  /// Vanuit een andere app gedeeld: elk als nieuwe notitie openen, bovenop wat
+  /// er al openstaat.
+  Future<void> _takeShares() async {
+    for (final s in await pendingShares(_openShares.contains)) {
+      if (!mounted) return;
+      if (_openShares.add(s.id)) unawaited(_showShare(s));
+    }
+  }
+
+  Future<void> _showShare(SharedContent s) async {
+    await editNote(context, shared: s);
+    if (s.handled) await shareDone(s.id);
+    _openShares.remove(s.id);
   }
 
   @override
   void dispose() {
     device.openRequest.removeListener(_open);
+    listenShares(null);
+    _life.dispose();
     super.dispose();
   }
 

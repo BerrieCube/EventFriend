@@ -8,6 +8,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
+    private var shares: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -29,6 +30,19 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+        // Gedeelde inhoud; alleen NoteFriend vraagt hierom.
+        shares = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "notefriend/share")
+        shares!!.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pending" -> result.success(ShareInbox.pending(this))
+                "image" -> result.success(ShareInbox.image(this, call.argument("id"), call.argument<Int>("index") ?: 0))
+                "done" -> {
+                    ShareInbox.done(this, call.argument("id"))
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
 
     /** eventfriend://klus/<sleutel>, of null voor elke andere start. */
@@ -38,5 +52,6 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         jobLink(intent)?.let { channel?.invokeMethod("link", it) }
+        if (intent.getBooleanExtra(ShareInbox.EXTRA, false)) shares?.invokeMethod("shared", null)
     }
 }

@@ -16,6 +16,7 @@ import '../format.dart';
 import '../merge.dart';
 import '../note_color.dart';
 import '../note_text.dart';
+import '../shared.dart';
 import '../store.dart';
 import 'common.dart';
 import 'job_detail.dart';
@@ -108,14 +109,16 @@ Future<void> editNote(BuildContext context,
     String? tag,
     String space = 'work',
     bool checklist = false,
-    bool photo = false}) {
+    bool photo = false,
+    SharedContent? shared}) {
   final editor = _NoteEditor(
       note: note,
       job: job,
       tag: tag,
       space: space,
       checklist: checklist,
-      photo: photo);
+      photo: photo,
+      shared: shared);
   final path =
       note == null ? '/notities' : '/notitie/${Uri.encodeComponent(note.id)}';
   if (MediaQuery.sizeOf(context).width >= 800) {
@@ -146,13 +149,18 @@ class _NoteEditor extends StatefulWidget {
   final String space;
   final bool checklist;
   final bool photo;
+
+  /// Uit een andere app gedeeld. Wordt pas bewaard als je dat kiest, zodat
+  /// iets voor Privé niet eerst in Werk terechtkomt.
+  final SharedContent? shared;
   const _NoteEditor(
       {this.note,
       this.job,
       this.tag,
       this.space = 'work',
       this.checklist = false,
-      this.photo = false});
+      this.photo = false,
+      this.shared});
 
   @override
   State<_NoteEditor> createState() => _NoteEditorState();
@@ -165,7 +173,8 @@ class _NoteEditorState extends State<_NoteEditor> {
   /// ze waren bij het openen).
   Map<String, dynamic>? _opened;
   late String _openedContent;
-  late final _title = TextEditingController(text: widget.note?.title ?? '');
+  late final _title = TextEditingController(
+      text: widget.note?.title ?? widget.shared?.title ?? '');
   late final QuillController _quill;
   final _focus = FocusNode();
   final _scroll = ScrollController();
@@ -216,7 +225,13 @@ class _NoteEditorState extends State<_NoteEditor> {
   void initState() {
     super.initState();
     final n = widget.note;
-    final delta = n?.content ?? (n == null ? null : plainToDelta(n.text));
+    final shared = widget.shared;
+    final delta = n?.content ??
+        (n != null
+            ? plainToDelta(n.text)
+            : shared != null
+                ? plainToDelta(shared.text)
+                : null);
     Document doc;
     try {
       doc = delta != null
@@ -230,7 +245,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                 ])
               : Document();
     } catch (_) {
-      doc = Document()..insert(0, n?.text ?? '');
+      doc = Document()..insert(0, n?.text ?? shared?.text ?? '');
     }
     _quill = QuillController(
         document: doc, selection: const TextSelection.collapsed(offset: 0));
@@ -246,12 +261,25 @@ class _NoteEditorState extends State<_NoteEditor> {
     device.setPrivate(this, _isPrivate);
     if (widget.photo) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _addImage());
+    } else if (shared != null) {
+      if (shared.failed > 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(shared.failed == 1
+                  ? 'Eén foto kon niet worden overgenomen.'
+                  : '${shared.failed} foto\'s konden niet worden overgenomen.')));
+        });
+      }
     } else if (widget.note == null) {
       // Nieuwe notitie: meteen in de tekst beginnen.
       WidgetsBinding.instance
           .addPostFrameCallback((_) => _focus.requestFocus());
     }
   }
+
+  /// Gedeelde inhoud waarvan nog niet is gekozen of en waar hij blijft.
+  bool get _draft => widget.shared != null && !_saved;
 
   bool get _isPrivate => _space == 'private' && _jobKey == null && store.hasPin;
 
@@ -264,7 +292,7 @@ class _NoteEditorState extends State<_NoteEditor> {
   }
 
   void _touch() {
-    if (_saved || _deleted) return;
+    if (_saved || _deleted || _draft) return;
     _autosave?.cancel();
     _autosave = Timer(const Duration(seconds: 2), _flush);
     if (_status.value == true && _content != _openedContent) {
@@ -288,13 +316,13 @@ class _NoteEditorState extends State<_NoteEditor> {
   }
 
   void _flush() {
-    if (_saved || _deleted) return;
+    if (_saved || _deleted || _draft) return;
     _write().catchError((Object e) => debugPrint('Bewaren mislukt: $e'));
   }
 
   void _onHide() {
     _flush();
-    if (!_isPrivate || _picking || _saved) return;
+    if (!_isPrivate || _picking || _saved || _draft) return;
     privateUnlocked = false;
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) {
@@ -317,7 +345,8 @@ class _NoteEditorState extends State<_NoteEditor> {
     _autosave?.cancel();
     _life.dispose();
     // Gesloten zonder op terug te drukken (bijvoorbeeld door een melding).
-    if (!_saved && !_deleted) {
+    // Gedeelde inhoud zonder keuze blijft klaarstaan voor de volgende keer.
+    if (!_saved && !_deleted && !_draft) {
       _writeNow().catchError((Object e) => debugPrint('Bewaren mislukt: $e'));
     }
     device.setPrivate(this, false);
@@ -667,8 +696,20 @@ class _NoteEditorState extends State<_NoteEditor> {
     if (_saved) return;
     _saved = true;
     final messenger = ScaffoldMessenger.of(context);
+    final shared = widget.shared;
     try {
+      // Bij een fout blijven alleen de nog niet bewaarde foto's over.
+      while (shared != null && shared.images.isNotEmpty) {
+        await store.addPhoto('note:$_id', shared.images.first);
+        shared.images.removeAt(0);
+      }
       await _write();
+      if (shared != null) {
+        shared.handled = true;
+        after ??= SnackBar(
+            content: Text(
+                'Bewaard in ${store.spaceName(_jobKey != null ? 'jobs' : _space)}'));
+      }
     } catch (e) {
       _saved = false; // open laten, anders is de tekst weg
       messenger.showSnackBar(SnackBar(content: Text('Opslaan mislukt: $e')));
@@ -727,7 +768,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                 x
             ];
       for (final x in files) {
-        await store.addPhoto('note:$_id', await x.readAsBytes());
+        await _putImage(await x.readAsBytes());
       }
       if (mounted) setState(() {});
     } catch (e) {
@@ -739,6 +780,58 @@ class _NoteEditorState extends State<_NoteEditor> {
       _picking = false;
     }
   }
+
+  Future<void> _putImage(Uint8List bytes) async => _draft
+      ? widget.shared!.images.add(bytes)
+      : await store.addPhoto('note:$_id', bytes);
+
+  /// Gedeelde inhoud toch niet bewaren.
+  void _discard() {
+    _saved = _deleted = true;
+    widget.shared!.handled = true;
+    Navigator.pop(context);
+  }
+
+  /// Onderaan bij gedeelde inhoud: waar moet hij heen?
+  Widget _shareBar(Color line) => Container(
+        width: double.infinity,
+        decoration:
+            BoxDecoration(border: Border(top: BorderSide(color: line))),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(
+              _jobKey != null
+                  ? 'Komt bij ${_jobTitle ?? 'de klus'}'
+                  : 'Waar wil je dit bewaren?',
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          if (_jobKey == null)
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<String>(
+                segments: [
+                  for (final s in Store.looseSpaces)
+                    ButtonSegment(
+                        value: s,
+                        icon: s == 'private' && store.hasPin
+                            ? const Icon(Icons.lock_outline, size: 18)
+                            : null,
+                        label: Text(store.spaceName(s))),
+                ],
+                selected: {_space},
+                onSelectionChanged: (v) => setState(() => _space = v.first),
+              ),
+            ),
+          const SizedBox(height: 4),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
+              TextButton(onPressed: _discard, child: const Text('Weggooien')),
+              FilledButton(onPressed: _save, child: const Text('Bewaren')),
+            ]),
+          ),
+        ]),
+      );
 
   /// Oudere versie bekijken en eventueel terugzetten.
   Future<void> _versions() async {
@@ -1080,7 +1173,7 @@ class _NoteEditorState extends State<_NoteEditor> {
               return;
             }
             for (final (_, bytes) in withinLimit(context, images, 15)) {
-              await store.addPhoto('note:$_id', bytes);
+              await _putImage(bytes);
             }
             if (mounted) setState(() {});
           },
@@ -1129,7 +1222,8 @@ class _NoteEditorState extends State<_NoteEditor> {
                     if (_pinned) _archived = false;
                   }),
                 ),
-                IconButton(
+                if (!_draft)
+                  IconButton(
                   tooltip: 'Herinnering',
                   icon: Icon(
                       remind == null
@@ -1164,6 +1258,27 @@ class _NoteEditorState extends State<_NoteEditor> {
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   children: [
+                    if (_draft && widget.shared!.images.isNotEmpty) ...[
+                      SizedBox(
+                        height: 140,
+                        child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              for (final b in widget.shared!.images)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Image.memory(b,
+                                        height: 140,
+                                        cacheHeight: 420,
+                                        fit: BoxFit.cover),
+                                  ),
+                                ),
+                            ]),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     if (images.isNotEmpty) ...[
                       _ImageStrip(
                           images: images, onChanged: () => setState(() {})),
@@ -1195,7 +1310,9 @@ class _NoteEditorState extends State<_NoteEditor> {
                                 ),
                                 // ignore: experimental_member_use
                                 customLeadingBlockBuilder: _leading,
-                                autoFocus: widget.note == null && !widget.photo,
+                                autoFocus: widget.note == null &&
+                                    !widget.photo &&
+                                    widget.shared == null,
                                 scrollable: false,
                                 expands: false,
                                 padding: EdgeInsets.zero,
@@ -1287,7 +1404,9 @@ class _NoteEditorState extends State<_NoteEditor> {
                           label: Text(_jobTitle!),
                           visualDensity: VisualDensity.compact,
                         ),
-                      if (_jobKey == null && store.notesSpace == 'all')
+                      if (_jobKey == null &&
+                          !_draft &&
+                          store.notesSpace == 'all')
                         Chip(
                           label: Text(store.spaceName(_space)),
                           visualDensity: VisualDensity.compact,
@@ -1304,6 +1423,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                   ],
                 ),
               ),
+              if (_draft) _shareBar(line),
               if (_format)
                 QuillSimpleToolbar(
                   controller: _quill,
