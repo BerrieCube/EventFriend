@@ -1,7 +1,7 @@
 // ShowFriend: alle bestanden bewaren, zodat bediening en tweede scherm ook
-// zonder internet starten. Online wordt altijd eerst de nieuwste versie gehaald.
+// zonder internet starten.
 'use strict';
-const CACHE = 'showfriend-v11';
+const CACHE = 'showfriend-v12';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'net.js', 'qr.js', 'import.js', 'config.js', 'db.js', 'account.js', 'cloud.js',
   'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png'];
 
@@ -15,17 +15,16 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
   await self.clients.claim();
 })()));
 
+// Altijd alles uit dezelfde versie. Eerder won per bestand het internet als het
+// snel genoeg was: op trage 4G kreeg je dan oude en nieuwe bestanden door elkaar
+// en deden vinkjes niets. Een nieuwe versie wordt nu eerst helemaal opgehaald;
+// daarna ververst de pagina zichzelf (zie app.js).
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== self.location.origin) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    // Slechte wifi op locatie: niet eindeloos wachten op het netwerk.
-    const net = fetch(e.request, { cache: 'no-cache' }).then((r) => { if (r.ok) cache.put(e.request, r.clone()); return r; });
-    const slow = new Promise((r) => setTimeout(r, 2500));
-    const first = await Promise.race([net.catch(() => null), slow]);
-    if (first) return first;
     return (await cache.match(e.request, { ignoreSearch: true }))
       ?? (e.request.mode === 'navigate' ? await cache.match('index.html') : undefined)
-      ?? net;
+      ?? fetch(e.request);
   })());
 });
