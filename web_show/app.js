@@ -587,7 +587,13 @@ async function openLink() {
 // ---------- Bediening ----------
 function control(id) {
   const rec = saved.get(id);
-  if (!rec || rec.del) return home();
+  if (!rec || rec.del) {
+    history.replaceState(null, '', base());
+    home();
+    // Staat hij wel in je account, maar nog niet hier? Ophalen en dan openen.
+    if (!rec) cloud()?.run().then(() => { if (!location.hash && saved.get(id) && !document.querySelector('dialog')) go('s=' + id); });
+    return;
+  }
   awake(true);
   let s = rec.state, dragging = false;
   // Voorbereiden of Live. Een show met onderdelen begint bij Voorbereiden.
