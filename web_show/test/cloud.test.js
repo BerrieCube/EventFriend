@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Account } from '../account.js';
 import { adopt, Cloud, fromRecord, printOf, toRecord } from '../cloud.js';
-import { act, change, keepsRunning, newSec, newShow, newTimer, newTodo, plan, running } from '../core.js';
+import { act, change, diverged, newSec, newShow, newTimer, newTodo, plan, running } from '../core.js';
 import { newKeys, Room } from '../net.js';
 import { Fake } from './hulp/server.mjs';
 
@@ -194,26 +194,53 @@ test('honderden shows: alles komt binnen, ook met gelijke pagina\'s', async () =
 });
 
 // ---------- Live ----------
-test('regel: alleen bewust opnieuw beginnen zet een lopende klok stil', () => {
-  const s = change(show('A', 'B'), T0, (c) => act.start(c, T0)), other = change(show('A'), T0, () => {});
-  assert.equal(keepsRunning(s, other), true);
-  assert.equal(keepsRunning(s, change(s, T0 + 5, (c) => act.restart(c))), false);
-  assert.equal(keepsRunning(s, change(s, T0 + 5, (c) => act.pause(c, T0 + 5))), false);
-  assert.equal(keepsRunning(s, { ...other, closed: true }), false);
-  assert.equal(keepsRunning(other, s), false);
+const start = (s, now = Date.now()) => change(s, now, (c) => act.start(c, now));
+const rooms = async (t) => {
+  const keys = await newKeys();
+  return (role, extra = {}) => { const r = new Room({ id: keys.id, role, keys: role === 'ctl' ? keys : undefined, onState: () => {}, ...extra }); const close = r.close.bind(r); let shut = false; r.close = () => { if (!shut) close(); shut = true; }; t.after(r.close); return r; };
+};
+test('herkomst: verder op dezelfde stand, of los ervan', () => {
+  const s = start(show('A', 'B')), next = change(change(s, T0, add('x')), T0, (c) => act.restart(c)), other = change(show('A'), T0, () => {});
+  assert.deepEqual([diverged(s, next), diverged(next, s), diverged(s, other), diverged(s, s)], [false, true, true, false]);
+  assert.equal(diverged({ ...s, log: undefined }, other), false, 'oude show: zoals het was');
+  let far = s; for (let i = 0; i < 90; i++) far = change(far, T0, () => {});
+  assert.deepEqual([diverged(s, far), far.log.length <= 100], [false, true]);
 });
 
-test('live: een oudere kopie met een hoger nummer haalt de lopende klok niet in', async (t) => {
-  const keys = await newKeys(), room = (role, extra = {}) => { const r = new Room({ id: keys.id, role, keys: role === 'ctl' ? keys : undefined, onState: (s) => { r.seen = s; }, ...extra }); t.after(() => r.close()); return r; };
-  const a = room('ctl', { master: true }), view = room('stage');
-  const s = change(show('A', 'B'), Date.now(), (c) => act.start(c, Date.now()));
+test('live: een losse versie met een hoger nummer verzet de lopende klok niet', async (t) => {
+  const room = await rooms(t), a = room('ctl', { master: true }), view = room('stage'), s = start(show('A', 'B'));
   await a.publish(s); await sleep(50);
-  const c = room('ctl'); await c.publish({ ...show('Oud'), rev: 500 }); await sleep(300);
-  for (const r of [a, view, c]) { assert.equal(running(r.state), true); assert.equal(r.state.begun, s.begun); assert.equal(r.state.run.start, s.run.start); }
-  assert.ok(a.state.rev > 500);
-  // Bewust opnieuw beginnen op het andere apparaat mag wel.
+  const c = room('ctl'), seen = []; const tick = setInterval(() => seen.push(running(view.state)), 5);
+  await c.publish({ ...change(show('Oud'), T0, () => {}), rev: 500 }); await sleep(300); clearInterval(tick);
+  for (const r of [a, view, c]) assert.deepEqual([r.state.begun, r.state.run.start], [s.begun, s.run.start]);
+  assert.ok(seen.every(Boolean), 'het scherm van de spreker knippert niet');
   await c.publish(change(c.state, Date.now(), (x) => act.restart(x))); await sleep(200);
-  assert.deepEqual([running(a.state), running(view.state)], [false, false]);
+  assert.deepEqual([running(a.state), running(view.state)], [false, false], 'bewust stoppen vanaf een verbonden apparaat mag wel');
+});
+
+test('live: dezelfde show zonder internet verder bewerkt, ook dan wint het hoofdapparaat', async (t) => {
+  const room = await rooms(t), s = start(show('A', 'B'));
+  for (const wild of [(c) => act.reset(c, Date.now()), (c) => act.step(c, Date.now(), 1), (c) => act.pause(c, Date.now()), (c) => act.restart(c)]) {
+    const a = room('ctl', { master: true }), b = room('ctl');
+    await a.publish(change(s, Date.now(), add('hier'))); let off = s; for (let i = 0; i < 9; i++) off = change(off, Date.now(), wild);
+    b.state = null; await b.publish(off); await sleep(150);
+    for (const r of [a, b]) { assert.equal(r.state.run.start, s.run.start); assert.deepEqual(names(r.state), ['A', 'B', 'hier']); }
+    a.close(); b.close();
+  }
+});
+
+test('live: gepauzeerde show op het hoofdapparaat gaat niet vanzelf weer lopen', async (t) => {
+  const room = await rooms(t), a = room('ctl', { master: true }), b = room('ctl'), s = start(show('A', 'B'));
+  await a.publish(change(s, Date.now(), (c) => act.pause(c, Date.now())));
+  let off = s; for (let i = 0; i < 9; i++) off = change(off, Date.now(), add('x')); b.state = null; await b.publish(off); await sleep(200);
+  assert.deepEqual([running(a.state), running(b.state)], [false, false]);
+});
+
+test('live: kijkscherm volgt na even wachten toch, als er geen hoofdapparaat is', async (t) => {
+  const room = await rooms(t), view = room('stage'), b = room('ctl'), s = start(show('A'));
+  const old = room('ctl', { master: true }); await old.publish(s); await sleep(80); old.close(); b.state = null;
+  await b.publish({ ...change(show('Nieuw'), T0, () => {}), rev: 900 }); await sleep(300); assert.equal(running(view.state), true);
+  await sleep(2600); assert.deepEqual(names(view.state), ['Nieuw']);
 });
 
 // ---------- Inlog vernieuwen ----------

@@ -1,6 +1,7 @@
 // Nagemaakte Supabase voor tests: inloggen met wisselende sleutels (10 seconden
 // speling, zoals de echte) en de tabel records. Als module, of los te starten:
 //   node test/hulp/server.mjs 55200
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 
 const OLD = ['calendar', 'job', 'note', 'photo', 'hours', 'doc', 'app', 'jobmeta', 'setting'];
@@ -67,6 +68,38 @@ export class Fake {
       return new Response(b == null ? null : JSON.stringify(b), { status: s });
     };
   }
+  /** Live-kanaal: stuurt berichten door naar de anderen in dezelfde show. [nolive]: netwerk dat dit tegenhoudt. */
+  live(req, sock) {
+    sock.on('error', () => {});
+    if (this.down || this.nolive) return sock.destroy();
+    const key = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`);
+    const send = (to, o) => {
+      const d = Buffer.from(JSON.stringify(o)), n = d.length, h = n < 126 ? Buffer.from([0x81, n]) : n < 65536 ? Buffer.from([0x81, 126, n >> 8, n & 255]) : Buffer.from([0x81, 127, 0, 0, 0, 0, n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255]);
+      if (!to.destroyed) to.write(Buffer.concat([h, d]));
+    };
+    this.socks ??= new Set(); this.socks.add(sock); sock.on('close', () => this.socks.delete(sock));
+    let buf = Buffer.alloc(0), parts = [];
+    sock.on('data', (c) => {
+      buf = Buffer.concat([buf, c]);
+      while (buf.length > 5) {
+        let n = buf[1] & 127, at = 2;
+        if (n === 126) { n = buf.readUInt16BE(2); at = 4; } else if (n === 127) { if (buf.length < 14) return; n = Number(buf.readBigUInt64BE(2)); at = 10; }
+        if (buf.length < at + 4 + n) return;
+        const mask = buf.subarray(at, at + 4), data = Buffer.from(buf.subarray(at + 4, at + 4 + n)), op = buf[0] & 15, last = buf[0] & 128;
+        for (let i = 0; i < n; i++) data[i] ^= mask[i & 3];
+        buf = buf.subarray(at + 4 + n);
+        if (op === 8) return sock.destroy();
+        if (op > 8) continue;
+        parts.push(data); if (!last) continue;
+        const m = JSON.parse(Buffer.concat(parts).toString()); parts = [];
+        if (m.event === 'broadcast') { for (const x of this.socks) if (x !== sock && x.topic === m.topic) send(x, { topic: m.topic, event: 'broadcast', payload: m.payload, ref: null }); } else {
+          if (m.event === 'phx_join') sock.topic = m.topic;
+          send(sock, { topic: m.topic, event: 'phx_reply', ref: m.ref, payload: { status: 'ok', response: {} } });
+        }
+      }
+    });
+  }
   listen(port) {
     this.server = createServer(async (req, res) => {
       res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Access-Control-Allow-Methods', '*');
@@ -74,11 +107,12 @@ export class Fake {
       if (req.method === 'OPTIONS') return res.end();
       let t = ''; for await (const c of req) t += c;
       const body = t ? JSON.parse(t) : null;
-      if (req.url === '/ctl') { Object.assign(this, body); res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ rows: [...this.rows.values()], log: this.log, refreshes: this.refreshes, refused: this.refused })); }
+      if (req.url === '/ctl') { Object.assign(this, body); if (this.nolive || this.down) for (const x of this.socks ?? []) x.destroy(); res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ rows: [...this.rows.values()], log: this.log, refreshes: this.refreshes, refused: this.refused })); }
       if (this.down) return req.socket.destroy();
       const [s, b] = this.handle(req.method, req.url, req.headers, body);
       res.statusCode = s; res.setHeader('content-type', 'application/json'); res.end(b == null ? '' : JSON.stringify(b));
     }).listen(port, '127.0.0.1');
+    this.server.on('upgrade', (req, sock) => this.live(req, sock));
     return this;
   }
 }

@@ -10,7 +10,7 @@
 // bericht echt van de bediening komt: met alleen een kijklink kun je de show
 // niet veranderen.
 
-import { keepsRunning } from './core.js';
+import { diverged, running, sameClock } from './core.js';
 
 const EC = { name: 'ECDSA', namedCurve: 'P-256' }, SIG = { name: 'ECDSA', hash: 'SHA-256' };
 const enc = new TextEncoder();
@@ -204,7 +204,7 @@ export class Room {
   publish(state) {
     this.state = state;
     this.queue = this.queue.then(async () => {
-      this.packet = { t: 'state', ...(await sign(this.keys, { k: 'state', c: this.me, sent: this.now(), state })) };
+      this.packet = { t: 'state', ...(await sign(this.keys, { k: 'state', c: this.me, m: this.master, sent: this.now(), state })) };
       this.send(this.packet);
     });
     return this.queue;
@@ -233,6 +233,7 @@ export class Room {
   }
 
   async handle(m, via) {
+    const now = via === 'wait'; // gewacht, en niets nieuwers gekregen
     if (!m || typeof m !== 'object') return;
     if (via === 'local') this.near = Date.now();
     if (m.t === 'hello' && m.c !== this.me) {
@@ -274,19 +275,29 @@ export class Room {
       if (b?.k !== 'state' || !b.state || typeof b.state.rev !== 'number') return;
       clearTimeout(this.relay);
       const mine = this.state;
-      if (mine?.run && keepsRunning(mine, b.state)) {
-        // Een andere versie zou de lopende klok stilzetten. De bediening laat
-        // iedereen de lopende show weer volgen.
-        if (this.role === 'ctl' && b.state.rev >= mine.rev) {
-          await this.publish({ ...mine, rev: b.state.rev + 1 });
-          this.onState(this.state, this.packet);
+      if (mine?.run && b.state.run && !b.state.closed && !now && diverged(mine, b.state) && !sameClock(mine, b.state)) {
+        // Een versie die los van deze is ontstaan, mag de klok niet verzetten.
+        // Het hoofdapparaat beslist; is dat er niet, dan wie de show laat lopen.
+        if (this.role !== 'ctl') {
+          if (running(mine) && !b.m) {
+            // Kijkscherm: even wachten of de bediening dit rechtzet.
+            this.held = m;
+            this.doubt ??= setTimeout(() => { this.doubt = null; if (this.timer) this.receive(this.held, 'wait'); }, 2500);
+            return;
+          }
+        } else if (this.master ? mine.begun != null : running(mine) && !running(b.state) && !b.m) {
+          if (b.state.rev >= mine.rev) {
+            await this.publish({ ...mine, rev: b.state.rev + 1 });
+            this.onState(this.state, this.packet);
+          }
+          return;
         }
-        return;
       }
       if (mine && b.state.rev <= mine.rev) {
         // Twee bedieningen tegelijk op dezelfde versie: overal wint dezelfde.
         if (b.state.rev < mine.rev || !this.packet || m.s <= this.packet.s) return;
       }
+      clearTimeout(this.doubt); this.doubt = null;
       this.state = b.state;
       this.packet = m;
       // Nog geen meting: een vers bericht geeft een goede eerste schatting.
@@ -310,7 +321,7 @@ export class Room {
 
   close() {
     this.send({ t: 'bye', c: this.me });
-    clearInterval(this.timer); this.timer = null; clearTimeout(this.relay);
+    clearInterval(this.timer); this.timer = null; clearTimeout(this.relay); clearTimeout(this.doubt);
     this.live?.close(); this.local?.close();
   }
 }

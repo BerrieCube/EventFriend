@@ -32,6 +32,10 @@ label.c{display:flex;gap:10px;align-items:center;margin-bottom:12px;min-height:3
 .keus{display:block;width:100%;margin-top:12px;padding:18px 20px;border-radius:16px;border-width:2px;text-align:left;white-space:normal;font-weight:400}.keus b{display:block;font-size:20px;margin-bottom:3px}
 
 button.al{display:flex;margin:10px auto 0;border:0;color:var(--amber)}button.al:hover{text-decoration:underline}
+.acc{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:12px;color:var(--mut)}.home button.small{min-height:36px;padding:5px 13px;font-size:13.5px}
+.where{font-size:12.5px;border:1px solid #4a4539;border-radius:12px;padding:3px 10px;color:var(--mut);white-space:nowrap}.where.a{border-color:#2f6b4b;color:var(--green)}.where.w{border-color:#7a5a24;color:var(--amber)}
+.notice{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;background:#3a2a10;color:var(--text);padding:10px 16px;font-size:15px}.notice button{min-height:36px;padding:5px 13px}
+@media(max-width:560px){.item{flex-wrap:wrap}.item .open{flex:1 1 calc(100% - 110px)}.item .where{order:5}.item button.small{order:6;margin:0 0 6px}}
 .klaar{margin-top:22px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}.klaar .dot{margin-right:7px}
 
 /* bediening */

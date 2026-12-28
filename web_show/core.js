@@ -24,7 +24,7 @@ export const newTimer = (x = {}) => ({
 export const newShow = (name = 'Nieuwe show') => {
   const t = newTimer({ title: 'Timer 1' });
   return {
-    v: 2, rev: 1, name, begin: '', secs: [], timers: [t], cur: t.id, run: idle(t, 0), begun: null, hist: {},
+    v: 2, rev: 1, name, date: '', begin: '', secs: [], timers: [t], cur: t.id, run: idle(t, 0), begun: null, hist: {},
     view: 'timer', stage: null, crew: [],
     msgs: ['Graag afronden', 'Nog 1 vraag', 'Harder praten'].map((text) => ({ id: newId(), text, flash: false })),
     warn: 2 * MIN, crit: 30_000,
@@ -123,6 +123,7 @@ export function change(s, now, fn) {
     c.run = idle(first);
   }
   c.rev = s.rev + 1;
+  c.log = [...(s.log ?? []), newId().slice(0, 6)].slice(-100);
   return c;
 }
 
@@ -173,11 +174,14 @@ function upgrade(s) {
 export const modern = (s) => ((s.v ?? 1) >= 2 ? s : upgrade(structuredClone(s)));
 
 /**
- * Loopt de klok in [mine], dan mag [next] van een ander apparaat hem niet
- * stilzetten, behalve als daar bewust dezelfde show opnieuw is begonnen.
+ * Bouwt [next] niet voort op [mine]? Elke wijziging krijgt een eigen kenmerk en
+ * de laatste honderd reizen mee. Zo is te zien of een ander apparaat verder ging
+ * met deze stand, of los ervan (zonder internet) iets anders deed. Shows van
+ * vóór deze regel: onbekend, dus niet.
  */
-export const keepsRunning = (mine, next) =>
-  running(mine) && !next.closed && !running(next) && next.begun !== mine.begun && next.ended !== mine.begun;
+export const diverged = (mine, next) => !!mine.log?.length && !!next.log && !next.log.includes(mine.log.at(-1));
+/** Staat de klok in beide gelijk? */
+export const sameClock = (a, b) => a.cur === b.cur && ['start', 'acc', 'adj', 'len', 'target'].every((k) => a.run[k] === b.run[k]);
 
 // ---------- Bediening (gebruik binnen change) ----------
 export const act = {
@@ -341,7 +345,6 @@ export const act = {
     s.cur = first?.id ?? null;
     s.run = idle(first);
     for (const t of s.timers) if (ticks || !isTodo(t)) t.done = false;
-    if (s.begun != null) s.ended = s.begun; // zo weten andere apparaten dat dit bewust is
     s.begun = null;
     s.hist = {};
     s.stage = null;
