@@ -38,6 +38,16 @@ Merged merge3(String kind, Map<String, dynamic> base,
   final out = <String, dynamic>{};
   var clash = false;
   final note = kind == 'note';
+  if (note) {
+    // Oudere app-versies en assistenten laten de kleur soms weg. Dat is geen
+    // wijziging; bewust weghalen staat er als 'none'.
+    Map<String, dynamic> keep(Map<String, dynamic> m) =>
+        m['color'] == null && base['color'] != null
+            ? {...m, 'color': base['color']}
+            : m;
+    local = keep(local);
+    remote = keep(remote);
+  }
 
   bool changed(Map m, String k) => !sameJson(m[k], base[k]);
 

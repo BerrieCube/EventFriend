@@ -2,4 +2,9 @@
 <resources>
     <string name="widget_next_job_desc">Je volgende klus met tijd en locatie</string>
     <string name="widget_note_desc">Een notitie die je zelf kiest</string>
+    <string name="quick_note">Nieuwe notitie</string>
+    <string name="quick_checklist">Checklist</string>
+    <string name="quick_checklist_long">Nieuwe checklist</string>
+    <string name="quick_photo">Foto maken</string>
+    <string name="quick_photo_long">Foto maken in een notitie</string>
 </resources>

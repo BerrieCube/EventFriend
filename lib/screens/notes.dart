@@ -14,7 +14,9 @@ import '../app_mode.dart';
 import '../device.dart';
 import '../format.dart';
 import '../merge.dart';
+import '../note_color.dart';
 import '../note_text.dart';
+import '../shared.dart';
 import '../store.dart';
 import 'common.dart';
 import 'job_detail.dart';
@@ -107,14 +109,18 @@ Future<void> editNote(BuildContext context,
     String? tag,
     String space = 'work',
     bool checklist = false,
-    bool photo = false}) {
+    bool photo = false,
+    bool camera = false,
+    SharedContent? shared}) {
   final editor = _NoteEditor(
       note: note,
       job: job,
       tag: tag,
       space: space,
       checklist: checklist,
-      photo: photo);
+      photo: photo || camera,
+      camera: camera,
+      shared: shared);
   final path =
       note == null ? '/notities' : '/notitie/${Uri.encodeComponent(note.id)}';
   if (MediaQuery.sizeOf(context).width >= 800) {
@@ -145,13 +151,22 @@ class _NoteEditor extends StatefulWidget {
   final String space;
   final bool checklist;
   final bool photo;
+
+  /// Met [photo]: meteen de camera, zonder eerst te kiezen.
+  final bool camera;
+
+  /// Uit een andere app gedeeld. Wordt pas bewaard als je dat kiest, zodat
+  /// iets voor Privé niet eerst in Werk terechtkomt.
+  final SharedContent? shared;
   const _NoteEditor(
       {this.note,
       this.job,
       this.tag,
       this.space = 'work',
       this.checklist = false,
-      this.photo = false});
+      this.photo = false,
+      this.camera = false,
+      this.shared});
 
   @override
   State<_NoteEditor> createState() => _NoteEditorState();
@@ -164,7 +179,8 @@ class _NoteEditorState extends State<_NoteEditor> {
   /// ze waren bij het openen).
   Map<String, dynamic>? _opened;
   late String _openedContent;
-  late final _title = TextEditingController(text: widget.note?.title ?? '');
+  late final _title = TextEditingController(
+      text: widget.note?.title ?? widget.shared?.title ?? '');
   late final QuillController _quill;
   final _focus = FocusNode();
   final _scroll = ScrollController();
@@ -186,6 +202,7 @@ class _NoteEditorState extends State<_NoteEditor> {
   late bool _widget = widget.note?.widget ?? false;
   late bool _pinned = widget.note?.pinned ?? false;
   late bool _archived = widget.note?.archived ?? false;
+  late String? _color = widget.note?.color;
   late final List<String> _tags = [
     ...?widget.note?.tags,
     if (widget.note == null && widget.tag != null) widget.tag!,
@@ -214,7 +231,13 @@ class _NoteEditorState extends State<_NoteEditor> {
   void initState() {
     super.initState();
     final n = widget.note;
-    final delta = n?.content ?? (n == null ? null : plainToDelta(n.text));
+    final shared = widget.shared;
+    final delta = n?.content ??
+        (n != null
+            ? plainToDelta(n.text)
+            : shared != null
+                ? plainToDelta(shared.text)
+                : null);
     Document doc;
     try {
       doc = delta != null
@@ -228,7 +251,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                 ])
               : Document();
     } catch (_) {
-      doc = Document()..insert(0, n?.text ?? '');
+      doc = Document()..insert(0, n?.text ?? shared?.text ?? '');
     }
     _quill = QuillController(
         document: doc, selection: const TextSelection.collapsed(offset: 0));
@@ -243,13 +266,27 @@ class _NoteEditorState extends State<_NoteEditor> {
     _locked = widget.note != null && _isPrivate && !privateUnlocked;
     device.setPrivate(this, _isPrivate);
     if (widget.photo) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _addImage());
+      WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _addImage(widget.camera ? ImageSource.camera : null));
+    } else if (shared != null) {
+      if (shared.failed > 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(shared.failed == 1
+                  ? 'Eén foto kon niet worden overgenomen.'
+                  : '${shared.failed} foto\'s konden niet worden overgenomen.')));
+        });
+      }
     } else if (widget.note == null) {
       // Nieuwe notitie: meteen in de tekst beginnen.
       WidgetsBinding.instance
           .addPostFrameCallback((_) => _focus.requestFocus());
     }
   }
+
+  /// Gedeelde inhoud waarvan nog niet is gekozen of en waar hij blijft.
+  bool get _draft => widget.shared != null && !_saved;
 
   bool get _isPrivate => _space == 'private' && _jobKey == null && store.hasPin;
 
@@ -262,7 +299,7 @@ class _NoteEditorState extends State<_NoteEditor> {
   }
 
   void _touch() {
-    if (_saved || _deleted) return;
+    if (_saved || _deleted || _draft) return;
     _autosave?.cancel();
     _autosave = Timer(const Duration(seconds: 2), _flush);
     if (_status.value == true && _content != _openedContent) {
@@ -286,13 +323,13 @@ class _NoteEditorState extends State<_NoteEditor> {
   }
 
   void _flush() {
-    if (_saved || _deleted) return;
+    if (_saved || _deleted || _draft) return;
     _write().catchError((Object e) => debugPrint('Bewaren mislukt: $e'));
   }
 
   void _onHide() {
     _flush();
-    if (!_isPrivate || _picking || _saved) return;
+    if (!_isPrivate || _picking || _saved || _draft) return;
     privateUnlocked = false;
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) {
@@ -315,7 +352,8 @@ class _NoteEditorState extends State<_NoteEditor> {
     _autosave?.cancel();
     _life.dispose();
     // Gesloten zonder op terug te drukken (bijvoorbeeld door een melding).
-    if (!_saved && !_deleted) {
+    // Gedeelde inhoud zonder keuze blijft klaarstaan voor de volgende keer.
+    if (!_saved && !_deleted && !_draft) {
       _writeNow().catchError((Object e) => debugPrint('Bewaren mislukt: $e'));
     }
     device.setPrivate(this, false);
@@ -606,13 +644,17 @@ class _NoteEditorState extends State<_NoteEditor> {
     }();
   }
 
+  /// Niets ingevuld; een checklist met alleen lege vakjes telt ook als leeg.
+  static bool _blank(String plain) =>
+      plain.replaceAll(RegExp('[☐☑]'), '').trim().isEmpty;
+
   Future<void> _writeNow() async {
     if (_deleted) return;
     final content = _content;
     final plain = deltaToPlain(content);
     final title = _title.text.trim();
     // Leeg: pas bij het sluiten beslissen wat ermee gebeurt.
-    if (plain.trim().isEmpty &&
+    if (_blank(plain) &&
         title.isEmpty &&
         store.noteImages(_id).isEmpty) {
       return;
@@ -642,6 +684,7 @@ class _NoteEditorState extends State<_NoteEditor> {
     n.pinned = _pinned && !_archived;
     n.archived = _archived;
     n.tags = List.of(_tags);
+    n.color = _color;
     if (_widget && !n.widget) {
       for (final o in store.notes.where((o) => o.widget && o.id != n.id)) {
         o.widget = false;
@@ -664,15 +707,27 @@ class _NoteEditorState extends State<_NoteEditor> {
     if (_saved) return;
     _saved = true;
     final messenger = ScaffoldMessenger.of(context);
+    final shared = widget.shared;
     try {
+      // Bij een fout blijven alleen de nog niet bewaarde foto's over.
+      while (shared != null && shared.images.isNotEmpty) {
+        await store.addPhoto('note:$_id', shared.images.first);
+        shared.images.removeAt(0);
+      }
       await _write();
+      if (shared != null) {
+        shared.handled = true;
+        after ??= SnackBar(
+            content: Text(
+                'Bewaard in ${store.spaceName(_jobKey != null ? 'jobs' : _space)}'));
+      }
     } catch (e) {
       _saved = false; // open laten, anders is de tekst weg
       messenger.showSnackBar(SnackBar(content: Text('Opslaan mislukt: $e')));
       return;
     }
     final content = _content;
-    if (deltaToPlain(content).trim().isEmpty &&
+    if (_blank(deltaToPlain(content)) &&
         _title.text.trim().isEmpty &&
         store.noteImages(_id).isEmpty) {
       final cur = store.note(_id);
@@ -694,8 +749,8 @@ class _NoteEditorState extends State<_NoteEditor> {
     if (mounted) Navigator.pop(context);
   }
 
-  Future<void> _addImage() async {
-    final source = await showModalBottomSheet<ImageSource>(
+  Future<void> _addImage([ImageSource? from]) async {
+    final source = from ?? await showModalBottomSheet<ImageSource>(
       context: context,
       showDragHandle: true,
       builder: (c) => SafeArea(
@@ -724,7 +779,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                 x
             ];
       for (final x in files) {
-        await store.addPhoto('note:$_id', await x.readAsBytes());
+        await _putImage(await x.readAsBytes());
       }
       if (mounted) setState(() {});
     } catch (e) {
@@ -736,6 +791,58 @@ class _NoteEditorState extends State<_NoteEditor> {
       _picking = false;
     }
   }
+
+  Future<void> _putImage(Uint8List bytes) async => _draft
+      ? widget.shared!.images.add(bytes)
+      : await store.addPhoto('note:$_id', bytes);
+
+  /// Gedeelde inhoud toch niet bewaren.
+  void _discard() {
+    _saved = _deleted = true;
+    widget.shared!.handled = true;
+    Navigator.pop(context);
+  }
+
+  /// Onderaan bij gedeelde inhoud: waar moet hij heen?
+  Widget _shareBar(Color line) => Container(
+        width: double.infinity,
+        decoration:
+            BoxDecoration(border: Border(top: BorderSide(color: line))),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(
+              _jobKey != null
+                  ? 'Komt bij ${_jobTitle ?? 'de klus'}'
+                  : 'Waar wil je dit bewaren?',
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          if (_jobKey == null)
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<String>(
+                segments: [
+                  for (final s in Store.looseSpaces)
+                    ButtonSegment(
+                        value: s,
+                        icon: s == 'private' && store.hasPin
+                            ? const Icon(Icons.lock_outline, size: 18)
+                            : null,
+                        label: Text(store.spaceName(s))),
+                ],
+                selected: {_space},
+                onSelectionChanged: (v) => setState(() => _space = v.first),
+              ),
+            ),
+          const SizedBox(height: 4),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
+              TextButton(onPressed: _discard, child: const Text('Weggooien')),
+              FilledButton(onPressed: _save, child: const Text('Bewaren')),
+            ]),
+          ),
+        ]),
+      );
 
   /// Oudere versie bekijken en eventueel terugzetten.
   Future<void> _versions() async {
@@ -846,6 +953,11 @@ class _NoteEditorState extends State<_NoteEditor> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: NoteColorPicker(
+                    value: _color, onPick: (c) => both(() => _setColor(c))),
+              ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.label_outline),
@@ -965,6 +1077,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                     updated: now,
                     tags: List.of(_tags),
                     space: _space,
+                    color: noteColorOf(_color)?.id,
                     order: store.topOrder,
                   ));
                   if (mounted) {
@@ -1017,6 +1130,9 @@ class _NoteEditorState extends State<_NoteEditor> {
     );
   }
 
+  void _setColor(String? c) =>
+      _color = c ?? (_color == null ? null : Note.noColor);
+
   Future<void> _editTags() async {
     final r = await pickTags(context,
         selected: _tags.toSet(), space: _jobKey != null ? 'jobs' : _space);
@@ -1034,6 +1150,10 @@ class _NoteEditorState extends State<_NoteEditor> {
     final updated = widget.note?.updated;
     final remind = store.reminderFor(_id);
     final primary = Theme.of(context).colorScheme.primary;
+    final tint = noteColorOf(_color);
+    final back = tint?.background ?? _cardColor;
+    final soft = tint == null ? muted : mutedOnColor;
+    final line = tint?.border ?? _line;
     if (_locked) {
       return Scaffold(
         backgroundColor: _cardColor,
@@ -1064,14 +1184,14 @@ class _NoteEditorState extends State<_NoteEditor> {
               return;
             }
             for (final (_, bytes) in withinLimit(context, images, 15)) {
-              await store.addPhoto('note:$_id', bytes);
+              await _putImage(bytes);
             }
             if (mounted) setState(() {});
           },
           child: Scaffold(
-            backgroundColor: _cardColor,
+            backgroundColor: back,
             appBar: AppBar(
-              backgroundColor: _cardColor,
+              backgroundColor: back,
               leading: IconButton(
                   tooltip: 'Opslaan en sluiten',
                   icon: const Icon(Icons.arrow_back),
@@ -1099,7 +1219,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                         style: TextStyle(
                             fontSize: 13,
                             color:
-                                v == true ? const Color(0xFF4CAF7A) : muted)),
+                                v == true ? const Color(0xFF4CAF7A) : soft)),
                   ),
                 ]),
               ),
@@ -1113,7 +1233,8 @@ class _NoteEditorState extends State<_NoteEditor> {
                     if (_pinned) _archived = false;
                   }),
                 ),
-                IconButton(
+                if (!_draft)
+                  IconButton(
                   tooltip: 'Herinnering',
                   icon: Icon(
                       remind == null
@@ -1148,6 +1269,27 @@ class _NoteEditorState extends State<_NoteEditor> {
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   children: [
+                    if (_draft && widget.shared!.images.isNotEmpty) ...[
+                      SizedBox(
+                        height: 140,
+                        child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              for (final b in widget.shared!.images)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Image.memory(b,
+                                        height: 140,
+                                        cacheHeight: 420,
+                                        fit: BoxFit.cover),
+                                  ),
+                                ),
+                            ]),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     if (images.isNotEmpty) ...[
                       _ImageStrip(
                           images: images, onChanged: () => setState(() {})),
@@ -1179,7 +1321,9 @@ class _NoteEditorState extends State<_NoteEditor> {
                                 ),
                                 // ignore: experimental_member_use
                                 customLeadingBlockBuilder: _leading,
-                                autoFocus: widget.note == null && !widget.photo,
+                                autoFocus: widget.note == null &&
+                                    !widget.photo &&
+                                    widget.shared == null,
                                 scrollable: false,
                                 expands: false,
                                 padding: EdgeInsets.zero,
@@ -1187,7 +1331,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                               ),
                             )),
                     if (_checked.isNotEmpty) ...[
-                      const Divider(color: _line, height: 20),
+                      Divider(color: line, height: 20),
                       InkWell(
                         onTap: () =>
                             setState(() => _showChecked = !_showChecked),
@@ -1202,7 +1346,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                                 _checked.length == 1
                                     ? '1 afgevinkt item'
                                     : '${_checked.length} afgevinkte items',
-                                style: const TextStyle(color: muted)),
+                                style: TextStyle(color: soft)),
                           ]),
                         ),
                       ),
@@ -1217,8 +1361,8 @@ class _NoteEditorState extends State<_NoteEditor> {
                             ),
                             Expanded(
                               child: Text(_checked[i].plain,
-                                  style: const TextStyle(
-                                      color: muted,
+                                  style: TextStyle(
+                                      color: soft,
                                       decoration: TextDecoration.lineThrough)),
                             ),
                           ]),
@@ -1271,7 +1415,9 @@ class _NoteEditorState extends State<_NoteEditor> {
                           label: Text(_jobTitle!),
                           visualDensity: VisualDensity.compact,
                         ),
-                      if (_jobKey == null && store.notesSpace == 'all')
+                      if (_jobKey == null &&
+                          !_draft &&
+                          store.notesSpace == 'all')
                         Chip(
                           label: Text(store.spaceName(_space)),
                           visualDensity: VisualDensity.compact,
@@ -1288,6 +1434,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                   ],
                 ),
               ),
+              if (_draft) _shareBar(line),
               if (_format)
                 QuillSimpleToolbar(
                   controller: _quill,
@@ -1318,8 +1465,8 @@ class _NoteEditorState extends State<_NoteEditor> {
               SafeArea(
                 top: false,
                 child: Container(
-                  decoration: const BoxDecoration(
-                      border: Border(top: BorderSide(color: _line))),
+                  decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: line))),
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: IconButtonTheme(
                     data: const IconButtonThemeData(
@@ -1835,6 +1982,42 @@ class _NotesScreenState extends State<NotesScreen> {
     setState(_selected.clear);
   }
 
+  Future<void> _colorSelected() async {
+    final notes = _selectedNotes;
+    final now = {for (final n in notes) noteColorOf(n.color)};
+    final picked = await showModalBottomSheet<(String?,)>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Kleur voor ${count(notes.length, 'notitie', 'notities')}',
+                    style: const TextStyle(
+                        fontSize: 17, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                NoteColorPicker(
+                    value: now.length == 1 ? now.single?.id : null,
+                    mixed: now.length != 1,
+                    onPick: (v) => Navigator.pop(c, (v,))),
+              ]),
+        ),
+      ),
+    );
+    if (picked == null) return;
+    for (final o in notes) {
+      // Vers ophalen: hij kan intussen elders zijn aangevuld.
+      final n = store.note(o.id);
+      if (n == null) continue;
+      n.setColor(picked.$1);
+      if (n.color != o.color) await store.saveNote(n, touch: false);
+    }
+    if (mounted) setState(_selected.clear);
+  }
+
   /// Gesleepte notitie(s) op een label in het zijmenu losgelaten.
   Future<void> _dropOnTag(String id, String tag) async {
     final ids = {..._selected, id};
@@ -2183,6 +2366,10 @@ class _NotesScreenState extends State<NotesScreen> {
                 icon: const Icon(Icons.label_outline),
                 onPressed: _tagSelected),
             IconButton(
+                tooltip: 'Kleur',
+                icon: const Icon(Icons.palette_outlined),
+                onPressed: _colorSelected),
+            IconButton(
                 tooltip: allArchived ? 'Uit archief halen' : 'Archiveren',
                 icon: Icon(allArchived
                     ? Icons.unarchive_outlined
@@ -2194,9 +2381,20 @@ class _NotesScreenState extends State<NotesScreen> {
                 onPressed: _trashSelected),
           ],
         ]));
-    return bottom
-        ? Material(color: _cardColor, child: SafeArea(top: false, child: bar))
-        : bar;
+    if (!bottom) return bar;
+    // Smalle telefoon: knoppen iets dichter op elkaar, zodat alles past.
+    final narrow = MediaQuery.sizeOf(context).width < 360;
+    return Material(
+        color: _cardColor,
+        child: SafeArea(
+            top: false,
+            child: narrow
+                ? IconButtonTheme(
+                    data: const IconButtonThemeData(
+                        style: ButtonStyle(
+                            visualDensity: VisualDensity(horizontal: -2))),
+                    child: bar)
+                : bar));
   }
 
   Widget _topBar(bool wide) {
@@ -2589,6 +2787,8 @@ class NoteCard extends StatelessWidget {
     final job = store.job(n.jobKey);
     final jobTitle = job?.title ?? (n.jobKey != null ? n.jobTitle : null);
     final remind = store.reminderFor(n.id);
+    final tint = noteColorOf(n.color);
+    final soft = tint == null ? muted : mutedOnColor;
     final images = store.noteImages(n.id);
     final (open, checkedCount) =
         n.text.trim().isEmpty ? (<String>[], 0) : openPlainLines(n.text.trim());
@@ -2608,14 +2808,14 @@ class NoteCard extends StatelessWidget {
             child: Icon(
                 checked ? Icons.check_box : Icons.check_box_outline_blank,
                 size: 16,
-                color: muted),
+                color: soft),
           ),
           Expanded(
             child: Text(l.substring(1).trim(),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    color: checked ? muted : const Color(0xFFD9D7D0),
+                    color: checked ? soft : const Color(0xFFD9D7D0),
                     decoration: checked ? TextDecoration.lineThrough : null)),
           ),
         ]);
@@ -2627,11 +2827,11 @@ class NoteCard extends StatelessWidget {
     }
 
     final card = Material(
-      color: _cardColor,
+      color: tint?.background ?? _cardColor,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
         side: BorderSide(
-            color: selected ? primary : _line, width: selected ? 2 : 1),
+            color: selected ? primary : tint?.border ?? _line, width: selected ? 2 : 1),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -2662,10 +2862,10 @@ class NoteCard extends StatelessWidget {
                                   fontWeight: FontWeight.w600, fontSize: 15)),
                         ),
                         if (n.lockscreen)
-                          const Padding(
-                            padding: EdgeInsets.only(left: 4),
-                            child: Icon(Icons.lock_outline,
-                                size: 14, color: muted),
+                          Padding(
+                            padding: const EdgeInsets.only(left: 4),
+                            child:
+                                Icon(Icons.lock_outline, size: 14, color: soft),
                           ),
                         if (n.pinned)
                           Padding(
@@ -2678,7 +2878,7 @@ class NoteCard extends StatelessWidget {
               for (final l in lines)
                 Padding(
                     padding: const EdgeInsets.only(bottom: 2), child: line(l)),
-              if (more) const Text('…', style: TextStyle(color: muted)),
+              if (more) Text('…', style: TextStyle(color: soft)),
               if (checkedCount > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
@@ -2686,7 +2886,7 @@ class NoteCard extends StatelessWidget {
                       checkedCount == 1
                           ? '+ 1 afgevinkt item'
                           : '+ $checkedCount afgevinkte items',
-                      style: const TextStyle(color: muted, fontSize: 12)),
+                      style: TextStyle(color: soft, fontSize: 12)),
                 ),
               if (jobTitle != null ||
                   n.tags.isNotEmpty ||
@@ -2710,7 +2910,7 @@ class NoteCard extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Text('Verwijderd op ${dateShort(n.trashed!)}',
-                      style: const TextStyle(color: muted, fontSize: 11)),
+                      style: TextStyle(color: soft, fontSize: 11)),
                 ),
             ]),
           ),
