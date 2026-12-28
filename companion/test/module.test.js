@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { act, change, clocks, current, newShow, newTimer, newTodo, running } from '../../web_show/core.js';
 import { newKeys, packKeys, Room } from '../../web_show/net.js';
 import { Fake } from '../../web_show/test/hulp/server.mjs';
+import WebSocket from 'ws';
+import { cleanCode, command, Companion, forCompanion, newCode, PORT } from '../../web_show/companion.js';
 import Module from '../src/main.js';
 import { readLink } from '../src/link.js';
 
@@ -11,7 +13,7 @@ async function until(fn, ms = 4000) { for (const a = Date.now(); Date.now() - a 
 let port = 55410;
 
 /** Testserver, een show in "ShowFriend" en de module in een nagemaakte Companion. */
-async function setup(t, { link, show } = {}) {
+async function setup(t, { link, show, config = {} } = {}) {
   const srv = new Fake().listen(++port), live = { url: `ws://127.0.0.1:${port}/realtime/v1/websocket`, key: 'openbaar' }, keys = await newKeys();
   const s = show ?? (() => { const x = newShow('Congres'); x.timers = [newTimer({ title: 'Opening', dur: 600_000 }), newTodo({ title: 'Licht' }), newTimer({ title: 'Keynote $(x:y)', speaker: 'Anna' })]; x.cur = x.timers[0].id; return x; })();
   const web = new Room({ id: keys.id, role: 'ctl', keys, master: true, live, onState() {} });
@@ -20,12 +22,12 @@ async function setup(t, { link, show } = {}) {
   const c = { status: [], vars: {}, logs: [], actions: {}, feedbacks: {}, presets: {}, sections: [], checks: 0 };
   const ctx = {
     _isInstanceContext: true, id: 'x', label: 'mijnshow', upgradeScripts: [], updateStatus: (k, m) => c.status.push([k, m]), setActionDefinitions: (a) => { c.actions = a; }, setFeedbackDefinitions: (f) => { c.feedbacks = f; },
-    setPresetDefinitions: (a, b) => { c.sections = a; c.presets = b; }, setVariableDefinitions: (d) => { c.defs = d; }, setVariableValues: (x) => { Object.assign(c.vars, x); c.sets = (c.sets ?? 0) + 1; }, checkFeedbacks: () => c.checks++, checkAllFeedbacks() {},
+    setPresetDefinitions: (a, b) => { c.sections = a; c.presets = b; }, setVariableDefinitions: (d) => { c.defs = d; }, setVariableValues: (x) => { Object.assign(c.vars, x); c.sets = (c.sets ?? 0) + 1; }, checkFeedbacks: () => c.checks++, checkAllFeedbacks() {}, saveConfig: (x) => { c.config = x; },
   };
   Module.live = live;
   const m = new Module(ctx); m.log = (l, x) => c.logs.push([l, x]);
   const bed = 'https://eventfriend.app/show/#b=' + packKeys(keys);
-  await m.init({}, true, { link: link ?? bed });
+  await m.init(config, true, { link: link ?? bed });
   t.after(async () => { await m.destroy(); web.close(); srv.server.closeAllConnections?.(); srv.server.close(); for (const x of srv.socks ?? []) x.destroy(); });
   return { srv, web, keys, m, c, bed, last: () => c.status.at(-1), press: (id, options = {}) => c.actions[id].callback({ options }), is: (id, options = {}) => c.feedbacks[id].callback({ options }) };
 }
@@ -75,9 +77,9 @@ test('zonder verbinding doet een knop niets, en daarna klopt alles weer', async 
 });
 
 test('instellingen: lege, verkeerde, vernieuwde en nieuwe link', async (t) => {
-  const x = await setup(t, { link: '' }); assert.deepEqual([x.last()[0], x.c.vars.time], ['bad_config', '--:--']);
-  for (const l of ['hallo', 'https://eventfriend.app/show/#c=abc.def', 'https://eventfriend.app/show/#b=kapot']) { await x.m.configUpdated({}, { link: l }); assert.equal(x.last()[0], 'bad_config'); assert.ok(!x.last()[1].includes('kapot')); }
-  await x.m.configUpdated({}, { link: ` ${x.bed}\n` }); await join(x);
+  const x = await setup(t, { link: '', config: { mode: 'internet' } }); assert.deepEqual([x.last()[0], x.c.vars.time], ['bad_config', '--:--']);
+  for (const l of ['hallo', 'https://eventfriend.app/show/#c=abc.def', 'https://eventfriend.app/show/#b=kapot']) { await x.m.configUpdated({ mode: 'internet' }, { link: l }); assert.equal(x.last()[0], 'bad_config'); assert.ok(!x.last()[1].includes('kapot')); }
+  await x.m.configUpdated({ mode: 'internet' }, { link: ` ${x.bed}\n` }); await join(x);
   await x.web.publish({ ...x.web.state, rev: x.web.state.rev + 1, closed: true }); await until(() => x.last()[0] === 'bad_config'); assert.match(x.last()[1], /vernieuwd/);
   assert.equal(x.m.show.ready, false);
   await assert.rejects(readLink('#k=' + x.keys.id), /geen bedienlink/);
@@ -103,4 +105,73 @@ test('kant-en-klare knoppen verwijzen alleen naar dingen die bestaan', async (t)
 test('stil als er niets verandert', async (t) => {
   const x = await setup(t); await join(x); await wait(400); const n = [x.c.sets, x.c.checks]; await wait(900);
   assert.ok(x.c.sets - n[0] <= 1 && x.c.checks === n[1], 'hooguit de huidige tijd');
+});
+
+// ---------- Rechtstreeks, zonder internet ----------
+let lport = 55480;
+class Browser extends WebSocket { constructor(u) { super(u, { origin: Browser.origin }); } }
+Browser.origin = 'https://eventfriend.app';
+/** Module die wacht, en ShowFriend in de browser met een eigen show. */
+async function local(t, extra = {}) {
+  const c = { status: [], vars: {}, logs: [], sets: 0 }, port = ++lport;
+  const ctx = { _isInstanceContext: true, id: 'x', label: 'mijnshow', upgradeScripts: [], updateStatus: (k, m) => c.status.push([k, m]), setActionDefinitions: (a) => { c.actions = a; }, setFeedbackDefinitions: (f) => { c.feedbacks = f; }, setPresetDefinitions() {}, setVariableDefinitions() {}, setVariableValues: (x) => Object.assign(c.vars, x), checkFeedbacks() {}, checkAllFeedbacks() {}, saveConfig: (x) => { c.config = x; } };
+  const m = new Module(ctx); m.log = (l, x) => c.logs.push([l, x]);
+  await m.init({ port, ...extra }, true, {}); t.after(() => m.destroy());
+  const page = (name, pace = 0.05) => {
+    const p = { status: [], show: change((() => { const x = newShow(name); x.timers = [newTimer({ title: 'Opening', note: 'geheim' }), newTimer({ title: 'Keynote' })]; x.cur = x.timers[0].id; return x; })(), Date.now(), () => {}) };
+    p.comp = new Companion({ Socket: Browser, pace, snapshot: () => ({ state: p.show, now: Date.now() + (p.shift ?? 0) }), onStatus: (s) => p.status.push(s), onCommand: (fn) => p.apply(fn) });
+    p.apply = (fn) => { const now = Date.now() + (p.shift ?? 0); p.show = change(p.show, now, (x) => fn(x, now)); p.comp.push(); };
+    p.use = (code = c.config.code) => p.comp.use({ port, code }); t.after(() => p.comp.close());
+    return p;
+  };
+  return { m, c, port, page, press: (id, options = {}) => c.actions[id].callback({ options }), last: () => c.status.at(-1) };
+}
+
+test('rechtstreeks: code, bediening en tijd, zonder internet', async (t) => {
+  const x = await local(t), p = x.page('Zaal A'); await until(() => x.last()[0] === 'unknown_warning');
+  assert.equal(x.c.config.code.length, 8); assert.match(x.last()[1], new RegExp(x.c.config.code.slice(0, 4) + '-'));
+  x.press('next'); assert.equal(x.c.logs.at(-1)[0], 'warn');
+  p.shift = 90_000; p.use(x.c.config.code.toLowerCase().replace(/^(.{4})/, '$1 - ')); await until(() => x.last()[0] === 'ok');
+  assert.deepEqual([p.comp.status, x.c.vars.show, x.c.vars.time], ['on', 'Zaal A', '10:00']);
+  x.press('toggle'); await until(() => running(p.show)); await until(() => x.c.vars.state === 'loopt'); assert.match(x.c.vars.time, /^(10:00|09:59)$/, 'andere klok telt niet mee');
+  x.press('add', { seconds: 60 }); await until(() => p.show.run.adj === 60_000);
+  x.press('next'); await until(() => x.c.vars.title === 'Keynote'); assert.equal(current(p.show).title, 'Keynote');
+  p.apply((c, now) => act.pause(c, now)); await until(() => x.c.vars.state === 'pauze');
+  x.press('crew', { text: 'Hallo' }); await until(() => p.show.crew.at(-1)?.text === 'Hallo');
+  assert.ok(!JSON.stringify(x.m.show.state).includes('geheim'), 'notities blijven in ShowFriend');
+});
+
+test('rechtstreeks: verkeerde code, vreemde website, raden en namaak', async (t) => {
+  const x = await local(t), p = x.page('A'); await until(() => x.last()[0] === 'unknown_warning');
+  p.use('AAAA-AAAA'); await until(() => p.comp.status === 'code'); await wait(200); assert.deepEqual([p.status, x.m.show.ready], [['busy', 'code'], false]);
+  Browser.origin = 'https://kwaad.nl'; p.use(); await until(() => p.comp.status === 'none'); Browser.origin = 'https://eventfriend.app';
+  for (let i = 0; i < 10; i++) { p.use('BBBBBBBB'); await until(() => p.comp.status === 'code'); }
+  p.use(); await until(() => p.comp.status === 'code'); assert.equal(x.m.show.ready, false, 'na tien fouten even dicht, ook met de goede code');
+  // Iets anders op die poort dat zegt dat alles goed is: krijgt niets te zien.
+  const { WebSocketServer } = await import('ws'), got = [], fake = new WebSocketServer({ port: ++lport, host: '127.0.0.1' }); t.after(() => { for (const c of fake.clients) c.terminate(); fake.close(); });
+  fake.on('connection', (ws) => { ws.send('{"t":"hello","n":"1"}'); ws.on('message', (m) => { got.push(JSON.parse(m).t); ws.send('{"t":"ok","p":"x"}'); ws.send('{"t":"do","a":"next","v":[]}'); }); });
+  const rev = p.show.rev; p.comp.use({ port: lport, code: x.c.config.code }); await until(() => p.comp.status === 'code'); await wait(50); assert.deepEqual([got, p.show.rev], [['code'], rev]);
+});
+
+test('rechtstreeks: Companion start later of herstart, en een tweede venster', async (t) => {
+  const x = await local(t), a = x.page('A'), b = x.page('B'); await until(() => x.last()[0] === 'unknown_warning'); a.use(); await until(() => x.c.vars.show === 'A');
+  const cfg = x.c.config; x.m.show.close(); await until(() => a.comp.status === 'none'); x.m.sign = ''; await x.m.configUpdated(cfg, {}); await until(() => a.comp.status === 'on');
+  b.use(); await until(() => x.c.vars.show === 'B'); await until(() => a.comp.status === 'taken'); await wait(400); assert.equal(x.c.vars.show, 'B', 'ze vechten er niet om');
+  b.comp.close(); await until(() => x.last()[0] === 'unknown_warning' && !x.m.show.ready); a.use(); await until(() => x.c.vars.show === 'A');
+});
+
+test('rechtstreeks: standaard alleen deze computer, poort bezet, nieuwe code, wisselen', async (t) => {
+  const x = await local(t); await until(() => x.last()[0] === 'unknown_warning'); assert.equal(x.m.show.local.wss.address().address, '127.0.0.1');
+  const y = await local(t, {}); y.c.config; await y.m.configUpdated({ ...y.c.config, port: x.port }, {}); await until(() => y.last()[0] === 'bad_config'); assert.match(y.last()[1], /in gebruik/);
+  const old = x.c.config.code; await x.m.configUpdated({ ...x.c.config, code: '' }, {}); assert.ok(x.c.config.code.length === 8 && x.c.config.code !== old);
+  await x.m.configUpdated({ ...x.c.config, network: true }, {}); await until(() => x.m.show.local.wss.address()?.address === '0.0.0.0');
+  await x.m.configUpdated({ ...x.c.config, mode: 'internet' }, {}); assert.match(x.last()[1], /bedienlink/); assert.equal(x.m.show.local, null);
+});
+
+test('bijwerken vanaf 0.1: wie een bedienlink had, houdt die', async (t) => { const x = await setup(t); await join(x); assert.equal(x.c.config.mode, 'internet'); });
+
+test('opdrachten: alleen wat klopt', () => {
+  for (const [a, v] of [['eval', []], ['__proto__', []], ['add', ['60']], ['add', [1e9]], ['add', [0]], ['view', ['geheim', 'on']], ['play', [{}]], ['crew', ['  ']], ['next', 'x']]) assert.equal(command(a, v), null, a);
+  assert.ok(command('next', [])); assert.match(newCode(), /^[A-HJ-NP-Z2-9]{8}$/); assert.equal(cleanCode(' ab-c 1'), 'ABC1'); assert.ok(PORT > 1024);
+  const s = { ...newShow('X'), more: { a: 1 }, jobKey: 'k' }; assert.deepEqual(Object.keys(forCompanion(s)).filter((k) => ['more', 'jobKey', 'log', 'crew'].includes(k)), []);
 });

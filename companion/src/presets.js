@@ -11,7 +11,7 @@ export function presets(label, C, timers, messages) {
   const on = (feedbackId, options, bgcolor, color = C.white) => ({ feedbackId, options, style: { bgcolor, color } });
 
   const clock = [
-    make('time', 'Tijd, met start en pauze', `${v('time')}\\n${v('title')}`, go('toggle'), { feedbacks: tones }),
+    make('time', 'Tijd, met start en pauze', `${v('time')}\\n${v('title')}`, go('toggle'), { size: '15', feedbacks: tones }),
     make('next_name', 'Volgende timer, met naam', `Volgende\\n${v('next')}`, go('next'), { size: '14' }),
     make('late', 'Uitloop', `Uitloop\\n${v('late')}`, [], { size: '14' }),
     make('now', 'Hoe laat is het', v('clock'), [], { size: '24' }),
