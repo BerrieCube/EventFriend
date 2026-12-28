@@ -1,5 +1,6 @@
 import { InstanceBase, InstanceStatus } from '@companion-module/base';
-import { DO, EMPTY, ShowLink } from './link.js';
+import { cleanCode, newCode, PORT } from '../../web_show/companion.js';
+import { EMPTY, ShowLink } from './link.js';
 import { presets } from './presets.js';
 
 export const UpgradeScripts = [];
@@ -26,28 +27,43 @@ export default class ShowFriend extends InstanceBase {
     });
     this.define();
     this.ticker = setInterval(() => this.refresh(), 100);
-    await this.connect(secrets);
+    await this.connect(config, secrets);
   }
 
-  async configUpdated(config, secrets) { await this.connect(secrets); }
+  async configUpdated(config, secrets) { await this.connect(config, secrets); }
 
   async destroy() {
     clearInterval(this.ticker);
     this.show?.close();
   }
 
-  async connect(secrets) {
-    const link = secrets?.link ?? '';
-    if (!link.trim()) { this.show.close(); this.link = ''; this.show.say('bad', 'Plak eerst de bedienlink uit ShowFriend'); return; }
-    if (link === this.link && this.show.room) return;
-    this.link = link;
+  async connect(config, secrets) {
+    const link = (secrets?.link ?? '').trim();
+    // Versie 0.1 kende alleen de bedienlink.
+    const mode = config?.mode ?? (link ? 'internet' : 'local');
+    let code = cleanCode(config?.code);
+    if (code.length < 6 || !config?.mode) {
+      if (code.length < 6) code = newCode();
+      this.saveConfig({ port: PORT, network: false, ...config, mode, code }, undefined);
+    }
+    const port = Number(config?.port) || PORT, network = !!config?.network, sign = JSON.stringify(mode === 'local' ? [mode, code, port, network] : [mode, link]);
+    if (sign === this.sign && (this.show.room || this.show.local)) return;
+    this.sign = sign;
+    if (mode === 'local') return this.show.listen({ code, port, network });
+    if (!link) { this.show.close(); return this.show.say('bad', 'Plak eerst de bedienlink uit ShowFriend'); }
     await this.show.open(link);
   }
 
   getConfigFields() {
+    const local = "$(options:mode) == 'local'", internet = "$(options:mode) == 'internet'";
     return [
-      { type: 'static-text', id: 'info', width: 12, label: 'Zo verbind je', value: 'Open je show in ShowFriend, kies "Link delen" en kopieer de link onder "Bedienen". Plak hem hieronder. De verbinding loopt via internet.' },
-      { type: 'secret-text', id: 'link', width: 12, label: 'Bedienlink', description: 'Wie deze link heeft, kan je show bedienen. Deel hem dus niet, ook niet in een export van Companion.' },
+      { type: 'dropdown', id: 'mode', width: 12, label: 'Waar staat ShowFriend open?', default: 'local', choices: [{ id: 'local', label: 'Op deze computer (werkt zonder internet)' }, { id: 'internet', label: 'Ergens anders, via internet' }] },
+      { type: 'static-text', id: 'info1', width: 12, label: 'Zo verbind je', value: 'Open je show in ShowFriend, kies "Link delen" en dan "Companion". Vul daar de code hieronder in. Vraagt je browser of dat mag, kies dan Toestaan.', isVisibleExpression: local },
+      { type: 'textinput', id: 'code', width: 6, label: 'Code', description: 'Maak het vak leeg en sla op voor een nieuwe code.', isVisibleExpression: local },
+      { type: 'number', id: 'port', width: 6, label: 'Poort', default: PORT, min: 1024, max: 65535, isVisibleExpression: local },
+      { type: 'checkbox', id: 'network', width: 12, label: 'Ook vanaf een andere computer op dit netwerk', default: false, description: 'Alleen als ShowFriend daar in Chrome of Edge openstaat. De gegevens gaan onversleuteld over je netwerk, dus gebruik dit niet op een openbaar netwerk.', isVisibleExpression: local },
+      { type: 'static-text', id: 'info2', width: 12, label: 'Zo verbind je', value: 'Open je show in ShowFriend, kies "Link delen" en kopieer de link onder "Bedienen". Plak hem hieronder.', isVisibleExpression: internet },
+      { type: 'secret-text', id: 'link', width: 12, label: 'Bedienlink', description: 'Wie deze link heeft, kan je show bedienen. Deel hem dus niet, ook niet in een export van Companion.', isVisibleExpression: internet },
     ];
   }
 
@@ -61,24 +77,24 @@ export default class ShowFriend extends InstanceBase {
     if (shape !== this.shape) { this.shape = shape; clearTimeout(this.later); this.later = setTimeout(() => this.define(), 200); }
   }
 
-  press(fn) {
-    const why = this.show.press(fn);
+  press(name, ...args) {
+    const why = this.show.press(name, ...args);
     if (why) this.log('warn', `Knop deed niets: ${why}`);
   }
 
   define() {
     const timers = this.show.timers(), messages = this.show.messages(), first = (list) => list[0]?.id ?? '';
     const pick = (id, label, choices) => ({ type: 'dropdown', id, label, choices, default: first(choices), allowCustom: true });
-    const simple = (name, fn) => ({ name, options: [], callback: () => this.press(fn) });
+    const simple = (name, id) => ({ name, options: [], callback: () => this.press(id) });
     this.setActionDefinitions({
-      toggle: simple('Start of pauze', DO.toggle), start: simple('Start', DO.start), pause: simple('Pauze', DO.pause),
-      next: simple('Volgende timer', DO.next), previous: simple('Vorige timer', DO.previous), reset: simple('Deze timer opnieuw', DO.reset),
-      add: { name: 'Tijd erbij of eraf', options: [{ type: 'number', id: 'seconds', label: 'Seconden (min is eraf)', default: 60, min: -3600, max: 3600 }], callback: (e) => { const n = Number(e.options.seconds); if (Number.isFinite(n) && n) this.press(DO.add(n)); } },
-      play: { name: 'Bepaalde timer starten', options: [pick('timer', 'Timer', timers)], callback: (e) => this.press(DO.play(e.options.timer)) },
-      view: { name: 'Huidige tijd of zwart beeld', options: [{ type: 'dropdown', id: 'what', label: 'Beeld', default: 'black', choices: [{ id: 'black', label: 'Zwart beeld' }, { id: 'clock', label: 'Huidige tijd' }] }, HOW], callback: (e) => this.press(DO.view(e.options.what, e.options.how)) },
-      message: { name: 'Bericht voor de spreker', options: [pick('message', 'Bericht', messages), HOW], callback: (e) => this.press(DO.message(e.options.message, e.options.how)) },
-      hide: simple('Bericht verbergen', DO.hide),
-      crew: { name: 'Bericht naar de crew', options: [{ type: 'textinput', id: 'text', label: 'Tekst', default: '' }], callback: (e) => { const t = String(e.options.text ?? '').trim().slice(0, 300); if (t) this.press(DO.crew(t)); } },
+      toggle: simple('Start of pauze', 'toggle'), start: simple('Start', 'start'), pause: simple('Pauze', 'pause'),
+      next: simple('Volgende timer', 'next'), previous: simple('Vorige timer', 'previous'), reset: simple('Deze timer opnieuw', 'reset'),
+      add: { name: 'Tijd erbij of eraf', options: [{ type: 'number', id: 'seconds', label: 'Seconden (min is eraf)', default: 60, min: -3600, max: 3600 }], callback: (e) => this.press('add', Number(e.options.seconds)) },
+      play: { name: 'Bepaalde timer starten', options: [pick('timer', 'Timer', timers)], callback: (e) => this.press('play', String(e.options.timer)) },
+      view: { name: 'Huidige tijd of zwart beeld', options: [{ type: 'dropdown', id: 'what', label: 'Beeld', default: 'black', choices: [{ id: 'black', label: 'Zwart beeld' }, { id: 'clock', label: 'Huidige tijd' }] }, HOW], callback: (e) => this.press('view', e.options.what, e.options.how) },
+      message: { name: 'Bericht voor de spreker', options: [pick('message', 'Bericht', messages), HOW], callback: (e) => this.press('message', String(e.options.message), e.options.how) },
+      hide: simple('Bericht verbergen', 'hide'),
+      crew: { name: 'Bericht naar de crew', options: [{ type: 'textinput', id: 'text', label: 'Tekst', default: '' }], callback: (e) => this.press('crew', String(e.options.text ?? '')) },
     });
     const flag = (name, defaultStyle, options, test) => ({ type: 'boolean', name, defaultStyle, options, callback: (f) => test(this.show.marks(), f.options) });
     this.setFeedbackDefinitions({

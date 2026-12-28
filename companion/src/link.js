@@ -1,9 +1,12 @@
-// Verbinding met één show via de bedienlink. Rekent met dezelfde code als
+// Verbinding met één show: via de bedienlink over internet, of rechtstreeks
+// (local.js). Rekent met dezelfde code als
 // ShowFriend zelf, zodat tijden en regels nooit uit elkaar lopen.
-import { act, change, clocks, clockText, current, durText, face, plan, running, settle } from '../../web_show/core.js';
+import { change, clocks, clockText, current, durText, face, plan, running, settle } from '../../web_show/core.js';
+import { command } from '../../web_show/companion.js';
 import { live as standard } from '../../web_show/config.js';
 import { liveFor, unpackDb } from '../../web_show/db.js';
 import { Room, unpackKeys } from '../../web_show/net.js';
+import { LocalLink } from './local.js';
 
 /** Haalt sleutels en database uit de geplakte link. Gooit een leesbare fout. */
 export async function readLink(text) {
@@ -47,8 +50,20 @@ export class ShowLink {
     this.timer = setInterval(() => this.check(), 1000);
   }
 
+  /** Rechtstreeks: wachten tot ShowFriend zich meldt. */
+  listen(cfg) {
+    this.close();
+    const local = (this.local = new LocalLink({
+      onStatus: (kind, text) => local === this.local && this.say(kind, text),
+      onState: () => { if (local !== this.local) return; this.state = local.state; this.onState(); },
+    }));
+    this.say('busy', 'Starten…');
+    local.open(cfg);
+  }
+
   close() {
     this.turn = null;
+    this.local?.close(); this.local = null;
     clearInterval(this.timer);
     this.room?.close();
     this.room = null; this.state = null;
@@ -73,12 +88,15 @@ export class ShowLink {
   }
 
   /** Kan er nu bediend worden? Zonder verbinding zou de klok uit elkaar lopen. */
-  get ready() { return !!this.room?.online && !!this.state?.rev && !this.state.closed; }
-  now() { return this.room?.now() ?? Date.now(); }
+  get ready() { return this.local ? this.local.ready : !!this.room?.online && !!this.state?.rev && !this.state.closed; }
+  now() { return (this.local ?? this.room)?.now() ?? Date.now(); }
 
   /** Eén bediening. Geeft null als het gelukt is, anders waarom niet. */
-  press(fn) {
+  press(name, ...args) {
     if (!this.ready) return this.words || 'Niet verbonden';
+    const fn = command(name, args);
+    if (!fn) return 'deze waarde kan niet';
+    if (this.local) { this.local.press(name, args); return null; }
     const now = this.now(), next = change(this.state, now, (c) => fn(c, now));
     this.state = next;
     this.room.publish(next);
@@ -113,20 +131,3 @@ export class ShowLink {
   timers() { return (this.state?.rev ? clocks(this.state) : []).map((t, i) => ({ id: t.id, label: `${i + 1}. ${t.title || 'Timer'}` })); }
   messages() { return (this.state?.rev ? this.state.msgs : []).map((m) => ({ id: m.id, label: m.text })); }
 }
-
-// ---------- Bedieningen ----------
-export const DO = {
-  toggle: (c, now) => act.toggle(c, now),
-  start: (c, now) => act.start(c, now),
-  pause: (c, now) => act.pause(c, now),
-  next: (c, now) => act.step(c, now, 1),
-  previous: (c, now) => act.step(c, now, -1),
-  reset: (c, now) => act.reset(c, now),
-  add: (seconds) => (c, now) => act.add(c, now, seconds * 1000),
-  play: (id) => (c, now) => act.play(c, now, id),
-  /** Huidige tijd of zwart beeld: aan, uit of wisselen. */
-  view: (what, how) => (c) => { const on = how === 'toggle' ? c.view !== what : how === 'on'; if (on) c.view = what; else if (c.view === what) c.view = 'timer'; },
-  message: (id, how) => (c) => { if (!c.msgs.some((m) => m.id === id)) return; const on = how === 'toggle' ? c.stage !== id : how === 'on'; if (on) c.stage = id; else if (c.stage === id) c.stage = null; },
-  hide: (c) => { c.stage = null; },
-  crew: (text) => (c, now) => act.say(c, now, text),
-};
