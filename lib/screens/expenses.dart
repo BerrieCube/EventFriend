@@ -13,13 +13,12 @@ class ExpensesCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final m = store.meta(job.key);
+    final c = store.costsFor(job.key), m = c.meta;
     final km = store.kmFor(job);
     final lines = [
       if (km > 0) '${kmText(km)} km',
-      if (m.parking > 0) 'Parkeren ${euro(m.parking)}',
-      if (m.costs > 0)
-        '${m.costNote.isEmpty ? 'Overige kosten' : m.costNote} ${euro(m.costs)}',
+      for (final (name, amount) in c.lines) '$name ${euro(amount)}',
+      if (c.lines.length > 1) 'samen ${euro(c.total)}',
     ];
     return Card(
       child: ListTile(
@@ -47,6 +46,7 @@ Future<void> editExpenses(BuildContext context, Job job) async {
   String? msg, error;
   Place? place; // waar de klus volgens de kaart is
   final hoursKm = store.hoursKmFor(job);
+  final receipts = store.costsFor(job.key).withReceipt;
 
   await showDialog(
     context: context,
@@ -139,12 +139,20 @@ Future<void> editExpenses(BuildContext context, Job job) async {
                     'alleen mee als je hierboven niets invult.',
                     style: const TextStyle(color: muted)),
               ),
+            if (receipts > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                    'Je bonnetjes (${euro(receipts)}) tellen al mee. Vul '
+                    'hieronder alleen in waar je geen bonnetje van hebt.',
+                    style: const TextStyle(color: muted)),
+              ),
             TextField(
               controller: parking,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
-                  labelText: 'Parkeren', prefixText: '€ '),
+                  labelText: 'Parkeren zonder bon', prefixText: '€ '),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -152,7 +160,7 @@ Future<void> editExpenses(BuildContext context, Job job) async {
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
-                  labelText: 'Overige kosten', prefixText: '€ '),
+                  labelText: 'Overige kosten zonder bon', prefixText: '€ '),
             ),
             const SizedBox(height: 8),
             TextField(

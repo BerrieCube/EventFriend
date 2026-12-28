@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../receipts.dart';
 import '../store.dart';
 import 'common.dart';
 
@@ -141,7 +142,9 @@ class _PhotoPagerState extends State<PhotoPager> {
       TextEditingController(text: _photos.isEmpty ? '' : _photos[_i].caption);
   bool _zoomed = false;
 
-  bool get _forJob => !widget.jobKey.startsWith('note:');
+  /// Een bonnetje heeft een eigen omschrijving, en wordt als geheel verwijderd.
+  bool get _receipt => widget.jobKey.startsWith(receiptPrefix);
+  bool get _forJob => !widget.jobKey.startsWith('note:') && !_receipt;
 
   void _saveCaption() {
     if (_photos.isEmpty) return;
@@ -183,7 +186,8 @@ class _PhotoPagerState extends State<PhotoPager> {
           title: Text(
               _photos.length > 1 ? 'Foto ${_i + 1} van ${_photos.length}' : ''),
           actions: [
-            IconButton(
+            if (!_receipt)
+              IconButton(
                 tooltip: 'Verwijderen',
                 icon: const Icon(Icons.delete_outline),
                 onPressed: _photos.isEmpty ? null : _delete),

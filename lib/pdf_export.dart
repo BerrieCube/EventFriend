@@ -7,6 +7,7 @@ import 'package:printing/printing.dart';
 
 import 'format.dart';
 import 'pdf_theme.dart';
+import 'receipts.dart';
 import 'store.dart';
 
 /// Maakt een PDF met de notities en foto's van een klus en opent het
@@ -26,9 +27,10 @@ Future<void> exportJobPdf(BuildContext context, Job job) async {
 Future<void> _exportJobPdf(BuildContext context, Job job) async {
   final notes = store.notesFor(job.key);
   final photos = store.photosFor(job.key);
-  if (notes.isEmpty && photos.isEmpty) {
+  if (notes.isEmpty && photos.isEmpty && store.receiptsFor(job.key).isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Voeg eerst een notitie of foto toe om te exporteren.')));
+        content: Text(
+            'Voeg eerst een notitie, foto of bonnetje toe om te exporteren.')));
     return;
   }
 
@@ -54,6 +56,7 @@ Future<Uint8List> buildJobPdf(
     if (b != null) bytes[p.id] = b;
   }
 
+  final receipts = await receiptPages([(job, store.receiptsFor(job.key))]);
   final theme = await pdfTheme();
   doc.addPage(pw.MultiPage(
     theme: theme,
@@ -119,8 +122,60 @@ Future<Uint8List> buildJobPdf(
           pw.SizedBox(height: 12),
         ],
       ],
+      ...receipts,
     ],
   ));
 
   return doc.save();
+}
+
+/// Bonnetjes met foto, voor onder een klus of overzicht. Leeg als er geen zijn.
+/// [titles]: ook de naam van de klus erbij (bij meer klussen).
+Future<List<pw.Widget>> receiptPages(List<(Job, List<Receipt>)> jobs,
+    {bool titles = false}) async {
+  final grey = PdfColor.fromInt(0xFF666666);
+  final out = <pw.Widget>[];
+  var total = 0.0;
+  for (final (job, list) in jobs) {
+    for (final r in list) {
+      total += r.amount;
+      pw.ImageProvider? image;
+      final photo = store.photosFor(r.id).firstOrNull;
+      final bytes =
+          photo == null ? null : await store.mediaBytes('photo', photo.id);
+      if (bytes != null) {
+        try {
+          image = pw.MemoryImage(bytes);
+        } catch (_) {
+          // Geen gewone foto: dan alleen de regel met het bedrag.
+        }
+      }
+      // Bedrag en foto altijd samen op één pagina.
+      out.add(pw.Inseparable(
+        child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text('${r.title} · ${euro(r.amount)}',
+                  style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+              if (titles)
+                pw.Text('${dateShort(job.start)} ${job.title}',
+                    style: pw.TextStyle(fontSize: 10, color: grey)),
+              pw.SizedBox(height: 4),
+              image == null
+                  ? pw.Text('Foto niet beschikbaar op dit apparaat',
+                      style: pw.TextStyle(fontSize: 10, color: grey))
+                  : pw.Image(image, height: 300, fit: pw.BoxFit.contain),
+              pw.SizedBox(height: 14),
+            ]),
+      ));
+    }
+  }
+  if (out.isEmpty) return out;
+  return [
+    pw.SizedBox(height: 12),
+    pw.Text('Bonnetjes, samen ${euro(total)}',
+        style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+    pw.SizedBox(height: 6),
+    ...out,
+  ];
 }
