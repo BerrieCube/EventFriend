@@ -18,15 +18,19 @@ class Hub {
       send(t) {
         const m = JSON.parse(t);
         const reply = () => this.onmessage?.({ data: JSON.stringify({ topic: m.topic, event: 'phx_reply', ref: m.ref, payload: { status: 'ok' } }) });
+        if (this.dead) return; // netwerk gewisseld: niemand merkt iets
+        if (m.event === 'heartbeat') setTimeout(reply, 1);
         if (m.event === 'phx_join') { this.topic = m.topic; setTimeout(reply, 1); }
         if (m.event === 'broadcast') {
           hub.log.push(m.payload.payload);
-          for (const o of hub.all) if (o !== this && o.topic === m.topic) setTimeout(() => o.onmessage?.({ data: JSON.stringify({ topic: m.topic, event: 'broadcast', payload: m.payload }) }), 2);
+          for (const o of hub.all) if (o !== this && !o.dead && o.topic === m.topic) setTimeout(() => o.onmessage?.({ data: JSON.stringify({ topic: m.topic, event: 'broadcast', payload: m.payload }) }), 2);
         }
       }
       close() { this.readyState = 3; hub.all.delete(this); setTimeout(() => this.onclose?.(), 0); }
     };
   }
+  /** Verbindingen die nu openstaan zijn stil weg, zoals bij wifi naar 4G. */
+  swap(...rooms) { for (const r of rooms) r.live.ws.dead = true; }
   cut() { this.down = true; for (const s of [...this.all]) s.close(); }
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -100,7 +104,7 @@ test('internet valt weg en komt terug: het scherm loopt bij', async (t) => {
   hub.cut(); await wait(10);
   await ctl.publish(st(2)); await wait(30);
   assert.equal(out.state.rev, 1);
-  hub.down = false; await wait(1300);
+  hub.down = false; await wait(1700);
   assert.equal(out.state.rev, 2);
 });
 
@@ -135,7 +139,7 @@ test('crew mag afvinken, een kijker en een verzonnen vinkje niet', async (t) => 
   const crew = new Room({ id: k.id, role: 'crew', secret, live: live(hub), onState() {} });
   t.after(() => { ctl.close(); crew.close(); });
   await wait(30);
-  await crew.tick('r1', true); await wait(40);
+  crew.ask('r1', true); await wait(40);
   assert.deepEqual(got, [['r1', true]], 'één keer, ook al komt het langs twee wegen');
   const again = hub.log.findLast((m) => m.t === 'tick');
   crew.send(again); await wait(40);
@@ -157,8 +161,95 @@ test('twee bedieningen open: het hoofdapparaat vinkt af, de andere is reserve', 
   const crew = new Room({ id: k.id, role: 'crew', secret: await crewSecret(k), live: live(hub), onState() {} });
   t.after(() => { a.close(); b.close(); crew.close(); });
   await wait(30);
-  await crew.tick('r', true); await wait(60);
+  crew.ask('r', true); await wait(60);
   assert.deepEqual(got, ['hoofd']);
   await wait(550);
   assert.deepEqual(got, ['hoofd', 'telefoon'], 'daarna staat het al goed en verandert er niets');
+});
+
+// ---------- Wisselen van netwerk ----------
+const PACE = 0.05; // twintig keer zo snel
+async function floor(t, { offset = 0 } = {}) {
+  const hub = new Hub(), k = await newKeys(), done = [], lost = [], L = () => ({ ...live(hub), pace: PACE });
+  let rows = {};
+  const ctl = new Room({ id: k.id, role: 'ctl', keys: k, master: true, live: L(), onState() {}, reachable: async () => true,
+    onTick(row, v) { done.push([row, v]); rows = { ...rows, [row]: v }; ctl.publish(st(ctl.state.rev + 1, { rows })); } });
+  const crew = new Room({ id: k.id, role: 'crew', secret: await crewSecret(k), live: L(), offset, reachable: async () => true, onLost: (row, why) => lost.push([row, why]),
+    onState(s) { for (const [r, a] of crew.asks) if (s.rows?.[r] === a.done) crew.asks.delete(r); } });
+  t.after(() => { ctl.close(); crew.close(); });
+  for (const r of [ctl, crew]) { r.local.close(); r.local = null; }
+  await wait(30); await ctl.publish(st(1)); await wait(40);
+  crew.joinedAt -= 60_000; // al een tijd verbonden
+  return { hub, ctl, crew, done, lost, k, L };
+}
+
+test('telefoon wisselt van netwerk: vinkje komt toch aan, precies één keer', async (t) => {
+  const { hub, crew, ctl, done, lost } = await floor(t);
+  hub.swap(crew); assert.equal(crew.online, true, 'lijkt nog verbonden');
+  crew.ask('r1', true); await wait(8000 * PACE + 60);
+  assert.deepEqual([done, crew.asks.size, lost, crew.state.rev], [[['r1', true]], 0, [], ctl.state.rev]);
+});
+
+test('seintje van de browser: binnen ongeveer drie seconden weer verbonden', async (t) => {
+  const { hub, crew, done } = await floor(t), old = crew.live.ws;
+  hub.swap(crew); crew.check(); crew.check(); await wait(3500 * PACE + 40);
+  assert.ok(crew.online && crew.live.ws !== old);
+  crew.ask('r1', true); await wait(30); assert.equal(done.length, 1);
+  const ok = crew.live.ws; crew.check(); await wait(4000 * PACE); assert.equal(crew.live.ws, ok, 'een goede verbinding blijft staan');
+});
+
+test('laptop van de bediening wisselt: laatste stand wordt opnieuw gestuurd', async (t) => {
+  const { hub, crew, ctl, done } = await floor(t);
+  hub.swap(ctl); await ctl.publish(st(7)); await wait(20); assert.equal(crew.state.rev, 1);
+  crew.ask('r1', true); ctl.check(); await wait(6000 * PACE + 60);
+  assert.deepEqual([crew.state.rev, done.length, crew.asks.size], [8, 1, 0]);
+});
+
+test('antwoord raakt kwijt: niet twee keer verwerkt, wel opnieuw gemeld', async (t) => {
+  const { hub, crew, ctl, done } = await floor(t);
+  crew.ask('r1', true); hub.swap(crew); await wait(4); // vinkje is onderweg, het antwoord niet meer
+  await wait(9000 * PACE + 60);
+  assert.deepEqual([done.length, crew.asks.size, crew.state.rev], [1, 0, ctl.state.rev]);
+});
+
+test('lang geen verbinding: vinkje wacht, en verloopt niet door de tijd', async (t) => {
+  const { hub, crew, done, lost } = await floor(t);
+  hub.cut(); await wait(10); crew.ask('r1', true); crew.ask('r2', true); crew.ask('r2', false);
+  await wait(40_000 * PACE); assert.deepEqual([crew.asks.size, lost], [2, []]);
+  hub.down = false; crew.check(); await wait(30_000 * PACE);
+  assert.deepEqual([done, crew.asks.size], [[['r1', true], ['r2', false]], 0]);
+});
+
+test('klok van de telefoon loopt tien minuten verkeerd', async (t) => {
+  const { hub, crew, done } = await floor(t), real = crew.now;
+  crew.now = () => real.call(crew) - 600_000 + 600_000 * (crew.samples.length > 0); // pas goed na een meting
+  hub.swap(crew); crew.samples = []; crew.ask('r1', true); await wait(12_000 * PACE);
+  assert.equal(done.length, 1);
+});
+
+test('bediening staat niet open: na een seconde of twaalf een eerlijke melding', async (t) => {
+  const { crew, ctl, lost } = await floor(t);
+  ctl.close(); await wait(6000 * PACE); assert.equal(crew.link, 'alone');
+  crew.ask('r1', true); await wait(5000 * PACE); assert.equal(lost.length, 0);
+  await wait(12_000 * PACE); assert.deepEqual(lost, [['r1', 'alone']]);
+});
+
+test('melding: netwerk houdt tegen, server onbereikbaar of geen internet', async (t) => {
+  for (const [server, site, want] of [[true, true, 'blocked'], [false, true, 'unreachable'], [false, false, 'offline']]) {
+    const hub = new Hub(), k = await newKeys(); hub.down = true;
+    const r = new Room({ id: k.id, role: 'stage', live: { ...live(hub), url: 'wss://x.nl/realtime/v1/websocket', pace: PACE }, onState() {}, reachable: async (u) => (u === 'https://x.nl/auth/v1/health' ? server : site) });
+    t.after(() => r.close()); r.local.close(); r.local = null;
+    await wait(4000 * PACE); assert.equal(r.link, 'busy'); await wait(8000 * PACE); assert.equal(r.link, want);
+    hub.down = false; r.check(); await wait(8000 * PACE); assert.equal(r.link, 'alone');
+  }
+});
+
+test('vijftig telefoons komen tegelijk terug: geen stormloop', async (t) => {
+  const { hub, ctl, k, L } = await floor(t), all = [];
+  for (let i = 0; i < 50; i++) { const r = new Room({ id: k.id, role: 'crew', live: L(), onState() {} }); r.local.close(); r.local = null; all.push(r); }
+  t.after(() => all.forEach((r) => r.close())); await wait(400);
+  hub.cut(); await wait(20); await ctl.publish(st(9)); hub.log.length = 0; hub.down = false; for (const r of [ctl, ...all]) r.check();
+  await wait(2500);
+  assert.ok(all.every((r) => r.state?.rev === 9));
+  const states = hub.log.filter((m) => m.t === 'state').length; assert.ok(states < 25, `${states} keer de hele stand`);
 });

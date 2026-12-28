@@ -135,3 +135,4 @@ button.plain{border:0;padding:4px 6px;min-height:32px;border-radius:6px;color:va
 .flt{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}.crew section{margin-bottom:18px}
 @media(max-width:760px){.two2{display:block}.nu{position:static}.crew .pv{height:min(30vh,260px);aspect-ratio:auto}}
 #toast{width:max-content;max-width:calc(100vw - 24px)}.crew .row .pl{margin-right:8px}
+@media(max-width:560px){.ctop{flex-wrap:wrap;gap:4px 12px}.ctop [data-l]:not([data-l^=ok]):not([data-l^=busy]){order:5;flex:1 1 100%}}
