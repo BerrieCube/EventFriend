@@ -33,7 +33,8 @@ class Rates {
   final int? overtime; // per uur
   final int? travel; // per uur
   final int travelFree; // minuten die niet meetellen
-  /// Het gratis deel geldt per rit, in plaats van heen en terug samen.
+  /// Het gratis deel geldt per rit (standaard), in plaats van heen en terug
+  /// samen. Wie zelf "samen" koos, heeft dat bewaard en houdt dat.
   final bool travelPerRide;
   final int? km;
   final int vat;
@@ -45,7 +46,7 @@ class Rates {
       this.overtime,
       this.travel,
       this.travelFree = 60,
-      this.travelPerRide = false,
+      this.travelPerRide = true,
       this.km,
       this.vat = 21});
 
@@ -69,7 +70,7 @@ class Rates {
       overtime: number('overtime'),
       travel: number('travel'),
       travelFree: number('travelFree') ?? d.travelFree,
-      travelPerRide: get('travelPerRide') == true,
+      travelPerRide: get('travelPerRide') != false,
       km: number('km'),
       vat: vatRates.contains(vat) ? vat! : d.vat,
     );

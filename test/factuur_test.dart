@@ -128,16 +128,29 @@ void main() {
         show(invoiceSection(job(at(1, 8), at(1, 18), travel: minutes), r))
           ..removeAt(0);
 
-    test('heen en terug samen, na het eerste uur', () {
-      expect(travel(30, rates), isEmpty);
-      expect(travel(31, rates), ['0.03 uur 2500 = 75']);
-      expect(travel(75, rates), ['1.5 uur 2500 = 3750']);
+    test('per rit is de standaard: van elke rit is het eerste uur gratis', () {
+      expect(const Rates().travelPerRide, isTrue);
+      expect(Rates.from(const {}).travelPerRide, isTrue);
+      expect(travel(60, rates), isEmpty);
+      expect(travel(61, rates), ['0.03 uur 2500 = 75']);
+      expect(travel(75, rates), ['0.5 uur 2500 = 1250']);
     });
 
-    test('per rit', () {
-      final r = Rates.from({'travelPerRide': true}, rates.toMap());
-      expect(travel(60, r), isEmpty);
-      expect(travel(75, r), ['0.5 uur 2500 = 1250']);
+    test('heen en terug samen, na het eerste uur', () {
+      final r = Rates.from({'travelPerRide': false}, rates.toMap());
+      expect(travel(30, r), isEmpty);
+      expect(travel(31, r), ['0.03 uur 2500 = 75']);
+      expect(travel(75, r), ['1.5 uur 2500 = 3750']);
+    });
+
+    test('een zelf bewaarde keuze blijft staan', () {
+      // Standaard "samen" bewaard: geldt ook voor wie niets anders koos.
+      expect(Rates.from(const {}, {'travelPerRide': false}).travelPerRide,
+          isFalse);
+      expect(
+          Rates.from({'travelPerRide': true}, {'travelPerRide': false})
+              .travelPerRide,
+          isTrue);
     });
 
     test('onbekend: melden, niet gokken', () {
