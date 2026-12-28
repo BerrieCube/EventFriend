@@ -707,6 +707,7 @@ function control(id) {
     // Een kijkscherm kan een nog nieuwere stand hebben doorgegeven.
     const from = ahead(s, live.state) ? live.state : s, now = settle(from, r.now()), t = now.timers.find((x) => x.id === now.cur);
     if (r.ctlSeen) {
+      if (saved.get(id)?.lost) return; // staat al boven de show
       dialog('Deze show loopt al', h('p', { className: 'mut' }, 'Een ander apparaat bedient hem nu. Jij kunt meebedienen; de klok loopt gewoon door.'),
         (close) => [btn('Terug', () => { close(); go(''); }), btn('Meebedienen', () => { setTab('live'); close(); }, { cls: 'main' })]).dataset.form = '1';
       return;
