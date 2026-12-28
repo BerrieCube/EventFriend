@@ -10,6 +10,8 @@
 // bericht echt van de bediening komt: met alleen een kijklink kun je de show
 // niet veranderen.
 
+import { keepsRunning } from './core.js';
+
 const EC = { name: 'ECDSA', namedCurve: 'P-256' }, SIG = { name: 'ECDSA', hash: 'SHA-256' };
 const enc = new TextEncoder();
 
@@ -272,6 +274,15 @@ export class Room {
       if (b?.k !== 'state' || !b.state || typeof b.state.rev !== 'number') return;
       clearTimeout(this.relay);
       const mine = this.state;
+      if (mine?.run && keepsRunning(mine, b.state)) {
+        // Een andere versie zou de lopende klok stilzetten. De bediening laat
+        // iedereen de lopende show weer volgen.
+        if (this.role === 'ctl' && b.state.rev >= mine.rev) {
+          await this.publish({ ...mine, rev: b.state.rev + 1 });
+          this.onState(this.state, this.packet);
+        }
+        return;
+      }
       if (mine && b.state.rev <= mine.rev) {
         // Twee bedieningen tegelijk op dezelfde versie: overal wint dezelfde.
         if (b.state.rev < mine.rev || !this.packet || m.s <= this.packet.s) return;

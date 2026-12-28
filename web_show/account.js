@@ -23,8 +23,8 @@ const MESSAGES = {
 };
 
 export class Account {
-  constructor(live, { storage = globalThis.localStorage, fetch = (...a) => globalThis.fetch(...a), Channel = globalThis.BroadcastChannel } = {}) {
-    Object.assign(this, authOf(live), { storage, fetch, Channel });
+  constructor(live, { storage = globalThis.localStorage, fetch = (...a) => globalThis.fetch(...a), Channel = globalThis.BroadcastChannel, locks = globalThis.navigator?.locks, pause = 1000 } = {}) {
+    Object.assign(this, authOf(live), { storage, fetch, Channel, locks, pause });
   }
 
   /** De bewaarde sessie, of null. Ook na lang offline blijf je ingelogd. */
@@ -51,14 +51,61 @@ export class Account {
     });
   }
 
+  /** Zelfde gegevens als bij inloggen, met een verlooptijd erbij. */
+  whole(data) {
+    return data?.access_token && data.refresh_token && data.user?.id
+      ? { ...data, expires_at: data.expires_at ?? Math.floor(Date.now() / 1000) + (data.expires_in ?? 3600) } : null;
+  }
+
+  /**
+   * Geldige toegang voor de database: { token, user } of { error }, met error
+   * 'login' (opnieuw inloggen) of 'offline' (later nog eens). [bad]: token dat
+   * de server net weigerde.
+   *
+   * EventFriend en NoteFriend vernieuwen dezelfde inlog. Daarom altijd uitgaan
+   * van wat er nu is bewaard, nooit van iets uit het geheugen, en bij een
+   * weigering nooit de andere apps uitloggen.
+   */
+  access(bad) {
+    const run = () => this.refresh(bad);
+    return this.locks ? this.locks.request('showfriend-' + this.name, run) : run();
+  }
+
+  async refresh(bad) {
+    const ok = (s) => ({ token: s.access_token, user: s.user.id });
+    const s = this.session();
+    if (!s) return { error: 'login' };
+    // Net zelf vernieuwd: ook goed als de klok van deze laptop verkeerd staat.
+    const fresh = this.fresh?.token === s.access_token && Date.now() - this.fresh.at < 40 * 60_000;
+    if (s.access_token !== bad && (fresh || s.expires_at * 1000 - Date.now() > 60_000)) return ok(s);
+    let res, data = null;
+    try { res = await this.post('/token?grant_type=refresh_token', { refresh_token: s.refresh_token }); } catch { return { error: 'offline' }; }
+    try { data = this.whole(await res.json()); } catch { /* geen leesbaar antwoord */ }
+    if (res.ok && data) {
+      const now = this.session();
+      // Intussen uitgelogd, of door een andere app vernieuwd: dat gaat voor.
+      if (!now) return { error: 'login' };
+      if (now.refresh_token !== s.refresh_token) return ok(now);
+      try { this.storage.setItem(this.name, JSON.stringify(data)); } catch { return { error: 'offline' }; }
+      this.fresh = { token: data.access_token, at: Date.now() };
+      this.tell('TOKEN_REFRESHED', data);
+      return ok(data);
+    }
+    if (res.ok || res.status >= 500 || res.status === 429) return { error: 'offline' };
+    // Geweigerd. Misschien was een andere app net iets eerder.
+    await new Promise((r) => setTimeout(r, this.pause));
+    const now = this.session();
+    return now && now.refresh_token !== s.refresh_token && now.expires_at * 1000 > Date.now() ? ok(now) : { error: 'login' };
+  }
+
   /** Geeft null als het gelukt is, anders wat er misging. */
   async signIn(email, password) {
     let res, data;
     try { res = await this.post('/token?grant_type=password', { email, password }); } catch { return 'Geen verbinding. Controleer je internet en probeer het opnieuw.'; }
     try { data = await res.json(); } catch { data = {}; }
     if (!res.ok) return MESSAGES[data.error_code] ?? (res.status === 429 ? MESSAGES.over_request_rate_limit : res.status === 400 ? MESSAGES.invalid_credentials : 'Inloggen lukt nu niet. Probeer het later opnieuw.');
-    if (!data.access_token || !data.refresh_token || !data.user?.id) return 'Inloggen lukt nu niet. Probeer het later opnieuw.';
-    const s = { ...data, expires_at: data.expires_at ?? Math.floor(Date.now() / 1000) + (data.expires_in ?? 3600) };
+    const s = this.whole(data);
+    if (!s) return 'Inloggen lukt nu niet. Probeer het later opnieuw.';
     try { this.storage.setItem(this.name, JSON.stringify(s)); } catch { return 'Je inlog kan op dit apparaat niet worden bewaard.'; }
     this.tell('SIGNED_IN', s);
     return null;

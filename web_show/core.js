@@ -170,7 +170,14 @@ function upgrade(s) {
   }
   return s;
 }
-const modern = (s) => ((s.v ?? 1) >= 2 ? s : upgrade(structuredClone(s)));
+export const modern = (s) => ((s.v ?? 1) >= 2 ? s : upgrade(structuredClone(s)));
+
+/**
+ * Loopt de klok in [mine], dan mag [next] van een ander apparaat hem niet
+ * stilzetten, behalve als daar bewust dezelfde show opnieuw is begonnen.
+ */
+export const keepsRunning = (mine, next) =>
+  running(mine) && !next.closed && !running(next) && next.begun !== mine.begun && next.ended !== mine.begun;
 
 // ---------- Bediening (gebruik binnen change) ----------
 export const act = {
@@ -334,6 +341,7 @@ export const act = {
     s.cur = first?.id ?? null;
     s.run = idle(first);
     for (const t of s.timers) if (ticks || !isTodo(t)) t.done = false;
+    if (s.begun != null) s.ended = s.begun; // zo weten andere apparaten dat dit bewust is
     s.begun = null;
     s.hist = {};
     s.stage = null;
