@@ -7,9 +7,11 @@ import '../format.dart';
 import '../invoice.dart';
 import '../invoice_export.dart';
 import '../invoice_source.dart';
+import '../moneybird.dart';
 import '../receipts.dart';
 import '../store.dart';
 import 'common.dart';
+import 'moneybird.dart';
 import 'rates.dart';
 
 /// Voorbeeldfactuur voor klussen van één opdrachtgever. Wat je hier aanpast
@@ -103,6 +105,21 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
     } catch (e) {
       if (mounted) _say('Dat is niet gelukt: $e');
     }
+  }
+
+  Future<void> _moneybird() async {
+    if (!_ready()) return;
+    if (_invoice.vatUnknown) {
+      _say('Kies eerst bij elk bonnetje het btw-tarief.');
+      return;
+    }
+    final made = await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => MoneybirdDraftScreen(invoice: _invoice, calId: _calId)));
+    if (made != true || !mounted) return;
+    // Het concept staat er: dit voorbeeld is klaar.
+    setState(() => _edited = false);
+    await Future<void>.delayed(Duration.zero); // eerst mag de pagina weer dicht
+    if (mounted) Navigator.of(context).pop();
   }
 
   Future<void> _title(InvoiceSection s) async {
@@ -384,6 +401,17 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
                       ),
                     for (final s in _invoice.all) _section(s),
                     _totals(),
+                    if (moneybird.linked) ...[
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        height: 52,
+                        child: FilledButton.icon(
+                            onPressed: _moneybird,
+                            icon: const Icon(Icons.cloud_upload_outlined,
+                                size: 20),
+                            label: const Text('Concept maken in Moneybird')),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     Wrap(spacing: 8, runSpacing: 8, children: [
                       FilledButton.icon(

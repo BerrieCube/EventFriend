@@ -31,6 +31,8 @@ jobs:
       - run: flutter test
       - run: node --test --test-force-exit
         working-directory: web_show
+      # Serverfunctie voor Moneybird, tegen een nagemaakte Moneybird.
+      - run: node --test --test-force-exit test/moneybird/moneybird.test.mjs
 
   android:
     needs: test

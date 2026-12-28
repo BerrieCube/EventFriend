@@ -21,6 +21,10 @@ class FakeSupabase {
   int reuseDetected = 0;
   bool offline = false;
 
+  /// Adres van de echte serverfunctie voor Moneybird (test/moneybird/hulp.mjs);
+  /// null = niet op de server gezet.
+  String? moneybird;
+
   /// Records die de server weigert.
   final reject = <String>{};
   Duration delay = Duration.zero;
@@ -137,6 +141,21 @@ class FakeSupabase {
       return;
     }
     await before?.call(r);
+    if (r.uri.path == '/functions/v1/moneybird' && moneybird != null) {
+      final q = await HttpClient().postUrl(Uri.parse(moneybird!));
+      for (final h in const ['authorization', 'apikey', 'content-type']) {
+        final v = r.headers.value(h);
+        if (v != null) q.headers.set(h, v);
+      }
+      await q.addStream(r);
+      final a = await q.close();
+      r.response
+        ..statusCode = a.statusCode
+        ..headers.contentType = a.headers.contentType;
+      await r.response.addStream(a);
+      await r.response.close();
+      return;
+    }
     if (delay > Duration.zero) await Future<void>.delayed(delay);
     final text = await utf8.decodeStream(r);
     final body = text.isEmpty ? null : jsonDecode(text);
@@ -258,8 +277,10 @@ class FakeSupabase {
   }
 }
 
+/// Tweede argument: adres van de serverfunctie voor Moneybird.
 Future<void> main(List<String> args) async {
   final f = FakeSupabase();
+  if (args.length > 1) f.moneybird = args[1];
   await f.start(int.parse(args.first), true);
   stdout.writeln('Nep-Supabase op poort ${args.first}');
 }
