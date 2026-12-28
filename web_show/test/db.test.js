@@ -81,3 +81,14 @@ test('link vanuit een klus: sleutel en datum gaan mee, vreemde waarden niet', ()
   assert.deepEqual(parseNew('#nieuw=X&klus=&datum=morgen'), { name: 'X', job: null, date: '' });
   assert.equal(parseNew('#nieuw=%'), null); assert.equal(parseNew('#s=x'), null);
 });
+
+test('offline: nooit bestanden van twee versies door elkaar', async () => {
+  const src = readFileSync(new URL('../offline_sw.js', import.meta.url), 'utf8'), on = {}, asked = [];
+  const store = new Map([['app.js', 'oud app'], ['net.js', 'oud net'], ['index.html', 'oud index']]), name = (r) => (typeof r === 'string' ? r : new URL(r.url).pathname.split('/').pop());
+  const self = { location: { origin: 'https://x.nl' }, addEventListener: (k, f) => { on[k] = f; }, skipWaiting() {}, clients: { claim() {} } };
+  new Function('self', 'caches', 'fetch', 'Request', src)(self, { open: async () => ({ match: async (r) => store.get(name(r)) }) }, async (r) => { asked.push(name(r)); return 'nieuw ' + name(r); }, class {});
+  const get = async (file, mode = 'cors') => { let p; on.fetch({ request: { method: 'GET', url: 'https://x.nl/show/' + file, mode }, respondWith: (x) => { p = x; } }); return p; };
+  assert.deepEqual([await get('', 'navigate'), await get('app.js'), await get('net.js?x=1')], ['oud index', 'oud app', 'oud net']);
+  assert.deepEqual(asked, []);
+  assert.equal(await get('anders.png'), 'nieuw anders.png');
+});

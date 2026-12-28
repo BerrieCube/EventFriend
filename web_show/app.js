@@ -1551,4 +1551,29 @@ if (wish === 'database' && !location.hash && !validDb(choice.get()) && choice.ge
 if (wish === 'inloggen' && !location.hash && !account.session()) loginForm(home, true);
 sync();
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('offline_sw.js').catch((e) => console.warn('Offline niet beschikbaar', e));
+// ---------- Nieuwe versie ----------
+// Een telefoon kan de crewlink dagen open hebben staan. Daarom kijkt ShowFriend
+// ook tussendoor of er een nieuwe versie is, en ververst op een rustig moment.
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker, opened = Date.now();
+  let before = !!sw.controller, newer = false, touched = 0, looked = Date.now(), reg = null;
+  const calm = () => {
+    if (document.querySelector('dialog') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return false;
+    if (Date.now() - opened < 10_000) return !room?.asks.size; // net geopend: merk je niet
+    if (!room) return true; // beginscherm
+    // De crew: niet terwijl iemand bezig is of een vinkje onderweg is. Een
+    // klok op het podium en de bediening blijven staan tot je ze zelf opent.
+    return room.role === 'crew' && !room.asks.size && Date.now() - touched > 20_000;
+  };
+  const renew = () => { if (newer && calm()) { newer = false; location.reload(); } };
+  const look = () => { if (reg && Date.now() - looked > 10 * 60_000) { looked = Date.now(); reg.update().catch(() => {}); } };
+  addEventListener('pointerdown', () => { touched = Date.now(); }, true);
+  sw.addEventListener('controllerchange', () => {
+    if (!before) { before = true; return; } // allereerste bezoek
+    newer = true; renew();
+    if (newer && room?.role === 'ctl') toast('Er is een nieuwe versie van ShowFriend.', 'Verversen', () => location.reload());
+  });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (room?.role === 'crew') touched = 0; renew(); look(); } });
+  setInterval(() => { renew(); look(); }, 15_000);
+  sw.register('offline_sw.js').then((r) => { reg = r; }).catch((e) => console.warn('Offline niet beschikbaar', e));
+}
