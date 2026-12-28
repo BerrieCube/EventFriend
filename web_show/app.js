@@ -98,6 +98,7 @@ const choice = {
 // ---------- Account ----------
 const account = new Account(standard); // van de standaardverbinding
 const META = 'showfriend.account', OPEN = 'showfriend-open-';
+const ASSIST = 'showfriend.assistent'; // gebruikt iemand hier een eigen chatbot?
 const metas = () => { try { return JSON.parse(localStorage.getItem(META)) ?? {}; } catch { return {}; } };
 const clouds = new Map();
 let openShow = null; // de show die in dit venster openstaat
@@ -136,7 +137,7 @@ const dayText = (d) => new Date(d).toLocaleDateString('nl-NL', { day: 'numeric',
 /** Andere versie van een show, als losse show ernaast. */
 async function fork(record, x, at) {
   const when = at && (new Date(at).toDateString() === new Date().toDateString() ? clockText(at) : `${dayText(at)} ${clockText(at)}`);
-  const state = adopt(newShow(), Date.now(), at ? { ...record, name: `${String(record.name).slice(0, 50)} (versie van ${when})` } : record);
+  const state = adopt(newShow(), Date.now(), { ...record, assistant: false, ...(at ? { name: `${String(record.name).slice(0, 50)} (versie van ${when})` } : {}) });
   return create(state, !x ? dbFields(choice.get()) : 'db' in x ? { db: x.db } : {}, true);
 }
 
@@ -241,20 +242,23 @@ function dbForm(after) {
 const big = (title, text, fn, main) => h('button', { type: 'button', className: 'keus' + (main ? ' main' : ''), onclick: fn }, h('b', {}, title), h('span', {}, text));
 const options = (offline, login, own) => h('div', {},
   big('Offline gebruiken', 'Op dit apparaat, met een tweede scherm. Je kunt meteen beginnen.', offline, true),
-  big('Eigen database toevoegen', 'Shows ook delen via een link, via je eigen Supabase. Je hebt alleen het adres en de openbare sleutel nodig.', own),
+  big('Eigen database toevoegen', 'Shows ook delen via een link, via je eigen Supabase. Je hebt het adres en de openbare sleutel nodig.', own),
   login && btn('Ik heb al een account', login, { cls: 'al small' }));
 
 /** Tandwiel op het beginscherm: de keuze later wijzigen. */
 function dbSettings() {
   const now = choice.get(), own = validDb(now), old = Object.values(saved.all()).some((x) => x.db === undefined), me = cloudFor().account.session();
   const use = (v, text) => { choice.set(v); d.close(); home(); toast(text); };
+  const [bot, botL] = check('Ik gebruik een eigen chatbot of assistent met deze database', localStorage.getItem(ASSIST) === '1');
+  bot.onchange = () => (bot.checked ? localStorage.setItem(ASSIST, '1') : localStorage.removeItem(ASSIST));
   const d = dialog('Database en account', h('div', {},
     me && h('div', { className: 'bar2', style: 'align-items:center' }, h('span', { style: 'overflow-wrap:anywhere' }, `Ingelogd als ${me.user.email ?? 'jezelf'}`), h('span', { className: 'spacer' }), btn('Uitloggen', () => { d.close(); logout(); })),
     h('p', {}, own ? `Je eigen database (${own.host})` : now === 'standaard' ? 'Je shows gaan via de standaardverbinding.' : 'Offline: je shows staan alleen op dit apparaat.'),
     h('p', { className: 'mut small', style: 'margin:6px 0 4px' }, 'Een andere keuze geldt voor nieuwe shows. Links die je al hebt gedeeld blijven werken.'),
     options(() => use('offline', 'Nieuwe shows blijven op dit apparaat'), !me && !own && (() => { d.close(); loginForm(home, true); }), () => { d.close(); dbForm(home); }),
     own && !me && btn('Inloggen bij deze database', () => { d.close(); loginForm(home); }, { cls: 'al small' }),
-    (old || me) && now !== 'standaard' && h('div', { style: 'margin-top:12px' }, btn(me ? 'Verbinding van je account gebruiken' : 'Terug naar de standaardverbinding', () => use('standaard', 'Standaardverbinding staat weer aan')))));
+    (old || me) && now !== 'standaard' && h('div', { style: 'margin-top:12px' }, btn(me ? 'Verbinding van je account gebruiken' : 'Terug naar de standaardverbinding', () => use('standaard', 'Standaardverbinding staat weer aan'))),
+    me && h('div', { style: 'margin-top:18px' }, botL, h('p', { className: 'mut small' }, 'Zet je dit aan, dan kies je per show, bij het tandwiel van die show, of je chatbot hem mag lezen. Standaard mag dat niet.'))));
 }
 
 /** [join]: naar je account; standaard als je bent ingelogd en niet voor offline koos. */
@@ -419,7 +423,7 @@ function accountLine(c, stray) {
   const more = [others, hidden > 0 && small(hidden === 1 ? '1 verborgen show tonen' : `${hidden} verborgen shows tonen`, () => { c.unhide(); sync(); })];
   if (c.status === 'login') return line('off', 'Log opnieuw in om bij te werken. Je shows staan veilig op dit apparaat.', small('Inloggen', () => loginForm(home)), more);
   if (c.status === 'soort' || c.status === 'tabel') {
-    return line('off', 'Je database kan nog geen shows bewaren. Ze blijven zolang op dit apparaat.', h('a', { href: new URL('../database/', base()).href, target: '_blank', rel: 'noopener', style: 'color:var(--amber)' }, 'Zo werk je hem bij'), small('Opnieuw proberen', () => sync()), more);
+    return line('off', 'Je database kan nog geen shows bewaren. Ze blijven zolang op dit apparaat.', h('a', { href: new URL('../database/#bijwerken', base()).href, target: '_blank', rel: 'noopener', style: 'color:var(--amber)' }, 'Zo werk je hem bij'), small('Opnieuw proberen', () => sync()), more);
   }
   if (c.status === 'offline' || !navigator.onLine) return line('off', 'Ingelogd, maar geen verbinding. Bijwerken volgt vanzelf.', more);
   return line('on', !c.pulled || c.waiting ? 'Ingelogd · bijwerken…' : 'Ingelogd · alles bijgewerkt', more);
@@ -463,7 +467,7 @@ function home() {
       where && h('span', { className: 'where ' + where[1] }, where[0]),
       x.gone ? btn('Toch bewaren', () => { c?.revive(id); sync(); home(); }, { cls: 'small' }) : c && !x.acc && btn('Naar mijn account', () => toAccount(id), { cls: 'small' }),
       btn('', async () => {
-        const n = change(x.state, Date.now(), (s) => { act.restart(s); s.name += ' (kopie)'; });
+        const n = change(x.state, Date.now(), (s) => { act.restart(s); s.name += ' (kopie)'; s.assist = false; });
         await create(n, 'db' in x ? { db: x.db } : {}, !!x.acc); home(); toast('Kopie gemaakt');
       }, { ic: 'copy', cls: 'ic', title: `Kopie maken van ${x.state.name}` }),
       btn('', () => deleteShow(id, x), { ic: 'trash', cls: 'ic', title: `${x.state.name} verwijderen` }));
@@ -1002,17 +1006,19 @@ function control(id) {
   function settings() {
     const err = h('p', { className: 'err small', role: 'alert' }), n = h('input', { value: s.name, maxLength: 80 }), b = h('input', { type: 'time', value: s.begin }),
       warn = h('input', { value: durText(s.warn) }), crit = h('input', { value: durText(s.crit) }), day = h('input', { type: 'date', value: s.date ?? '' }),
+      [assist, assistL] = check('Mijn chatbot mag deze show lezen', s.assist === true), bot = s.assist === true || (rec.acc && localStorage.getItem(ASSIST) === '1'),
       big = pick((s.v ?? 1) >= 2 ? s.big : 'hm', [['hm', '14:30 (zonder seconden)'], ['hms', '14:30:05 (met seconden)']]),
       corner = pick(s.clock === true ? 'hm' : s.clock || '', [['', 'Niet tonen'], ['hm', '14:30'], ['hms', '14:30:05']]);
     const save = () => {
       const w = parseDur(warn.value), k = parseDur(crit.value);
       if (w == null || k == null) { err.textContent = 'Vul tijden in als 2 of 0:30.'; return; }
-      apply((c) => { c.name = n.value.trim() || c.name; c.begin = b.value; c.date = day.value; c.warn = w; c.crit = k; c.big = big.value; c.clock = corner.value; });
+      apply((c) => { c.name = n.value.trim() || c.name; c.begin = b.value; c.date = day.value; c.assist = assist.checked; c.warn = w; c.crit = k; c.big = big.value; c.clock = corner.value; });
       d.close();
     };
     const d = dialog('Instellingen van de show', h('form', { onsubmit: (e) => { e.preventDefault(); save(); } }, field('Naam', n), h('div', { className: 'two' }, field('Datum (mag leeg)', day), field('Geplande begintijd', b)),
       field('Knop "Huidige tijd" toont (per timer aan te passen)', big), field('Kleine klok in de hoek', corner),
-      h('div', { className: 'two' }, field('Oranje vanaf (min:sec)', warn), field('Rood vanaf (min:sec)', crit)), err, h('button', { type: 'submit', hidden: true })),
+      h('div', { className: 'two' }, field('Oranje vanaf (min:sec)', warn), field('Rood vanaf (min:sec)', crit)),
+      bot && h('div', {}, assistL, h('p', { className: 'mut small', style: 'margin:-6px 0 10px' }, 'Dit is een afspraak met je chatbot, geen slot. Mag hij lezen, dan gaan namen, tijden en notities uit dit draaiboek naar de diensten die je chatbot gebruikt.')), err, h('button', { type: 'submit', hidden: true })),
     (close) => [btn('Annuleren', close), btn('Opslaan', save, { cls: 'main' })]);
     d.dataset.form = '1';
   }

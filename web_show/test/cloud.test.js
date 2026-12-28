@@ -47,6 +47,14 @@ test('opbouw: heen en terug zonder verlies, met leesbare tijden', () => {
   assert.equal(printOf(turned), printOf(r));
 });
 
+test('chatbot mag alleen lezen als het aanstaat', () => {
+  assert.equal(toRecord(newShow()).assistant, false);
+  assert.equal(toRecord({ ...newShow(), assist: true }).assistant, true);
+  for (const v of ['ja', 1, null, undefined]) assert.equal(fromRecord({ assistant: v }).assist, false);
+  assert.equal(fromRecord({ assistant: true }).assist, true);
+  assert.notEqual(printOf(toRecord(newShow())), printOf({ ...toRecord(newShow()), assistant: true }), 'wijziging gaat naar het account');
+});
+
 test('vreemde gegevens maken een show nooit stuk, onbekende velden blijven', () => {
   for (const d of [{}, { rows: 'x', sections: 5 }, { rows: [null, { id: 'a b' }, { id: 'ok', type: 'timer', title: 7, start: '99:99', app: { mode: 'x', ms: -5, pin: 'nee' } }, { id: 'ok' }], app: null, begin: 'straks' }]) {
     const s = adopt(newShow(), T0, d);

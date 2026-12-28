@@ -13,7 +13,7 @@ import { change, clockText, COLORS, isDone, isTodo, modern, newShow, newTimer, p
 
 // ---------- Opbouw, versie 1 ----------
 const MODES = ['down', 'up', 'until', 'clock', 'todo'], TIME = /^([01]\d|2[0-3]):[0-5]\d$/, DATE = /^\d{4}-\d{2}-\d{2}$/;
-const KNOWN = ['v', 'name', 'date', 'jobKey', 'begin', 'sections', 'rows', 'messages', 'app'];
+const KNOWN = ['v', 'name', 'date', 'jobKey', 'assistant', 'begin', 'sections', 'rows', 'messages', 'app'];
 const text = (v, n) => (typeof v === 'string' ? v.slice(0, n) : ''), time = (v) => (TIME.test(v ?? '') ? v : '');
 const ms = (v, or) => (Number.isFinite(v) && v >= 0 ? v : or), list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
 const id = (v) => typeof v === 'string' && /^[\w-]{1,40}$/.test(v);
@@ -24,7 +24,9 @@ const lean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != 
 export function toRecord(show) {
   const s = modern(show), planned = plan(s, Date.now()).planned;
   return {
-    ...s.more, v: 1, name: s.name, date: s.date || null, jobKey: s.jobKey || null, begin: s.begin || null,
+    ...s.more, v: 1, name: s.name, date: s.date || null, jobKey: s.jobKey || null,
+    // Mag een eigen chatbot of assistent dit lezen? Een afspraak, geen slot.
+    assistant: s.assist === true, begin: s.begin || null,
     sections: s.secs.map((x) => ({ id: x.id, name: x.name, color: x.color })),
     rows: s.timers.map((t) => {
       const p = planned[t.id], todo = isTodo(t), length = t.mode === 'down' || t.mode === 'up';
@@ -46,7 +48,7 @@ export function fromRecord(d) {
   const secs = list(d.sections).filter((x) => id(x.id)).slice(0, 100).map((x, i) => ({ id: x.id, name: text(x.name, 60) || 'Onderdeel', color: /^#[\da-f]{6}$/i.test(x.color) ? x.color : COLORS[i % COLORS.length] }));
   const known = new Set(secs.map((x) => x.id)), seen = new Set(), app = d.app ?? {};
   return {
-    v: 2, name: text(d.name, 80) || 'Show', date: DATE.test(d.date ?? '') ? d.date : '', jobKey: typeof d.jobKey === 'string' ? d.jobKey.slice(0, 300) : null, begin: time(d.begin), secs,
+    v: 2, name: text(d.name, 80) || 'Show', date: DATE.test(d.date ?? '') ? d.date : '', jobKey: typeof d.jobKey === 'string' ? d.jobKey.slice(0, 300) : null, assist: d.assistant === true, begin: time(d.begin), secs,
     timers: list(d.rows).filter((r) => id(r.id) && !seen.has(r.id) && seen.add(r.id)).slice(0, 300).map((r) => {
       const a = r.app ?? {}, todo = r.type === 'punt', w = a.was;
       const t = newTimer({
