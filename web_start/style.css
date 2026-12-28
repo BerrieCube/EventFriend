@@ -95,7 +95,8 @@ footer{position:relative;background:#10151f;border-top:1px solid var(--line);mar
 code{font:.92em ui-monospace,Menlo,Consolas,monospace;background:#0f1522;border-radius:6px;padding:2px 6px;overflow-wrap:anywhere}
 .let{margin-top:8px;padding:14px 18px;border-radius:14px;background:#3a1d1a;color:#ffd9d1}
 .let code{background:#24100e}
-.gids .deel{margin-top:clamp(44px,7vw,76px)}
+.gids .deel{margin-top:clamp(44px,7vw,76px)}.gids .deel+.deel{margin-top:0}
+.deel .smal+.stappen{margin-top:18px}.deel .stappen+.mut{margin-top:14px}
 .gids .twee{gap:30px 56px}
 
 /* keuzevenster */
