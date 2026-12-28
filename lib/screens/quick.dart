@@ -64,6 +64,23 @@ mixin QuickNotes<T extends StatefulWidget> on State<T> {
     // Bovenop wat er al openstaat; dat blijft eronder zoals het was.
     unawaited(editNote(context,
         checklist: action == 'checklist', camera: action == 'photo'));
+    if (action != 'photo') unawaited(_keyboard());
+  }
+
+  /// Bij een koude start negeert Android de eerste vraag om het toetsenbord,
+  /// omdat het venster dan nog opengaat. Daarom even opnieuw vragen, tot het er
+  /// één keer heeft gestaan.
+  Future<void> _keyboard() async {
+    for (final ms in const [400, 400, 700, 1000]) {
+      await Future<void>.delayed(Duration(milliseconds: ms));
+      if (!mounted || View.of(context).viewInsets.bottom > 0) return;
+      // Al gesloten, of er staat iets anders open.
+      if (ModalRoute.of(context)?.isCurrent ?? true) return;
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        continue;
+      }
+      await SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+    }
   }
 }
 
