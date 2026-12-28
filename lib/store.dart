@@ -157,6 +157,15 @@ class Note {
   bool archived; // in het archief (niet in het hoofdoverzicht)
   DateTime? trashed; // in de prullenbak sinds (na 7 dagen definitief weg)
 
+  /// Kleur (zie note_color.dart). null = nooit gekozen; dan ontbreekt het veld.
+  /// [noColor] = bewust weggehaald. Dat verschil is nodig omdat oudere
+  /// app-versies en assistenten een onbekend veld kunnen weglaten: dat telt
+  /// niet als weghalen.
+  String? color;
+  static const noColor = 'none';
+
+  void setColor(String? c) => color = c ?? (color == null ? null : noColor);
+
   Note(
       {required this.id,
       required this.text,
@@ -173,6 +182,7 @@ class Note {
       double? order,
       this.archived = false,
       this.trashed,
+      this.color,
       this.space = 'work'})
       : tags = tags ?? [],
         order = order ?? -created.millisecondsSinceEpoch.toDouble();
@@ -201,6 +211,7 @@ class Note {
         'archived': archived,
         'trashed': trashed?.toIso8601String(),
         'space': space,
+        if (color != null) 'color': color,
       };
 
   factory Note.fromMap(Map<String, dynamic> m) => Note(
@@ -221,6 +232,7 @@ class Note {
         order: m['order'] == null ? null : _num(m['order']),
         archived: m['archived'] == true,
         trashed: _date(m['trashed']),
+        color: m['color'] is String ? m['color'] as String : null,
         space: m['jobKey'] != null
             ? 'jobs'
             : _space(m['space']),
@@ -1364,6 +1376,7 @@ class Store extends ChangeNotifier {
   /// Bewaart geïmporteerde notities (bestaande met dezelfde id worden bijgewerkt).
   Future<void> importNote(Note n, List<Uint8List> images) async {
     final had = noteImages(n.id).length;
+    n.color ??= note(n.id)?.color;
     await _put('note', n.id, n.toMap());
     for (var i = had; i < images.length; i++) {
       final p = Photo(
@@ -1958,7 +1971,18 @@ class Store extends ChangeNotifier {
       }
       if (!hasMedia('doc', id)) return;
     }
-    if (kind == 'note') await _keepVersion(id, m, remote: true);
+    if (kind == 'note') {
+      await _keepVersion(id, m, remote: true);
+      final color = (box.get(id) as Map?)?['color'];
+      if (m['color'] == null && color != null) {
+        // De kleur is weggelaten door een oudere app-versie of een assistent:
+        // houden, en ook weer op de server zetten.
+        final put = box.put(id, m); // zo kent de server hem nu
+        final marked = _markDirty('note', id);
+        await Future.wait([put, marked, box.put(id, {...m, 'color': color})]);
+        return;
+      }
+    }
     await box.put(id, m);
   }
 
@@ -2054,6 +2078,10 @@ class Store extends ChangeNotifier {
       // Klus uit een agenda: staat alleen op het apparaat, niet in je account.
       await _jobs.put(id, data);
       return true;
+    }
+    if (kind == 'note' && data['color'] == null && cur?['color'] != null) {
+      // De kopie is van vóór de kleur: ook echt terug naar geen kleur.
+      data = {...data, 'color': Note.noColor};
     }
     await _put(kind, id, data);
     return true;

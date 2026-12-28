@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:eventfriend/main.dart' show HomeShell;
 import 'package:eventfriend/main_notes.dart' show NoteFriendHome;
 import 'package:eventfriend/screens/common.dart' show tabBack;
+import 'package:eventfriend/note_color.dart';
 import 'package:eventfriend/screens/notes.dart';
 import 'package:eventfriend/store.dart';
 import 'package:eventfriend/theme.dart';
@@ -289,7 +290,12 @@ void main() {
       await t.longPress(find.text('Notitie 0'));
       await settle(t);
       expect(t.takeException(), isNull);
-      for (final tip in ['Klaar', 'Vastzetten / losmaken', 'Verwijderen']) {
+      for (final tip in [
+        'Klaar',
+        'Vastzetten / losmaken',
+        'Kleur',
+        'Verwijderen'
+      ]) {
         expect(action(tip), findsOneWidget, reason: tip);
         final r = t.getRect(find.byTooltip(tip));
         expect(r.left >= 0 && r.right <= size.width, isTrue, reason: tip);
@@ -319,4 +325,72 @@ void main() {
       await stop(t);
     });
   }
+
+  Color? cardColor(WidgetTester t, String title) => t
+      .widget<Material>(find
+          .descendant(
+              of: find
+                  .ancestor(of: find.text(title), matching: find.byType(NoteCard))
+                  .first,
+              matching: find.byType(Material))
+          .first)
+      .color;
+
+  for (final MapEntry(key: name, value: size) in sizes.entries) {
+    testWidgets('$name: twee notities tegelijk een kleur, en weer weg',
+        (t) async {
+      await start(t, size);
+      final plain = cardColor(t, 'Notitie 0');
+      await t.longPress(find.text('Notitie 0'));
+      await settle(t);
+      await t.tap(find.text('Notitie 1'));
+      await settle(t);
+      await t.tap(action('Kleur'));
+      await settle(t);
+      expect(find.text('Kleur voor 2 notities'), findsOneWidget);
+      await t.tap(find.byTooltip('Blauw'));
+      await settle(t);
+      expect(store.note('n0')!.color, 'blue');
+      expect(store.note('n1')!.color, 'blue');
+      expect(store.note('n2')!.toMap().containsKey('color'), isFalse);
+      expect(cardColor(t, 'Notitie 0'), noteColorOf('blue')!.background);
+      expect(cardColor(t, 'Notitie 2'), plain);
+      expect(find.byTooltip('Klaar'), findsNothing);
+
+      // Ook in de lijstweergave.
+      await t.tap(find.byTooltip('Lijstweergave'));
+      await settle(t);
+      expect(cardColor(t, 'Notitie 1'), noteColorOf('blue')!.background);
+
+      await t.longPress(find.text('Notitie 0'));
+      await settle(t);
+      await t.tap(action('Kleur'));
+      await settle(t);
+      await t.tap(find.byTooltip('Geen kleur'));
+      await settle(t);
+      expect(cardColor(t, 'Notitie 0'), plain);
+      expect(cardColor(t, 'Notitie 1'), noteColorOf('blue')!.background);
+      await stop(t);
+    });
+  }
+
+  testWidgets('kleur kiezen in de notitie', (t) async {
+    await start(t, const Size(400, 800));
+    await t.tap(find.text('Notitie 0'));
+    await settle(t);
+    await t.tap(find.byTooltip('Meer'));
+    await settle(t);
+    await t.tap(find.byTooltip('Groen'));
+    await settle(t);
+    Navigator.of(t.element(find.byTooltip('Groen'))).pop();
+    await settle(t);
+    final green = noteColorOf('green')!.background;
+    expect(t.widgetList<Scaffold>(find.byType(Scaffold)).last.backgroundColor,
+        green);
+    await t.tap(find.byTooltip('Opslaan en sluiten'));
+    await settle(t);
+    expect(store.note('n0')!.color, 'green');
+    expect(cardColor(t, 'Notitie 0'), green);
+    await stop(t);
+  });
 }
