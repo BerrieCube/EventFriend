@@ -37,6 +37,9 @@ def lees(pad):
 def controle(bestanden):
     for naam, inhoud in bestanden.items():
         for patroon in VERBODEN:
+            # Naamsvermelding van gebruikte bouwstenen hoort erin, met adres.
+            if naam.endswith('/LICENSE') and rb'@' in patroon:
+                continue
             if re.search(patroon, inhoud):
                 stop(f'{naam} bevat mogelijk iets persoonlijks of geheims ({patroon.decode()})')
     manifest = next((v for k, v in bestanden.items() if k.endswith('companion/manifest.json')), None)
@@ -59,6 +62,8 @@ if sys.argv[1] == '--controle':
     bestanden, leden = lees(pad)
     if controle(bestanden) != versie:
         stop('de versie in het pakket is anders dan in adressen.js')
+    if not any(m.isdir() for m in leden):
+        stop('de map-regels ontbreken; Companion weigert het pakket dan')
     if any(m.uname or m.gname or m.uid or m.gid for m in leden):
         stop('er staat nog een gebruikersnaam in het pakket')
     print(f'Companion-module {versie} staat klaar')
@@ -67,6 +72,13 @@ else:
     versie = controle(bestanden)
     uit = io.BytesIO()
     with gzip.GzipFile(filename='', mode='wb', fileobj=uit, mtime=0) as z, tarfile.open(fileobj=z, mode='w', format=tarfile.USTAR_FORMAT) as t:
+        # Companion leidt de hoofdmap af uit de map-regels; zonder die regels
+        # meldt hij "missing manifest".
+        mappen = {'/'.join(n.split('/')[:i]) for n in bestanden for i in range(1, n.count('/') + 1)}
+        for naam in sorted(mappen):
+            info = tarfile.TarInfo(naam)
+            info.type, info.mode = tarfile.DIRTYPE, 0o755
+            t.addfile(info)
         for naam in sorted(bestanden):
             info = tarfile.TarInfo(naam)
             info.size, info.mode = len(bestanden[naam]), 0o644
