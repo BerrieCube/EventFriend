@@ -236,7 +236,7 @@ class _RatesFormState extends State<_RatesForm> {
         _choice<bool>(
             'Gratis reistijd geldt voor',
             _perRide,
-            const {false: 'Heen en terug samen', true: 'Elke rit apart'},
+            const {true: 'Elke rit apart', false: 'Heen en terug samen'},
             s.travelPerRide,
             (v) => _perRide = v),
         _field('km', 'Kilometer', _empty(s.km),
