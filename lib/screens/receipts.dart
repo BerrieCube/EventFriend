@@ -8,7 +8,8 @@ import '../store.dart';
 import 'common.dart';
 import 'media.dart';
 
-/// Bonnetjes op de klus-pagina, onder de kilometers en onkosten.
+/// Bonnetjes op de klus-pagina, onder de kilometers en onkosten. De knop
+/// om er een toe te voegen staat naast het kopje daarboven.
 class ReceiptsSection extends StatelessWidget {
   final Job job;
   const ReceiptsSection({super.key, required this.job});
@@ -33,12 +34,6 @@ class ReceiptsSection extends StatelessWidget {
             ),
           ),
         ),
-      const SizedBox(height: 4),
-      TextButton.icon(
-        onPressed: () => addReceipt(context, job),
-        icon: const Icon(Icons.receipt_long_outlined, size: 18),
-        label: const Text('Bonnetje toevoegen'),
-      ),
     ]);
   }
 }

@@ -302,7 +302,11 @@ class JobDetailScreen extends StatelessWidget {
             style: const TextStyle(color: muted)),
       for (final d in docs) DocTile(doc: d, siblings: docs),
       if (!personal) ...[
-        const SectionTitle('Kilometers en onkosten'),
+        SectionTitle('Kilometers en onkosten',
+            trailing: TextButton.icon(
+                onPressed: () => addReceipt(context, job),
+                icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                label: const Text('Bonnetje'))),
         ExpensesCard(job: job),
         ReceiptsSection(job: job),
       ],
