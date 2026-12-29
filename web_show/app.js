@@ -5,7 +5,7 @@ import { Account } from './account.js';
 import { live as standard } from './config.js';
 import { dbFields, isSecret, liveFor, mayUse, packDb, parseHost, parseNew, parseOpen, readChoice, unpackDb, validDb } from './db.js';
 import { build, combine, FIELDS, findHeader, guessColumns, guessPair, hm, overview, parseCsv, readFile, sections, suggestPoints } from './import.js';
-import { crewSecret, Live, newKeys, packKeys, Room, unpackKeys } from './net.js';
+import { crewSecret, Live, newKeys, packKeys, Room, unpackKeys, usable } from './net.js';
 import { qrSvg } from './qr.js';
 
 // ---------- Hulpjes ----------
@@ -622,7 +622,7 @@ function control(id) {
     else if (mine === x.base && Date.now() - c.pulled < 120_000) saved.set(id, { pend: ours });
   }
   room = new Room({
-    id, role: 'ctl', keys: rec.keys, master: rec.master, offset: rec.offset ?? 0, live: liveFor(rec, standard), packet: rec.packet,
+    id, role: 'ctl', keys: rec.keys, master: rec.master, offset: rec.offset ?? 0, live: liveFor(rec, standard), packet: usable(rec.packet, rec.state),
     onState(state, packet) {
       if (state.closed) { saved.remove(id); leave(); return problem('Deze show is op een ander apparaat van nieuwe links voorzien. Open de nieuwe bedienlink.'); }
       keepOurs(state);
@@ -1408,6 +1408,12 @@ async function share(id, rec) {
 }
 
 // ---------- Kijkschermen ----------
+/** Waarom een vinkje niet is verwerkt. */
+const LOST = {
+  alone: 'Niet aangekomen: de bediening antwoordt niet. Staat de show daar open, kijk dan of dat apparaat internet heeft.',
+  refused: 'De bediening is bereikt, maar heeft je vinkje niet verwerkt. Herlaad deze pagina en probeer het opnieuw.',
+  late: 'Niet aangekomen, er was te lang geen verbinding. Vink het opnieuw af.',
+};
 function watch(id, role, secret, rec) {
   if (!/^[\w-]{22}$/.test(id) || (secret != null && !/^[\w-]{22}$/.test(secret))) return problem('Deze link klopt niet. Vraag om een nieuwe.');
   const key = 'showfriend.kijk.' + id;
@@ -1429,7 +1435,7 @@ function watch(id, role, secret, rec) {
     },
     onChange: () => link(),
     onLost(row, why) {
-      toast(why === 'alone' ? 'Niet aangekomen. De show staat niet open bij de bediening.' : 'Niet aangekomen, er was te lang geen verbinding. Vink het opnieuw af.');
+      toast(LOST[why], 'Sluiten', () => {});
       if (s) view.state(s);
     },
   });

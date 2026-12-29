@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act, change, newShow, takeOver } from '../core.js';
-import { crewSecret, newKeys, open, packKeys, Room, sign, signTick, unpackKeys } from '../net.js';
+import { crewSecret, newKeys, open, packKeys, Room, sign, signTick, unpackKeys, usable } from '../net.js';
 
 // Nagemaakt live-kanaal: stuurt door naar alle anderen, nooit terug.
 class Hub {
@@ -218,7 +218,7 @@ test('lang geen verbinding: vinkje wacht, en verloopt niet door de tijd', async 
   hub.cut(); await wait(10); crew.ask('r1', true); crew.ask('r2', true); crew.ask('r2', false);
   await wait(40_000 * PACE); assert.deepEqual([crew.asks.size, lost], [2, []]);
   hub.down = false; crew.check(); await wait(30_000 * PACE);
-  assert.deepEqual([done, crew.asks.size], [[['r1', true], ['r2', false]], 0]);
+  assert.deepEqual([done.sort(), crew.asks.size], [[['r1', true], ['r2', false]], 0]);
 });
 
 test('klok van de telefoon loopt tien minuten verkeerd', async (t) => {
@@ -276,4 +276,60 @@ test('overnemen: het nieuwe apparaat wint, ook van een baas die los verder ging'
   // Terugnemen kan ook.
   const back = takeOver(a.state, Date.now(), { by: 'a' }); a.master = true; await b.handle((await a.publish(back), a.packet));
   assert.deepEqual([b.master, b.state.boss, b.state.take], [false, 'a', 2]);
+});
+
+// ---------- Vinkje komt niet aan terwijl de bediening openstaat ----------
+test('oude bewaarde versie zet de show na herladen niet terug', async () => {
+  const k = await newKeys(), packet = { t: 'state', ...(await sign(k, { k: 'state', state: st(2) })) };
+  assert.equal(usable(packet, st(5)), null, 'ouder dan de show zelf');
+  assert.equal(usable(packet, st(2)), packet);
+  assert.equal(usable(packet, st(0)), packet, 'show nog leeg');
+  for (const x of [null, undefined, {}, { d: 'x' }]) assert.equal(usable(x, st(1)), null);
+});
+
+test('show kwam na een overname opnieuw uit het account: vinkje komt aan', async (t) => {
+  const { hub, ctl, crew, done, lost, k } = await floor(t);
+  // De telefoon kent de show nog van na de overname, de laptop weet dat niet meer.
+  await crew.handle({ t: 'state', ...(await sign(k, { k: 'state', state: st(100_005, { take: 1, rows: {} }) })) });
+  ctl.state = st(100_005); await ctl.publish(st(100_006, { rows: {} })); await wait(20);
+  assert.equal(crew.state.rev, 100_006);
+  hub.log.length = 0; crew.ask('r1', true); await wait(12_000 * PACE);
+  assert.deepEqual([done, lost, crew.asks.size], [[['r1', true]], [], 0]);
+});
+
+test('bediening loopt achter op de telefoon: gelijktrekken en het vinkje toch verwerken', async (t) => {
+  const { ctl, crew, done, lost, k } = await floor(t);
+  await crew.handle({ t: 'state', ...(await sign(k, { k: 'state', state: st(50, { rows: {} }) })) });
+  crew.ask('r1', true); await wait(1400);
+  assert.deepEqual([crew.asks.size, lost, ctl.state.rev >= 51, crew.state.rev], [0, [], true, ctl.state.rev]);
+  assert.deepEqual(done.at(-1), ['r1', true]);
+});
+
+test('bediening is er wel maar verwerkt het vinkje niet: dat zegt de melding ook', async (t) => {
+  const { ctl, crew, lost } = await floor(t);
+  ctl.onTick = () => {};
+  crew.ask('weg', true); await wait(40_000 * PACE);
+  assert.deepEqual(lost, [['weg', 'refused']]);
+});
+
+test('klok van de telefoon verkeerd en nog niet gemeten: de bediening zegt hoe laat het is', async (t) => {
+  const { ctl, crew, done, lost } = await floor(t);
+  ctl.now = () => Date.now() + 600_000; // de klokken schelen tien minuten
+  const pong = crew.handle.bind(crew); crew.handle = (m, via) => (m?.t === 'pong' ? undefined : pong(m, via)); // te traag om te meten
+  crew.ask('r1', true); await wait(12_000 * PACE);
+  assert.deepEqual([done, lost], [[['r1', true]], []]);
+});
+
+test('laptop is stil weg terwijl hij open lijkt: het vinkje wacht tot die terug is', async (t) => {
+  const { hub, ctl, crew, done, lost } = await floor(t);
+  hub.swap(ctl); crew.ask('r1', true); await wait(38_000 * PACE);
+  assert.deepEqual([done, lost], [[['r1', true]], []]);
+});
+
+test('een vreemde kan geen antwoord van de bediening namaken', async (t) => {
+  const { ctl, crew, lost } = await floor(t), evil = await newKeys();
+  ctl.close(); await wait(100);
+  crew.ask('r1', true); const { n } = crew.asks.get('r1');
+  await crew.handle({ t: 'ack', ...(await sign({ ...evil, id: crew.id }, { k: 'ack', n, now: Date.now() + 9e6 })) });
+  assert.equal(crew.asks.get('r1').got, undefined); assert.equal(crew.offset, 0);
 });

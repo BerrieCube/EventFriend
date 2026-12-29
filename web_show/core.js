@@ -111,6 +111,9 @@ export function settle(s, now) {
   return c;
 }
 
+/** Zoveel springt het versienummer bij een overname. */
+const TAKE = 100_000;
+
 /** Alle bediening loopt hierlangs: een nieuwe versie van de show. */
 export function change(s, now, fn) {
   const c = upgrade(structuredClone(s));
@@ -123,6 +126,7 @@ export function change(s, now, fn) {
     c.run = idle(first);
   }
   c.rev = s.rev + 1;
+  if (takeOf(c)) c.take = takeOf(c);
   c.log = [...(s.log ?? []), newId().slice(0, 6)].slice(-100);
   return c;
 }
@@ -513,9 +517,10 @@ function tone(s, left) {
 // ---------- Noodkopie: verder op een ander apparaat ----------
 /**
  * Hoe vaak is de bediening overgenomen? Een hoger getal wint altijd, ook van een
- * apparaat dat intussen los verder ging.
+ * apparaat dat intussen los verder ging. Een show die opnieuw uit het account
+ * komt, kent het getal niet meer; het is dan af te lezen aan het versienummer.
  */
-export const takeOf = (s) => s?.take ?? 0;
+export const takeOf = (s) => Math.max(s?.take ?? 0, Math.floor((s?.rev ?? 0) / TAKE));
 /** Liep de show uit de noodkopie [live] verder dan de stand [mine] van hier? */
 export const ahead = (mine, live) => live?.begun != null && takeOf(live) >= takeOf(mine) && !!live.log?.length && !mine.log?.includes(live.log.at(-1));
 
@@ -534,6 +539,6 @@ export function takeOver(base, now, { by, shift = 0, restart = false, rev = 0 })
   }
   const s = change(c, now, (x) => { if (restart) act.restart(x); x.take = takeOf(base) + 1; x.boss = by; });
   // Ruime sprong, zodat ook schermen met een oudere ShowFriend volgen.
-  s.rev = Math.max(base.rev, rev) + 100_000;
+  s.rev = Math.max(base.rev, rev) + TAKE;
   return s;
 }
