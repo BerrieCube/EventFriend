@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../format.dart';
 import '../route.dart';
 import '../store.dart';
+import '../travel.dart';
 import 'common.dart';
 import 'places.dart';
 
@@ -41,6 +42,12 @@ Future<void> editExpenses(BuildContext context, Job job) async {
       TextEditingController(text: m.parking == 0 ? '' : nf(m.parking, 2));
   final costs = TextEditingController(text: m.costs == 0 ? '' : nf(m.costs, 2));
   final note = TextEditingController(text: m.costNote);
+  final first = store.travelFor(job);
+  final travel =
+      TextEditingController(text: first == null ? '' : '${first.minutes}');
+  final travelBefore = travel.text;
+  Travel? found; // net berekend
+  final hasPlace = job.location.trim().isNotEmpty;
   var invoiced = m.invoiced != null;
   var busy = false;
   String? msg, error;
@@ -79,10 +86,14 @@ Future<void> editExpenses(BuildContext context, Job job) async {
           }
           if (!c.mounted) return;
           if (from != null && to != null) {
-            final one = await roadDistanceKm(from, to);
+            final r = await findRoute(from, to), one = r.km;
+            if (!c.mounted) return;
             place = to;
+            final t = found = Travel((r.seconds / 60).round(), one);
             km.text = nf(one * 2, 0);
-            msg = 'Heen ${nf(one, 1)} km + terug = ${nf(one * 2, 0)} km';
+            travel.text = '${t.minutes}';
+            msg = 'Heen ${nf(one, 1)} km + terug = ${nf(one * 2, 0)} km. '
+                'Enkele reis ${t.text}, zonder files.';
           }
         } catch (e) {
           msg = e.toString().replaceFirst('Exception: ', '');
@@ -101,8 +112,38 @@ Future<void> editExpenses(BuildContext context, Job job) async {
               decoration: const InputDecoration(
                   labelText: 'Kilometers (heen en terug)', suffixText: 'km'),
             ),
+            const SizedBox(height: 12),
+            if (!hasPlace)
+              const Text(
+                  'Deze klus heeft geen locatie. Daardoor kan de app geen '
+                  'reistijd bewaren. Op de voorbeeldfactuur kun je hem wel als '
+                  'regel toevoegen.',
+                  style: TextStyle(color: muted))
+            else if (store.homeAddress.isEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                    onPressed: () async {
+                      await askHomeAddress(c);
+                      if (c.mounted) setS(() {});
+                    },
+                    icon: const Icon(Icons.home_outlined, size: 18),
+                    label: const Text('Vul je thuisadres in voor reistijd')),
+              )
+            else
+              TextField(
+                controller: travel,
+                keyboardType: TextInputType.datetime,
+                decoration: const InputDecoration(
+                    labelText: 'Reistijd enkele reis',
+                    suffixText: 'min',
+                    helperMaxLines: 3,
+                    helperText:
+                        'Geldt voor alle klussen op deze locatie, op dit '
+                        'apparaat. Ook je vertrektijd gebruikt dit.'),
+              ),
             const SizedBox(height: 6),
-            Align(
+            if (hasPlace) Align(
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
                 onPressed: busy ? null : calc,
@@ -185,10 +226,16 @@ Future<void> editExpenses(BuildContext context, Job job) async {
               onPressed: () => Navigator.pop(c),
               child: const Text('Annuleren')),
           FilledButton(
-            onPressed: () {
+            onPressed: busy ? null : () async {
               final values = [km, parking, costs].map((c) => parseAmount(c.text));
               if (values.contains(null)) {
                 setS(() => error = 'Vul gewone getallen in, bijvoorbeeld 12,50.');
+                return;
+              }
+              final time = travel.text.trim(), minutes = parseTravel(time);
+              if (time.isNotEmpty && minutes == null) {
+                setS(() => error =
+                    'Vul de reistijd in minuten in, bijvoorbeeld 75 of 1:15.');
                 return;
               }
               final v = values.cast<double>().toList();
@@ -199,8 +246,19 @@ Future<void> editExpenses(BuildContext context, Job job) async {
               if (invoiced != (m.invoiced != null)) {
                 m.invoiced = invoiced ? DateTime.now() : null;
               }
-              store.saveMeta(m);
-              Navigator.pop(c);
+              busy = true; // niet twee keer
+              await store.saveMeta(m);
+              if (found case final t?) await store.setTravel(job, t);
+              if (time.isEmpty) {
+                if (travelBefore.isNotEmpty || found != null) {
+                  await store.clearTravel(job);
+                }
+              } else if (minutes == found?.minutes) {
+                await store.setOwnTravel(job, null); // de berekende telt
+              } else if (time != travelBefore || found != null) {
+                await store.setOwnTravel(job, minutes);
+              }
+              if (c.mounted) Navigator.pop(c);
             },
             child: const Text('Opslaan'),
           ),

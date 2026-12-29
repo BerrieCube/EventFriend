@@ -945,10 +945,49 @@ class Store extends ChangeNotifier {
         : '${a.lat},${a.lon}>${b.lat},${b.lon}';
   }
 
-  Travel? travelFor(Job j) {
-    if (j.location.isEmpty) return null;
-    final v = (_sync.get('travel') as Map?)?[_travelKey(j)];
-    return v is Map ? Travel(_num(v['min']).round(), _num(v['km'])) : null;
+  /// Zelf ingevuld staat onder de tekst van thuis en de locatie, opgezocht
+  /// onder de punten op de kaart. Zo kan opzoeken nooit iets overschrijven, en
+  /// hoeft de plek op de kaart niet bekend te zijn.
+  String _ownTravelKey(Job j) => 'zelf ${homeAddress.trim().toLowerCase()}'
+      '>${j.location.trim().toLowerCase()}';
+
+  Travel? _travel(String key, {bool own = false}) {
+    final v = (_sync.get('travel') as Map?)?[key];
+    return v is Map
+        ? Travel(_num(v['min']).round(), _num(v['km']), own: own)
+        : null;
+  }
+
+  /// Reistijd naar een klus: zelf ingevuld gaat voor.
+  Travel? travelFor(Job j) => j.location.trim().isEmpty
+      ? null
+      : _travel(_ownTravelKey(j), own: true) ?? foundTravelFor(j);
+
+  /// Alleen wat is opgezocht.
+  Travel? foundTravelFor(Job j) =>
+      j.location.trim().isEmpty ? null : _travel(_travelKey(j));
+
+  /// Zelf ingevulde reistijd (enkele reis) voor alle klussen op deze locatie.
+  /// null = weer de opgezochte.
+  Future<void> setOwnTravel(Job j, int? minutes) async {
+    if (j.location.trim().isEmpty || homeAddress.trim().isEmpty) return;
+    final all = {...?(_sync.get('travel') as Map?)}..remove(_ownTravelKey(j));
+    if (minutes != null) {
+      all[_ownTravelKey(j)] = {
+        'min': minutes,
+        'km': foundTravelFor(j)?.km ?? 0
+      };
+    }
+    await _sync.put('travel', all);
+    notifyListeners();
+  }
+
+  /// Reistijd leeggemaakt: ook de opgezochte vergeten.
+  Future<void> clearTravel(Job j) async {
+    await _sync.put('travel', {...?(_sync.get('travel') as Map?)}
+      ..remove(_ownTravelKey(j))
+      ..remove(_travelKey(j)));
+    notifyListeners();
   }
 
   Future<void> setTravel(Job j, Travel t) async {

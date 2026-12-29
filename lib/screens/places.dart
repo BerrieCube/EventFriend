@@ -57,7 +57,7 @@ class _PlaceDialogState extends State<_PlaceDialog> {
     List<Place>? r;
     String? msg;
     try {
-      r = await searchPlaces(q);
+      r = await findPlaces(q);
       if (r.isEmpty) {
         msg = 'Niets gevonden. Probeer de naam met de plaats erbij, of plak '
             'het adres uit Google Maps.';

@@ -1,4 +1,5 @@
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
@@ -10,7 +11,9 @@ import '../invoice_source.dart';
 import '../moneybird.dart';
 import '../receipts.dart';
 import '../store.dart';
+import '../travel.dart';
 import 'common.dart';
+import 'expenses.dart';
 import 'moneybird.dart';
 import 'rates.dart';
 
@@ -28,6 +31,50 @@ class InvoiceScreen extends StatefulWidget {
 class _InvoiceScreenState extends State<InvoiceScreen> {
   late Invoice _invoice = invoiceFor(widget.client, widget.jobs);
   bool _edited = false;
+  bool _filling = false;
+  String? _filled; // wat er vanzelf is ingevuld
+
+  @override
+  void initState() {
+    super.initState();
+    if (store.autoTravel && store.homeAddress.isNotEmpty) _fill();
+  }
+
+  /// Lege kilometers en onbekende reistijd vanzelf laten invullen.
+  Future<void> _fill() async {
+    _filling = true;
+    var n = (km: 0, travel: 0);
+    try {
+      n = await fillTravel(widget.jobs).timeout(const Duration(seconds: 60));
+    } catch (_) {
+      // Te traag of geen internet: bij de klus staat wat er ontbreekt.
+    }
+    if (!mounted) return;
+    setState(() => _filling = false);
+    if (n.km == 0 && n.travel == 0) return;
+    final what = [
+      if (n.km > 0) 'kilometers bij ${count(n.km, 'klus', 'klussen')}',
+      if (n.travel > 0) 'reistijd bij ${count(n.travel, 'klus', 'klussen')}',
+    ].join(' en ');
+    setState(() => _filled = 'Vanzelf ingevuld: $what. Kijk het even na.'
+        '${_edited ? ' Tik rechtsboven op opnieuw berekenen om het mee te nemen.' : ''}');
+    if (!_edited) await _rebuild(ask: false);
+  }
+
+  /// Kilometers en reistijd van een klus invullen, en dan opnieuw rekenen.
+  Future<void> _travel(Job job) async {
+    List<Object?> now() => [
+          store.meta(job.key).toMap().toString(),
+          for (final j in widget.jobs) ...[
+            store.kmFor(j),
+            store.travelFor(j)?.minutes
+          ],
+        ];
+    final before = now();
+    await editExpenses(context, job);
+    if (!mounted || listEquals(before, now())) return;
+    await _rebuild(ask: _edited);
+  }
 
   void _change(VoidCallback f) => setState(() {
         f();
@@ -67,6 +114,10 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
 
   /// Een onvolledig voorbeeld delen geeft een te laag totaal: eerst afmaken.
   bool _ready() {
+    if (_filling) {
+      _say('Kilometers en reistijd worden nog opgezocht. Even geduld.');
+      return false;
+    }
     if (_invoice.lines.isEmpty) {
       _say('Er staan geen regels op dit voorbeeld.');
       return false;
@@ -234,6 +285,39 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
     );
   }
 
+  /// Waarom kilometers of reistijd ontbreken, met de kortste weg erheen.
+  Widget _missing(InvoiceSection s) {
+    final job = widget.jobs.where((j) => j.key == s.job.key).firstOrNull;
+    if (job == null) return const SizedBox.shrink();
+    final place = job.location.trim();
+    final why = place.isEmpty
+        ? 'Deze klus heeft geen locatie, dus de app kan niets opzoeken.'
+            '${s.travelMissing ? ' Reistijd kun je hieronder als regel toevoegen.' : ''}'
+        : placeUnsure(job)
+            ? 'De app weet niet zeker welke plek "$place" is.'
+            : null;
+    final what = [
+      if (s.kmMissing) 'kilometers',
+      if (s.travelMissing && place.isNotEmpty) 'reistijd',
+    ].join(' en ');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(36, 0, 14, 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (why != null)
+          Text(why, style: const TextStyle(color: muted, fontSize: 13)),
+        if (what.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: OutlinedButton.icon(
+                onPressed: _filling ? null : () => _travel(job),
+                icon: const Icon(Icons.directions_car_outlined, size: 18),
+                label: Text(
+                    '${what[0].toUpperCase()}${what.substring(1)} invullen')),
+          ),
+      ]),
+    );
+  }
+
   Widget _section(InvoiceSection s) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Card(
@@ -275,7 +359,10 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
                     ].join(' · '),
                     style: const TextStyle(color: muted, fontSize: 13)),
               ),
-              for (final n in s.notes)
+              for (final n in [
+                ...s.notes,
+                if (s.kmMissing) 'Er zijn geen kilometers ingevuld.',
+              ])
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 4, 14, 2),
                   child: Row(
@@ -288,6 +375,7 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
                             child: Text(n, style: const TextStyle(fontSize: 13))),
                       ]),
                 ),
+              if (s.kmMissing || s.travelMissing) _missing(s),
               for (final l in s.lines) _lineTile(s, l),
               Padding(
                 padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
@@ -374,6 +462,25 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
                         'regel om hem aan te passen.',
                         style: TextStyle(color: muted)),
                     const SizedBox(height: 12),
+                    if (_filling)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 12),
+                        child: Row(children: [
+                          SizedBox(
+                              width: 16,
+                              height: 16,
+                              child:
+                                  CircularProgressIndicator(strokeWidth: 2)),
+                          SizedBox(width: 10),
+                          Expanded(
+                              child: Text('Kilometers en reistijd opzoeken…')),
+                        ]),
+                      )
+                    else if (_filled != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(_filled!),
+                      ),
                     if (_noRates)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 12),

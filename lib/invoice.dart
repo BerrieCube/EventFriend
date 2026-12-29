@@ -168,6 +168,9 @@ class InvoiceSection {
   /// Waar de uren vandaan komen, en wat je even moet nakijken.
   final String source;
   final List<String> notes;
+
+  /// Er is een tarief voor, maar het aantal is niet bekend.
+  bool kmMissing = false, travelMissing = false;
   bool included = true;
 
   InvoiceSection(this.job, this.lines, this.source, this.notes)
@@ -277,6 +280,7 @@ String _hours(int minutes) {
 
 InvoiceSection invoiceSection(InvoiceJob job, Rates r) {
   final lines = <InvoiceLine>[], notes = <String>[];
+  var travelMissing = false;
   final plan = plannedDays(job.start, job.end);
   final List<int> days;
   final String source;
@@ -348,6 +352,7 @@ InvoiceSection invoiceSection(InvoiceJob job, Rates r) {
     if (one == null) {
       if (r.travel != null) {
         notes.add('De reistijd is niet bekend en telt niet mee.');
+        travelMissing = true;
       }
     } else {
       final paid = r.travelPerRide
@@ -377,6 +382,7 @@ InvoiceSection invoiceSection(InvoiceJob job, Rates r) {
         price: r.km,
         vat: r.vat));
   }
+  final kmMissing = job.km == 0 && (r.km ?? 0) != 0;
   if (days.length > 1 &&
       lines.any((l) => l.kind == LineKind.km || l.kind == LineKind.travel)) {
     notes.add('Kilometers en reistijd zijn voor één keer heen en terug.');
@@ -392,7 +398,9 @@ InvoiceSection invoiceSection(InvoiceJob job, Rates r) {
         vatUnknown: !known,
         receipt: c.receipt));
   }
-  return InvoiceSection(job, lines, source, notes);
+  return InvoiceSection(job, lines, source, notes)
+    ..kmMissing = kmMissing
+    ..travelMissing = travelMissing;
 }
 
 Invoice buildInvoice(String client, List<(InvoiceJob, Rates)> jobs) {
