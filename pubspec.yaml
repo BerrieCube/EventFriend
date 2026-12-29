@@ -33,6 +33,8 @@ dependencies:
   timezone: ^0.11.2
   archive: ^4.0.0
   crypto: ^3.0.6
+  # Sleutelpaar voor een teruggezette show (lib/shows.dart).
+  pointycastle: ^4.0.0
   # Vaste versie: achtergrondsynchronisatie (lib/background.dart).
   workmanager: 0.10.10
 

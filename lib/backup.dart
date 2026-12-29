@@ -16,7 +16,9 @@ const _format = 1;
 String backupName(DateTime t) =>
     '$appName ${t.year}-${two(t.month)}-${two(t.day)} ${two(t.hour)}${two(t.minute)}.zip';
 
-Future<Uint8List> createBackup() async {
+/// [shows]: de draaiboeken uit het account (zie shows.dart), of null als die
+/// niet op te halen waren.
+Future<Uint8List> createBackup({Map<String, dynamic>? shows}) async {
   await store.ensureMedia();
   final zip = Archive();
   final data = utf8.encode(const JsonEncoder.withIndent(' ').convert({
@@ -25,6 +27,8 @@ Future<Uint8List> createBackup() async {
     'version': appVersion,
     'created': DateTime.now().toUtc().toIso8601String(),
     'records': store.backupRecords(),
+    // Apart, zodat een oudere app ze gewoon overslaat.
+    if (shows != null) 'shows': shows,
   }));
   zip.add(ArchiveFile.bytes('gegevens.json', data));
   for (final key in store.mediaKeys.toList()) {
@@ -44,8 +48,11 @@ class Backup {
   final DateTime? created;
   final String app;
   final Map<String, Map<String, dynamic>> records;
+
+  /// Draaiboeken van ShowFriend; null = zitten niet in deze kopie.
+  final Map<String, Map<String, dynamic>>? shows;
   final Archive _files;
-  Backup._(this.created, this.app, this.records, this._files);
+  Backup._(this.created, this.app, this.records, this.shows, this._files);
 
   int get total => records.values.fold(0, (s, m) => s + m.length);
 
@@ -68,8 +75,16 @@ class Backup {
       for (final e in (m['records'] as Map).entries)
         '${e.key}': Map<String, dynamic>.from(e.value as Map)
     };
+    final s = m['shows'];
+    final shows = s is! Map
+        ? null
+        : {
+            for (final e in s.entries)
+              if (e.value is Map)
+                '${e.key}': Map<String, dynamic>.from(e.value as Map)
+          };
     return Backup._(DateTime.tryParse('${m['created']}')?.toLocal(),
-        '${m['app']}', records, zip);
+        '${m['app']}', records, shows, zip);
   }
 
   Uint8List? _file(String kind, String id) {

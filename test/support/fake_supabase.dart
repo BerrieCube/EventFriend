@@ -14,6 +14,9 @@ class FakeSupabase {
   /// "kind|id" -> rij
   final records = <String, Map<String, dynamic>>{};
   final log = <String>[];
+
+  /// Welke kolommen er zijn opgevraagd, per soort.
+  final selects = <String>[];
   int refreshes = 0;
   int tokenSeconds = 3600;
 
@@ -95,6 +98,21 @@ class FakeSupabase {
     // Kopie via JSON, zoals over het netwerk.
     return records['$kind|$id'] =
         jsonDecode(jsonEncode(row)) as Map<String, dynamic>;
+  }
+
+  /// Alleen de gevraagde kolommen, ook 'naam:data->a->b'.
+  Map<String, dynamic> _columns(Map<String, dynamic> row, String select) {
+    if (select == '*') return row;
+    final out = <String, dynamic>{};
+    for (final c in select.split(',')) {
+      final path = c.split(':').last.split('->');
+      dynamic v = row;
+      for (final p in path) {
+        v = v is Map ? v[p] : null;
+      }
+      out[c.contains(':') ? c.split(':').first : path.last] = v;
+    }
+    return out;
   }
 
   Map<String, dynamic> session() {
@@ -237,6 +255,7 @@ class FakeSupabase {
         final op = v.substring(0, dot), arg = v.substring(dot + 1);
         final cell = '${row[k]}';
         final ok = switch (op) {
+          'is' => cell == arg,
           'eq' => k.endsWith('_at')
               ? DateTime.parse(cell).isAtSameMomentAs(DateTime.parse(arg))
               : cell == arg,
@@ -254,10 +273,18 @@ class FakeSupabase {
 
     switch (r.method) {
       case 'GET':
+        final byId = (q['order'] ?? '').startsWith('id');
         final rows = records.values.where(match).toList()
-          ..sort((a, b) => DateTime.parse(a['server_updated_at'])
-              .compareTo(DateTime.parse(b['server_updated_at'])));
-        return send(rows.take(int.parse(q['limit'] ?? '1000')).toList());
+          ..sort((a, b) => byId
+              ? (a['id'] as String).compareTo(b['id'])
+              : DateTime.parse(a['server_updated_at'])
+                  .compareTo(DateTime.parse(b['server_updated_at'])));
+        selects.add('${q['kind']} ${q['select']}');
+        return send(rows
+            .skip(int.parse(q['offset'] ?? '0'))
+            .take(int.parse(q['limit'] ?? '1000'))
+            .map((row) => _columns(row, q['select'] ?? '*'))
+            .toList());
       case 'POST':
         if (reject.contains(body['id'])) {
           return send({'code': '23514', 'message': 'geweigerd'}, 400);
@@ -265,8 +292,9 @@ class FakeSupabase {
         if (records.containsKey('${body['kind']}|${body['id']}')) {
           return send({'code': '23505', 'message': 'duplicate key'}, 409);
         }
-        _write(body['kind'], body['id'], body);
-        return send(null, 201);
+        final row = _write(body['kind'], body['id'], body);
+        final back = (r.headers.value('prefer') ?? '').contains('representation');
+        return send(back ? [row] : null, 201);
       case 'PATCH':
         final rows = [
           for (final row in records.values.where(match).toList())
