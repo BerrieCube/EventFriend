@@ -67,6 +67,7 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
           store.meta(job.key).toMap().toString(),
           for (final j in widget.jobs) ...[
             store.kmFor(j),
+            store.zeroKm(j.key),
             store.travelFor(j)?.minutes
           ],
         ];

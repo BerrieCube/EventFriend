@@ -113,6 +113,7 @@ class InvoiceJob {
   final List<(DateTime, DateTime, int)> worked;
   final double km;
   final int? travelMinutes; // enkele reis
+  final bool zeroKm; // bewust 0, niet vergeten
   final List<CostItem> costs;
   const InvoiceJob(
       {required this.key,
@@ -122,6 +123,7 @@ class InvoiceJob {
       required this.end,
       this.worked = const [],
       this.km = 0,
+      this.zeroKm = false,
       this.travelMinutes,
       this.costs = const []});
 }
@@ -382,7 +384,7 @@ InvoiceSection invoiceSection(InvoiceJob job, Rates r) {
         price: r.km,
         vat: r.vat));
   }
-  final kmMissing = job.km == 0 && (r.km ?? 0) != 0;
+  final kmMissing = job.km == 0 && !job.zeroKm && (r.km ?? 0) != 0;
   if (days.length > 1 &&
       lines.any((l) => l.kind == LineKind.km || l.kind == LineKind.travel)) {
     notes.add('Kilometers en reistijd zijn voor één keer heen en terug.');

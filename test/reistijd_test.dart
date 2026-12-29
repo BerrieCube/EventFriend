@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:eventfriend/backup.dart';
 import 'package:eventfriend/invoice.dart';
 import 'package:eventfriend/invoice_source.dart';
 import 'package:eventfriend/route.dart';
@@ -172,6 +173,68 @@ void main() {
     });
   });
 
+  group('in het account', () {
+    setUp(open);
+    tearDown(close);
+
+    test('één instelling per locatie, zonder leesbaar adres', () async {
+      final a = await add('1', 'Zaal Een'), b = await add('2', 'Zaal  Twee');
+      await store.setOwnTravel(a, 40);
+      await store.setOwnTravel(b, 0);
+      final keys = store.prefKeys('reistijd_');
+      expect(keys, hasLength(2));
+      expect(keys, everyElement(matches(RegExp(r'^reistijd_[0-9a-f]{24}$'))));
+      expect(keys.map((k) => store.localRecord('setting', k)),
+          unorderedEquals([{'v': 40}, {'v': 0}]));
+      expect(store.dirty.keys, containsAll(keys.map((k) => 'setting|$k')));
+      // Opgezocht blijft op het apparaat.
+      final before = store.dirty.length;
+      await lookupTravel(a);
+      expect(store.dirty.length, before);
+      // Niets veranderd: niets versturen.
+      await store.settlePushed('setting|${keys.first}',
+          store.dirty['setting|${keys.first}']!, store.localRecord('setting', keys.first));
+      final waiting = store.dirty.length;
+      await store.setOwnTravel(a, 40);
+      await store.setOwnTravel(b, 0);
+      expect(store.dirty.length, waiting);
+    });
+
+    test('mee in de reservekopie', () async {
+      final a = await add('1', 'Zaal Een');
+      await store.setOwnTravel(a, 40);
+      await store.setZeroKm(a.key, true);
+      final b = Backup.read(await createBackup());
+      await store.wipe();
+      await b.restore(overwrite: false);
+      expect([store.travelFor(a)!.minutes, store.zeroKm(a.key)], [40, true]);
+    });
+
+    test('bewust 0: niets invullen, niets melden, gaat voor de uren', () async {
+      final a = await add('1', 'Zaal Een'), b = await add('2', 'Zaal Twee', 1);
+      await store.saveEntry(TimeEntry(
+          id: 'u', start: start, end: start, km: 30, jobKey: a.key));
+      expect(store.kmFor(a), 30);
+      await store.setZeroKm(a.key, true);
+      await store.setZeroKm(b.key, true);
+      expect(await fillTravel([a, b]), (km: 0, travel: 2));
+      expect([store.kmFor(a), store.kmFor(b)], [0, 0]);
+      for (final s in invoiceFor('X', [a, b]).all) {
+        expect(s.kmMissing, isFalse);
+        expect(s.lines.where((l) => l.kind == LineKind.km), isEmpty);
+      }
+      expect(store.localRecord('setting', 'km0_${a.key}'), {'v': true});
+      // Een oudere app of een ander apparaat vult een getal in: dat telt.
+      await store.saveMeta(JobMeta(id: a.key, km: 12));
+      expect([store.zeroKm(a.key), store.kmFor(a)], [false, 12]);
+      await store.deleteJob(b.key);
+      expect(store.prefKeys('km0_${b.key}'), isEmpty);
+      final before = store.dirty.length;
+      await store.setZeroKm('manual|onbekend', false);
+      expect(store.dirty.length, before);
+    });
+  });
+
   group('schermen', () {
     Future<void> settle(WidgetTester t) async {
       for (var i = 0; i < 8; i++) {
@@ -262,6 +325,43 @@ void main() {
       await t.enterText(field(time), '');
       await save(t);
       expect(store.travelFor(j), isNull);
+      await stop(t);
+    });
+
+    testWidgets('venster: 0 is bewust 0, leeg is onbekend', (t) async {
+      late Job j;
+      await t.runAsync(() async {
+        await open(auto: false);
+        j = await add('1', 'Zaal Een');
+        await store.saveEntry(TimeEntry(
+            id: 'u', start: start, end: start, km: 30, jobKey: j.key));
+      });
+      await dialog(t, j);
+      expect(find.text('Geen kilometers? Vul dan 0 in.'), findsOneWidget);
+      await t.enterText(field(kmLabel), '0');
+      await t.pump();
+      expect(find.textContaining('Bewust 0'), findsOneWidget);
+      expect(find.textContaining('30 km bij je uren tellen ook niet'),
+          findsOneWidget);
+      await save(t);
+      expect([store.zeroKm(j.key), store.kmFor(j)], [true, 0]);
+      await t.tap(find.text('open'));
+      await settle(t);
+      expect(text(t, kmLabel), '0');
+      expect(find.textContaining('Bewust 0'), findsOneWidget);
+      await t.enterText(field(kmLabel), '');
+      await save(t);
+      expect([store.zeroKm(j.key), store.kmFor(j)], [false, 30]);
+      expect(store.prefKeys('km0_'), isEmpty);
+      await t.tap(find.text('open'));
+      await settle(t);
+      await t.enterText(field(kmLabel), '0');
+      await save(t);
+      await t.tap(find.text('open'));
+      await settle(t);
+      await t.enterText(field(kmLabel), '55');
+      await save(t);
+      expect([store.prefKeys('km0_'), store.kmFor(j)], [[], 55]);
       await stop(t);
     });
 

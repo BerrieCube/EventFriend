@@ -18,6 +18,7 @@ class ExpensesCard extends StatelessWidget {
     final km = store.kmFor(job);
     final lines = [
       if (km > 0) '${kmText(km)} km',
+      if (store.zeroKm(job.key)) 'Bewust 0 km',
       for (final (name, amount) in c.lines) '$name ${euro(amount)}',
       if (c.lines.length > 1) 'samen ${euro(c.total)}',
     ];
@@ -37,7 +38,13 @@ class ExpensesCard extends StatelessWidget {
 
 Future<void> editExpenses(BuildContext context, Job job) async {
   final m = store.meta(job.key);
-  final km = TextEditingController(text: m.km == 0 ? '' : kmText(m.km));
+  final km = TextEditingController(
+      text: m.km > 0
+          ? kmText(m.km)
+          : store.zeroKm(job.key)
+              ? '0'
+              : '');
+  bool zero() => km.text.trim().isNotEmpty && parseAmount(km.text) == 0;
   final parking =
       TextEditingController(text: m.parking == 0 ? '' : nf(m.parking, 2));
   final costs = TextEditingController(text: m.costs == 0 ? '' : nf(m.costs, 2));
@@ -109,8 +116,15 @@ Future<void> editExpenses(BuildContext context, Job job) async {
               controller: km,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                  labelText: 'Kilometers (heen en terug)', suffixText: 'km'),
+              onChanged: (_) => setS(() {}),
+              decoration: InputDecoration(
+                  labelText: 'Kilometers (heen en terug)',
+                  suffixText: 'km',
+                  helperMaxLines: 3,
+                  helperText: zero()
+                      ? 'Bewust 0: er tellen geen kilometers mee, en de app '
+                          'vult hier niets in.'
+                      : 'Geen kilometers? Vul dan 0 in.'),
             ),
             const SizedBox(height: 12),
             if (!hasPlace)
@@ -139,8 +153,8 @@ Future<void> editExpenses(BuildContext context, Job job) async {
                     suffixText: 'min',
                     helperMaxLines: 3,
                     helperText:
-                        'Geldt voor alle klussen op deze locatie, op dit '
-                        'apparaat. Ook je vertrektijd gebruikt dit.'),
+                        'Geldt voor alle klussen op deze locatie. Ook je '
+                        'vertrektijd gebruikt dit.'),
               ),
             const SizedBox(height: 6),
             if (hasPlace) Align(
@@ -172,7 +186,14 @@ Future<void> editExpenses(BuildContext context, Job job) async {
                 subtitle: const Text('Klopt dit niet? Tik om te wijzigen'),
                 onTap: busy ? null : () => calc(choose: true),
               ),
-            if (hoursKm > 0)
+            if (hoursKm > 0 && zero())
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                    'De ${kmText(hoursKm)} km bij je uren tellen ook niet mee.',
+                    style: const TextStyle(color: muted)),
+              )
+            else if (hoursKm > 0)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
@@ -247,6 +268,7 @@ Future<void> editExpenses(BuildContext context, Job job) async {
                 m.invoiced = invoiced ? DateTime.now() : null;
               }
               busy = true; // niet twee keer
+              await store.setZeroKm(job.key, zero());
               await store.saveMeta(m);
               if (found case final t?) await store.setTravel(job, t);
               if (time.isEmpty) {

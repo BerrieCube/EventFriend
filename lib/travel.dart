@@ -86,7 +86,7 @@ Future<({int km, int travel})> fillTravel(List<Job> jobs) async {
         j.location.trim().isNotEmpty &&
         !store.isInvoiced(j) &&
         !store.isPersonal(j);
-    bool noKm() => store.kmFor(j) == 0;
+    bool noKm() => store.kmFor(j) == 0 && !store.zeroKm(j.key);
     if (!open() || !(noKm() || store.travelFor(j) == null)) continue;
     var t = store.foundTravelFor(j);
     if (t == null) {
