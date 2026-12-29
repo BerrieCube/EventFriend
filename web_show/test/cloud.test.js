@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Account } from '../account.js';
-import { adopt, Cloud, fromRecord, printOf, toRecord } from '../cloud.js';
+import { adopt, Cloud, follow, fromRecord, printOf, toRecord } from '../cloud.js';
 import { act, ahead, change, diverged, newSec, newShow, newTimer, newTodo, plan, remaining, running, takeOf, takeOver } from '../core.js';
 import { newKeys, Room } from '../net.js';
 import { Fake } from './hulp/server.mjs';
@@ -359,4 +359,24 @@ test('overname blijft bekend als de show opnieuw uit het account komt', async ()
   a.edit(id, add('B')); a.store.set(id, { state: takeOver(a.shows[id].state, a.time, { by: 'a' }) }); a.edit(id, add('C')); await a.sync();
   const b = device(s); await b.login(); await b.sync();
   assert.equal(takeOf(b.shows[id].state), 1);
+});
+
+test('open venster merkt dat een ander venster de show naar het account zette', async () => {
+  const s = new Fake(), a = device(s), id = await a.make(show('A')), rec = follow(a.store.get(id), () => a.store.get(id));
+  assert.equal(rec.acc, undefined);
+  await a.login(); a.cloud.join(id);
+  assert.equal(rec.acc, a.cloud.acc);
+  assert.equal({ ...rec }.acc, a.cloud.acc);
+});
+
+test('wijzigingen die eerder zijn blijven liggen, gaan alsnog naar het account', async () => {
+  const s = new Fake(), a = device(s); await a.login();
+  const id = await a.make(show('A')); await a.sync();
+  const later = () => a.store.set(id, { state: change(a.shows[id].state, a.time, add('B')) }); // zonder dirty, zoals 0.1.35 deed
+  const again = () => { a.cloud.checked.clear(); return a.sync(); };
+  later(); a.store.set(id, { master: false }); await again();
+  assert.equal(s.data('show', id).data.rows.length, 1, 'meebedienen: het hoofdapparaat brengt het weg');
+  a.store.set(id, { master: true }); await again();
+  assert.deepEqual(s.data('show', id).data.rows.map((r) => r.title), ['A', 'B']);
+  assert.equal(Object.keys(a.shows).length, 1, 'geen kopie');
 });

@@ -95,6 +95,13 @@ export function adopt(s, now, record) {
   return c;
 }
 
+/**
+ * Een open show [rec] volgt of hij in het account staat, met read() als wat er nu
+ * is bewaard. Anders merkt een open venster niet dat een ander venster hem naar
+ * het account bracht, en blijven de wijzigingen van daar alleen op dit apparaat.
+ */
+export const follow = (rec, read) => Object.defineProperty(rec, 'acc', { get: () => read()?.acc, enumerable: true, configurable: true });
+
 /** Is deze show begonnen? Dan nooit vanzelf aanpassen. */
 const busy = (s) => s.begun != null || s.run?.start != null;
 
@@ -215,7 +222,11 @@ export class Cloud {
       const [r] = await this.api('GET', `select=kind,id,data,deleted,updated_at,server_updated_at&kind=eq.show&id=eq.${showId}`);
       if (!r || await this.elsewhere(showId)) continue;
       this.store.set(showId, { seen: null });
-      if (await this.receive(r, priv)) this.checked.add(showId);
+      if (!await this.receive(r, priv)) continue;
+      this.checked.add(showId);
+      // Hier nieuwer, en dit is het hoofdapparaat: dan brengt niemand anders het weg.
+      const x = this.store.get(showId);
+      if (x?.master && !x.dirty && !x.pend && !x.gone && !x.newer && printOf(toRecord(x.state)) !== x.print) this.touch(showId);
     }
   }
 

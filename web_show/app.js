@@ -1,4 +1,4 @@
-import { adopt, Cloud, printOf, toRecord } from './cloud.js';
+import { adopt, Cloud, follow, printOf, toRecord } from './cloud.js';
 import { cleanCode, Companion, PORT, showCode } from './companion.js';
 import { act, ahead, change, clocks, clockText, COLORS, cornerText, diverged, durText, face, groups, isDone, isTodo, newId, newSec, newShow, newTimer, newTodo, parseDur, plan, running, settle, takeOf, takeOver } from './core.js';
 import { Account } from './account.js';
@@ -595,6 +595,7 @@ function control(id) {
     if (!rec) cloud()?.run().then(() => { if (!location.hash && saved.get(id) && !document.querySelector('dialog')) go('s=' + id); });
     return;
   }
+  follow(rec, () => saved.get(id)); // een ander venster kan hem naar het account zetten
   awake(true);
   let s = rec.state, dragging = false;
   // Voorbereiden of Live. Een show met onderdelen begint bij Voorbereiden.
