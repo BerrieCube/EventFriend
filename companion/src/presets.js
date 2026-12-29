@@ -1,8 +1,8 @@
 // Kant-en-klare knoppen, om zo op je Stream Deck te slepen.
 export function presets(label, C, timers, messages) {
   const v = (name) => `$(${label}:${name})`, out = {};
-  const offline = { feedbackId: 'offline', options: {}, style: { bgcolor: C.grey, color: C.white } };
-  const make = (id, name, text, actions = [], { size = '18', feedbacks = [], bgcolor = C.dark } = {}) => {
+  const offline = { feedbackId: 'offline', options: {}, style: { bgcolor: C.black, color: C.dim } };
+  const make = (id, name, text, actions = [], { size = '18', feedbacks = [], bgcolor = C.black } = {}) => {
     out[id] = { type: 'simple', name, style: { text, size, color: C.white, bgcolor, show_topbar: false }, steps: [{ down: actions, up: [] }], feedbacks: [...feedbacks, offline] };
     return id;
   };

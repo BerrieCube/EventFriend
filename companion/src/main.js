@@ -3,6 +3,8 @@ import { cleanCode, newCode, PORT } from '../../web_show/companion.js';
 import { EMPTY, ShowLink } from './link.js';
 import { presets } from './presets.js';
 
+// Knoppen die als "Linked" zijn geplaatst volgen een nieuwe kleur vanzelf. Van een
+// "Copy" geeft Companion de kleuren niet door, dus die kan een script niet wijzigen.
 export const UpgradeScripts = [];
 
 const STATUS = { ok: InstanceStatus.Ok, warn: InstanceStatus.UnknownWarning, busy: InstanceStatus.Connecting, bad: InstanceStatus.BadConfig };
@@ -10,7 +12,7 @@ const NAMES = {
   time: 'Tijd op de klok', title: 'Naam van de timer', speaker: 'Spreker', next: 'Volgende timer', next_start: 'Verwachte start van de volgende', late: 'Uitloop', length: 'Ingestelde duur',
   clock: 'Huidige tijd', show: 'Naam van de show', state: 'Stand (loopt, pauze of klaar)', message: 'Bericht dat nu in beeld is', link: 'Verbinding',
 };
-const COLOR = { white: 0xffffff, black: 0x000000, green: 0x143d26, amber: 0xef9f27, red: 0xb3261e, dark: 0x1b1c1f, grey: 0x5a5a5a };
+const COLOR = { white: 0xffffff, black: 0x000000, green: 0x143d26, amber: 0xef9f27, red: 0xb3261e, dim: 0x808080 };
 const HOW = { type: 'dropdown', id: 'how', label: 'Wat doet de knop?', default: 'toggle', choices: [{ id: 'toggle', label: 'Wisselen' }, { id: 'on', label: 'Aan' }, { id: 'off', label: 'Uit' }] };
 
 export default class ShowFriend extends InstanceBase {
@@ -103,7 +105,7 @@ export default class ShowFriend extends InstanceBase {
       view: flag('Huidige tijd of zwart beeld staat aan', { bgcolor: COLOR.red, color: COLOR.white }, [{ type: 'dropdown', id: 'what', label: 'Beeld', default: 'black', choices: [{ id: 'black', label: 'Zwart beeld' }, { id: 'clock', label: 'Huidige tijd' }] }], (m, o) => m.view === o.what),
       message: flag('Bericht is in beeld', { bgcolor: COLOR.amber, color: COLOR.black }, [pick('message', 'Bericht', messages)], (m, o) => !!m.stage && m.stage === o.message),
       timer: flag('Deze timer is aan de beurt', { bgcolor: COLOR.green, color: COLOR.white }, [pick('timer', 'Timer', timers)], (m, o) => !!m.cur && m.cur === o.timer),
-      offline: { type: 'boolean', name: 'Geen verbinding met de show', defaultStyle: { bgcolor: COLOR.grey, color: COLOR.white }, options: [], callback: () => !this.show.ready },
+      offline: { type: 'boolean', name: 'Geen verbinding met de show', defaultStyle: { bgcolor: COLOR.black, color: COLOR.dim }, options: [], callback: () => !this.show.ready },
     });
     const p = presets(this.label, COLOR, timers, messages);
     this.setPresetDefinitions(p.sections, p.presets);

@@ -5,7 +5,7 @@
   "name": "ShowFriend",
   "shortname": "showfriend",
   "description": "ShowFriend bedienen: klok, timers en berichten",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "repository": "git+https://github.com/BerrieCube/EventFriend.git",
   "bugs": "https://github.com/BerrieCube/EventFriend/issues",

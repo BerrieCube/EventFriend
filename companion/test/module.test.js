@@ -175,3 +175,16 @@ test('opdrachten: alleen wat klopt', () => {
   assert.ok(command('next', [])); assert.match(newCode(), /^[A-HJ-NP-Z2-9]{8}$/); assert.equal(cleanCode(' ab-c 1'), 'ABC1'); assert.ok(PORT > 1024);
   const s = { ...newShow('X'), more: { a: 1 }, jobKey: 'k' }; assert.deepEqual(Object.keys(forCompanion(s)).filter((k) => ['more', 'jobKey', 'log', 'crew'].includes(k)), []);
 });
+
+test('knoppen zijn zwart, nooit grijs; zonder verbinding wordt alleen de tekst gedimd', async (t) => {
+  const x = await setup(t); await join(x); await until(() => Object.keys(x.c.presets).some((k) => k.startsWith('timer_')));
+  const grey = (n) => { const [r, g, b] = [n >> 16, (n >> 8) & 255, n & 255]; return n !== 0 && Math.max(r, g, b) - Math.min(r, g, b) < 12; };
+  for (const [id, p] of Object.entries(x.c.presets)) {
+    assert.equal(p.style.bgcolor, 0, id);
+    for (const f of p.feedbacks) assert.ok(!grey(f.style.bgcolor), `${id}: ${f.feedbackId}`);
+    const last = p.feedbacks.at(-1);
+    assert.deepEqual([last.feedbackId, last.style.bgcolor], ['offline', 0], 'geen verbinding gaat voor alle andere kleuren');
+    assert.notEqual(last.style.color, p.style.color, 'wel te zien dat de knop niets doet');
+  }
+  for (const [id, f] of Object.entries(x.c.feedbacks)) assert.ok(!grey(f.defaultStyle.bgcolor), id);
+});

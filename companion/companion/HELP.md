@@ -23,7 +23,9 @@ Dit doe je één keer. Daarna verbindt elke show die je op deze computer opent v
 
 Bij **Presets** staan kant-en-klare knoppen: de tijd met start en pauze, volgende, vorige, een minuut erbij of eraf, huidige tijd en zwart beeld. Onder **Uit deze show** staan je eigen berichten en timers. Die horen bij deze ene show; open je een andere, dan staan daar andere knoppen.
 
-Is er geen verbinding, dan worden de knoppen grijs en doen ze niets. Zo kan de klok niet uit elkaar lopen.
+Is er geen verbinding, dan wordt de tekst op de knoppen grijs en doen ze niets. Zo kan de klok niet uit elkaar lopen.
+
+Sinds versie 0.2.1 is de achtergrond zwart. Knoppen die je als **Linked** hebt geplaatst, veranderen vanzelf mee. Knoppen die je als **Copy** hebt geplaatst, houden hun oude kleur: sleep die opnieuw uit **Presets**.
 
 ## Voor je eigen knoppen
 
