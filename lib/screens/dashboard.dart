@@ -955,7 +955,7 @@ class _TravelLineState extends State<TravelLine> {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-                '${t.text} rijden zonder files + ${store.travelMargin} min speling',
+                '${t.text} rijden ${t.own ? '(zelf ingevuld)' : 'zonder files'} + ${store.travelMargin} min speling',
                 style: const TextStyle(color: muted, fontSize: 13)),
           ),
         ]),

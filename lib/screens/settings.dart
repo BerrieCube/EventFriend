@@ -282,7 +282,8 @@ List<Widget> _jobItems(BuildContext context) => [
             secondary: const Icon(Icons.directions_car_outlined),
             title: const Text('Vertrektijd berekenen'),
             subtitle: const Text(
-                'Zoekt vanzelf de reistijd voor klussen in de komende drie dagen. '
+                'Zoekt vanzelf de reistijd voor klussen in de komende drie dagen, en vult '
+                'lege kilometers en reistijd in als je een voorbeeldfactuur opent. '
                 'Je thuisadres en de locatie gaan dan naar de kaartdiensten.'),
             value: store.autoTravel,
             onChanged: (v) async {

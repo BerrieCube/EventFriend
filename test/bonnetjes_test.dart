@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 import 'package:eventfriend/backup.dart';
 import 'package:eventfriend/pdf_export.dart';
 import 'package:eventfriend/receipts.dart';
+import 'package:eventfriend/screens/job_detail.dart';
 import 'package:eventfriend/screens/overview.dart';
 import 'package:eventfriend/screens/receipts.dart';
 import 'package:eventfriend/store.dart';
@@ -239,7 +240,6 @@ void main() {
         await settle(t);
         final c = store.costsFor('manual|1');
         expect([c.meta.parking, c.meta.km, c.total], [parking, 80, total]);
-        expect(find.text('Bonnetje toevoegen'), findsOneWidget);
         expect(find.text('€ 7,50'), findsOneWidget);
         await stop(t);
       });
@@ -266,5 +266,46 @@ void main() {
       expect(store.costsFor('manual|1').total, 28.5);
       await stop(t);
     });
+
+    for (final personal in [false, true]) {
+      testWidgets(
+          'knop naast het kopje${personal ? ', niet bij een eigen afspraak' : ''}',
+          (t) async {
+        await t.runAsync(open);
+        await t.runAsync(() async {
+          await store.applyRemote(
+              'calendar',
+              'c',
+              CalendarSource(
+                      id: 'c', name: 'Agenda', url: '', personal: personal)
+                  .toMap());
+          await Hive.box('jobs')
+              .put('c|1', {...makeJob('c|1').toMap(), 'calId': 'c'});
+          await store.saveReceipt(
+              bon('a', 12.5, ReceiptKind.food, job: 'c|1'),
+              photo: png);
+        });
+        t.view.physicalSize = const Size(390, 1600);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.reset);
+        await t.pumpWidget(MaterialApp(
+            theme: appTheme(),
+            supportedLocales: supportedLocales,
+            localizationsDelegates: localizationsDelegates,
+            home: const JobDetailScreen(jobKey: 'c|1')));
+        await settle(t);
+        final button = find.widgetWithText(TextButton, 'Bonnetje');
+        expect(button, personal ? findsNothing : findsOneWidget);
+        expect(find.text('Bonnetje toevoegen'), findsNothing);
+        if (!personal) {
+          final head = t.getCenter(find.text('Kilometers en onkosten'));
+          expect(t.getCenter(button).dy, closeTo(head.dy, 2));
+          await t.tap(button);
+          await settle(t);
+          expect(find.text('Foto maken'), findsOneWidget);
+        }
+        await stop(t);
+      });
+    }
   });
 }

@@ -38,6 +38,7 @@ InvoiceJob invoiceJobFor(Job j) {
           (h.start, h.end!, h.worked.inMinutes)
     ],
     km: store.kmFor(j),
+    zeroKm: store.zeroKm(j.key),
     travelMinutes: store.travelFor(j)?.minutes,
     costs: [
       if (m.parking > 0) CostItem('Parkeren', toCents(m.parking)),

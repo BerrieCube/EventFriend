@@ -945,10 +945,56 @@ class Store extends ChangeNotifier {
         : '${a.lat},${a.lon}>${b.lat},${b.lon}';
   }
 
+  /// Zelf ingevulde reistijd is een instelling per locatie, en staat dus in je
+  /// account. Thuisadres en locatie staan niet leesbaar in de naam. Wat is
+  /// opgezocht blijft op dit apparaat, zodat het nooit iets kan overschrijven.
+  String _ownTravelKey(Job j) {
+    String plain(String s) => s.trim().toLowerCase().replaceAll(_spaces, ' ');
+    final h = sha256
+        .convert(utf8.encode('${plain(homeAddress)}>${plain(j.location)}'));
+    return 'reistijd_${'$h'.substring(0, 24)}';
+  }
+
+  static final _spaces = RegExp(r'\s+');
+
+  /// Reistijd naar een klus: zelf ingevuld gaat voor.
   Travel? travelFor(Job j) {
-    if (j.location.isEmpty) return null;
+    if (j.location.trim().isEmpty) return null;
+    final own = pref(_ownTravelKey(j));
+    return own is num && own >= 0
+        ? Travel(own.round(), foundTravelFor(j)?.km ?? 0, own: true)
+        : foundTravelFor(j);
+  }
+
+  /// Alleen wat is opgezocht.
+  Travel? foundTravelFor(Job j) {
+    if (j.location.trim().isEmpty) return null;
     final v = (_sync.get('travel') as Map?)?[_travelKey(j)];
     return v is Map ? Travel(_num(v['min']).round(), _num(v['km'])) : null;
+  }
+
+  /// Zelf ingevulde reistijd (enkele reis) voor alle klussen op deze locatie.
+  /// null = weer de opgezochte.
+  Future<void> setOwnTravel(Job j, int? minutes) async {
+    if (j.location.trim().isEmpty || homeAddress.trim().isEmpty) return;
+    await _setOrRemove(_ownTravelKey(j), minutes);
+  }
+
+  /// Alleen als er iets verandert: dan hoeft er ook niets naar je account.
+  Future<void> _setOrRemove(String key, Object? value) async {
+    if (value != null) {
+      if (pref(key) != value) await setPref(key, value);
+    } else if (_prefs.containsKey(key)) {
+      await removePref(key);
+    }
+  }
+
+  /// Reistijd leeggemaakt: ook de opgezochte vergeten.
+  Future<void> clearTravel(Job j) async {
+    await setOwnTravel(j, null);
+    await _sync.put('travel',
+        {...?(_sync.get('travel') as Map?)}..remove(_travelKey(j)));
+    notifyListeners();
   }
 
   Future<void> setTravel(Job j, Travel t) async {
@@ -1277,11 +1323,21 @@ class Store extends ChangeNotifier {
 
   /// Kilometers voor een klus. Wat bij de klus zelf staat telt; alleen als
   /// daar niets is ingevuld, tellen de kilometers bij de uren. Nooit allebei:
-  /// dan stond dezelfde rit dubbel in het overzicht.
+  /// dan stond dezelfde rit dubbel in het overzicht. Bewust 0 bij de klus gaat
+  /// ook voor.
   double kmFor(Job j) {
     final own = meta(j.key).km;
-    return own > 0 ? own : hoursKmFor(j);
+    return own > 0 || zeroKm(j.key) ? own : hoursKmFor(j);
   }
+
+  /// Bewust 0 kilometer ingevuld (bijvoorbeeld meegereden), in plaats van nog
+  /// niets. Een instelling per klus; een getal bij de klus gaat altijd voor,
+  /// ook als een oudere app dat invulde.
+  bool zeroKm(String jobKey) =>
+      pref('km0_$jobKey') == true && meta(jobKey).km == 0;
+
+  Future<void> setZeroKm(String jobKey, bool zero) =>
+      _setOrRemove('km0_$jobKey', zero ? true : null);
 
   double hoursKmFor(Job j) =>
       hours.where((h) => h.jobKey == j.key).fold(0.0, (s, h) => s + h.km);
@@ -1310,6 +1366,7 @@ class Store extends ChangeNotifier {
     for (final r in receiptsFor(key)) {
       await deleteReceipt(r);
     }
+    await setZeroKm(key, false);
     await _del('job', key);
   }
 

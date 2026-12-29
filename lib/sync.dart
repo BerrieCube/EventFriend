@@ -144,6 +144,9 @@ class SyncService extends ChangeNotifier {
     store.remoteIcalFetch = loggedIn ? _fetchIcal : null;
   }
 
+  /// De tabel in je account, voor wat niet op dit apparaat staat (shows).
+  SupabaseQueryBuilder get records => _db.from('records');
+
   /// Roept een eigen functie op de server aan. Bij een foutantwoord volgt een
   /// FunctionException.
   Future<Object?> callFunction(String name, Map<String, Object?> body) async =>
