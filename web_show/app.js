@@ -1412,7 +1412,8 @@ async function share(id, rec) {
 /** Waarom een vinkje niet is verwerkt. */
 const LOST = {
   alone: 'Niet aangekomen: de bediening antwoordt niet. Staat de show daar open, kijk dan of dat apparaat internet heeft.',
-  refused: 'De bediening is bereikt, maar heeft je vinkje niet verwerkt. Herlaad deze pagina en probeer het opnieuw.',
+  unsure: 'Je vinkje is niet bevestigd. Kijk of de show op de laptop openstaat en ververs ShowFriend daar. Vink het daarna opnieuw af.',
+  refused: 'Je vinkje is ontvangen, maar niet verwerkt. Herlaad deze pagina en probeer het opnieuw.',
   late: 'Niet aangekomen, er was te lang geen verbinding. Vink het opnieuw af.',
 };
 function watch(id, role, secret, rec) {

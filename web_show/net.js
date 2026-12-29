@@ -183,6 +183,7 @@ export class Live {
   close() { this.closed = true; clearTimeout(this.retry); if (this.ws) this.drop(this.ws); }
 }
 
+const tag = () => b64(crypto.getRandomValues(new Uint8Array(9)));
 const HELLO = 25_000, GONE = 70_000, ASK = 2500, ASK_MAX = 5 * 60_000;
 
 /** Is dit adres te bereiken? Alleen of er antwoord komt telt, niet welk. */
@@ -292,12 +293,14 @@ export class Room {
   /**
    * Crew: vraag de bediening om regel [row] op [done] te zetten. Blijft proberen
    * tot de app hem uit asks haalt (de stand klopt) of onLost volgt, met 'alone'
-   * (geen bediening gehoord), 'refused' (wel gehoord, maar het vinkje staat nog
-   * niet in de show) of 'late' (te lang geen verbinding). Elke poging
-   * heeft hetzelfde nummer, zodat de bediening hem maar één keer verwerkt.
+   * (geen bediening gehoord), 'unsure' (wel gehoord, maar zij bevestigde het
+   * vinkje niet), 'refused' (bevestigd, maar het staat nog niet in de show) of
+   * 'late' (te lang geen verbinding). Elke poging
+   * heeft hetzelfde nummer, zodat de bediening hem maar één keer verwerkt; alleen
+   * zonder bevestiging volgt na een tijdje een nieuw nummer.
    */
   ask(row, done) {
-    this.asks.set(row, { done, n: b64(crypto.getRandomValues(new Uint8Array(9))), since: Date.now(), sent: 0, silent: 0 });
+    this.asks.set(row, { done, n: tag(), since: Date.now(), sent: 0, silent: 0 });
     this.pump();
   }
 
@@ -315,11 +318,14 @@ export class Room {
       if (a.sent && this.linked && heard >= a.sent) a.silent++;
       if (a.silent >= patience || now - a.since > ASK_MAX * this.pace) {
         this.asks.delete(row);
-        this.onLost(row, a.silent < patience ? 'late' : there ? 'refused' : 'alone');
+        this.onLost(row, a.silent < patience ? 'late' : a.got ? 'refused' : there ? 'unsure' : 'alone');
         continue;
       }
       if (a.sent) this.live?.check();
       if (!this.linked) continue;
+      // Een laptop die nog op 0.1.35 draait, bevestigt niet en slaat een nummer dat
+      // zij al zag voorgoed over, ook als ze daarna een andere stand overnam.
+      if (!a.got && a.silent && a.silent % 4 === 0) a.n = tag();
       if (a.silent % 2) this.hello(); // is de bediening er, en is de stand hier de laatste?
       a.sent = now;
       // Ondertekenen met de tijd van nu: de bediening weigert oude vinkjes.
@@ -439,7 +445,10 @@ export class Room {
       }
       if (mine && !over && b.state.rev <= mine.rev) {
         // Twee bedieningen tegelijk op dezelfde versie: overal wint dezelfde.
-        if (b.state.rev < mine.rev || !this.packet || m.s <= this.packet.s) return;
+        // Wacht hier een vinkje, dan telt wat de bediening stuurt. Liep zij één
+        // versie achter, dan kreeg haar antwoord hetzelfde nummer als de stand hier.
+        const answer = this.role === 'crew' && this.asks.size > 0 && via !== 'saved' && m.s !== this.packet?.s;
+        if (b.state.rev < mine.rev || !this.packet || (m.s <= this.packet.s && !answer)) return;
       }
       clearTimeout(this.doubt); this.doubt = null;
       this.state = b.state;
