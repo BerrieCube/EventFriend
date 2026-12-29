@@ -198,7 +198,7 @@ class _BackupScreenState extends State<BackupScreen> {
         if (r.beside.isNotEmpty) 'Ernaast gezet: ${r.beside.join(', ')}.',
         if (r.replaced.isNotEmpty) 'Overschreven: ${r.replaced.join(', ')}.',
         if (r.refused.isNotEmpty)
-          'Toch niet overschreven, want intussen gestart of gewijzigd: '
+          'Toch niet overschreven, want intussen begonnen of gewijzigd: '
               '${r.refused.join(', ')}. De versie uit de kopie staat ernaast.',
         if (r.failed.isNotEmpty)
           'Niet gelukt: ${r.failed.join(', ')}, want ${r.reason} '
@@ -319,7 +319,7 @@ class _ShowChoiceDialogState extends State<ShowChoiceDialog> {
           ])
         else
           Text(
-              '${i.running ? 'Deze show is gestart.' : 'Deze show komt uit een nieuwere ShowFriend.'} '
+              '${i.running ? 'Deze show is begonnen.' : 'Deze show komt uit een nieuwere ShowFriend.'} '
               '${i.hasCopy ? 'Er verandert niets.' : 'Er komt alleen een kopie naast.'}'),
         if (i.hasCopy)
           const Padding(

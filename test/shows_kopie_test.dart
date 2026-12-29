@@ -202,8 +202,11 @@ void main() {
     await app.shows();
     final secret = jsonEncode(server.records['showprive|$id']);
     final item = (await compareShows(b.shows!)).single;
+    final rev = server.data('show', id)!['app']['rev'] as int;
     final r = await restoreShows(b.shows!, overwrite: {id: item});
     expect([r.replaced, r.beside], [['Voorbeeldcongres'], []]);
+    // Hoger, maar geen "overname" (honderdduizendtallen) voor ShowFriend.
+    expect(server.data('show', id)!['app']['rev'], rev + 1000);
     expect(jsonEncode(server.records['showprive|$id']), secret);
     for (final on in ['a', 'b', 'a']) {
       final shows = await app.shows(on);
@@ -281,16 +284,28 @@ void main() {
     expect([d['name'], d['assistant']], ['Voorbeeldcongres', false]);
   });
 
-  test('halverwege geen verbinding: nog eens geeft niets dubbel', () async {
-    final b = await backup();
+  // De sleutels zijn opgeslagen, het draaiboek komt [times] keer niet aan.
+  void failShow(int times) {
     server.records.clear();
     server.before = (q) async {
-      // De sleutels zijn opgeslagen, het draaiboek komt niet meer aan.
-      if (q.method == 'POST' && server.data('showprive', server.records.values.firstOrNull?['id'] ?? '') != null) {
-        server.before = null;
+      if (q.method == 'POST' && server.records.isNotEmpty && times-- > 0) {
         throw const SocketException('weg');
       }
     };
+  }
+
+  test('één keer mis: opnieuw met dezelfde sleutels', () async {
+    final b = await backup();
+    failShow(1);
+    expect((await restoreShows(b.shows!)).back, ['Voorbeeldcongres']);
+    expect(server.records.values.map((r) => r['id']).toSet(), hasLength(1));
+    expect((await app.shows('b')).values.where((s) => s['link'] == true),
+        isNotEmpty);
+  });
+
+  test('halverwege geen verbinding: nog eens geeft niets dubbel', () async {
+    final b = await backup();
+    failShow(2);
     final r = await restoreShows(b.shows!);
     expect([r.failed, r.back], [['Voorbeeldcongres'], []]);
     expect((await restoreShows(b.shows!)).back, ['Voorbeeldcongres']);

@@ -15,6 +15,7 @@ import 'package:flutter/foundation.dart';
 import 'package:pointycastle/ecc/curves/secp256r1.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
+import 'config.dart';
 import 'store.dart';
 import 'sync.dart';
 
@@ -107,7 +108,7 @@ class ShowItem {
   final Map<String, dynamic> data;
   final ShowState state;
 
-  /// De show is gestart: nooit overschrijven.
+  /// De show is begonnen: nooit overschrijven.
   final bool running;
 
   /// De versie uit de kopie staat er al naast.
@@ -174,14 +175,14 @@ class ShowsResult {
   final back = <String>[]; // was weg, met nieuwe links
   final beside = <String>[]; // kopie ernaast
   final replaced = <String>[];
-  final refused = <String>[]; // niet overschreven: intussen gestart of gewijzigd
+  final refused = <String>[]; // niet overschreven: intussen begonnen of gewijzigd
   final failed = <String>[];
   String? reason;
   int same = 0;
 }
 
 /// Zet de shows terug. Alleen wat in [overwrite] staat wordt overschreven, en
-/// ook dat niet als de show intussen is gestart of gewijzigd.
+/// ook dat niet als de show intussen is begonnen of gewijzigd.
 Future<ShowsResult> restoreShows(Map<String, Map<String, dynamic>> shows,
     {Map<String, ShowItem> overwrite = const {}}) async {
   final result = ShowsResult();
@@ -242,7 +243,7 @@ Map<String, dynamic> _withRev(Map<String, dynamic> d, int rev) => {
     };
 
 /// Overschrijft alleen het draaiboek; sleutels en links blijven zoals ze zijn.
-/// false: de show is gestart of net door een ander gewijzigd.
+/// false: de show is begonnen of net door een ander gewijzigd.
 Future<bool> _replace(ShowItem i) async {
   if (await _running(i.id)) return false;
   final row = i._row!, now = row['data'] as Map;
@@ -253,10 +254,12 @@ Future<bool> _replace(ShowItem i) async {
   final clock = DateTime.now().toUtc();
   final done = await sync.records
       .update({
-        // Ruime sprong, zodat elk apparaat deze versie als nieuwer ziet. Of een
-        // chatbot mag meelezen blijft zoals het nu staat.
+        // Ruime sprong: op een apparaat kan het nummer verder zijn dan in het
+        // account. Wel onder de 100.000, want dat betekent voor ShowFriend dat
+        // een ander apparaat de bediening overnam. Of een chatbot mag meelezen
+        // blijft zoals het nu staat.
         'data': _withRev({...i.data, 'assistant': now['assistant'] == true},
-            (rev is num ? rev.toInt() : 0) + 100000),
+            (rev is num ? rev.toInt() : 0) + 1000),
         'deleted': false,
         'updated_at': (clock.isAfter(next) ? clock : next).toIso8601String(),
       })
@@ -272,6 +275,7 @@ Future<bool> _replace(ShowItem i) async {
 /// bedienen, en zou elk apparaat er een eigen show van maken.
 Future<void> _add(Map<String, dynamic> data) async {
   final k = newShowKeys(), link = store.database;
+  final host = link == null ? null : Uri.parse(link.url).authority;
   Future<void> put(String kind, Map<String, dynamic> d) => sync.records.insert({
         'kind': kind,
         'id': k.id,
@@ -282,11 +286,21 @@ Future<void> _add(Map<String, dynamic> data) async {
   await put('showprive', {
     'v': 1,
     'keys': {'d': k.d, 'pub': k.pub},
-    'db': link == null
+    'db': host == null || host == Uri.parse(supabaseUrl).authority
         ? 'standaard'
-        : {'host': Uri.parse(link.url).authority, 'key': link.key},
+        : {'host': host, 'key': link!.key},
   });
-  await put('show', _withRev(data, 1));
+  final show = _withRev(data, 1);
+  try {
+    await put('show', show);
+  } catch (_) {
+    // Nog eens met dezelfde sleutels, anders blijven die los achter.
+    try {
+      await put('show', show);
+    } on PostgrestException catch (e) {
+      if (e.code != '23505') rethrow; // stond er toch al
+    }
+  }
 }
 
 /// Sleutelpaar zoals ShowFriend dat maakt (newKeys in web_show/net.js).
