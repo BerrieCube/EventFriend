@@ -91,6 +91,14 @@ export async function openTick(m, secret) {
   } catch { return null; }
 }
 
+/**
+ * Het bewaarde ondertekende bericht, maar alleen als het niet ouder is dan de
+ * bewaarde show [state]. Anders zou een oude versie de show terugzetten.
+ */
+export function usable(packet, state) {
+  try { return JSON.parse(packet.d).state.rev >= (state?.rev ?? 0) ? packet : null; } catch { return null; }
+}
+
 /** Kaal live-kanaal (Phoenix-protocol van Supabase Realtime). */
 export class Live {
   /** pace: tijden korter maken, alleen voor tests. */
@@ -274,7 +282,7 @@ export class Room {
     this.state = state;
     // Even niets gehoord? Dan nagaan of dit wel aankomt.
     if (this.live?.joined && Date.now() - this.live.heard > 5000 * this.pace) this.live.check(4000);
-    this.queue = this.queue.then(async () => {
+    this.queue = this.queue.catch(() => {}).then(async () => {
       this.packet = { t: 'state', ...(await sign(this.keys, { k: 'state', c: this.me, m: this.master, sent: this.now(), state })) };
       this.send(this.packet);
     });
@@ -283,7 +291,9 @@ export class Room {
 
   /**
    * Crew: vraag de bediening om regel [row] op [done] te zetten. Blijft proberen
-   * tot de app hem uit asks haalt (de stand klopt) of onLost volgt. Elke poging
+   * tot de app hem uit asks haalt (de stand klopt) of onLost volgt, met 'alone'
+   * (geen bediening gehoord), 'refused' (wel gehoord, maar het vinkje staat nog
+   * niet in de show) of 'late' (te lang geen verbinding). Elke poging
    * heeft hetzelfde nummer, zodat de bediening hem maar één keer verwerkt.
    */
   ask(row, done) {
@@ -293,19 +303,24 @@ export class Room {
 
   pump() {
     const now = Date.now(), heard = Math.max(this.live?.heard ?? 0, this.near ?? 0);
-    // Net zelf terug? Dan is de bediening misschien ook nog aan het verbinden.
-    const patience = now - (this.joinedAt ?? 0) < 40_000 * this.pace ? 12 : 4;
     for (const [row, a] of this.asks) {
+      const there = this.ctlSeen >= a.since; // sinds het afvinken nog gehoord
+      if (there && !a.there) { a.there = true; a.silent = 0; } // net terug: opnieuw de tijd geven
+      // Net zelf terug? Dan is de bediening misschien ook nog aan het verbinden.
+      // Was die er kort geleden nog, dan is haar verbinding misschien stil weg:
+      // dat merkt ze binnen een halve minuut.
+      const patience = there ? 12 : now - this.ctlSeen < GONE * this.pace ? 16 : now - (this.joinedAt ?? 0) < 40_000 * this.pace ? 12 : 4;
       // Alleen meetellen als de verbinding aantoonbaar werkte: dan luistert er
       // echt niemand. Wisselt het netwerk, dan wacht het vinkje.
       if (a.sent && this.linked && heard >= a.sent) a.silent++;
       if (a.silent >= patience || now - a.since > ASK_MAX * this.pace) {
         this.asks.delete(row);
-        this.onLost(row, a.silent >= patience ? 'alone' : 'late');
+        this.onLost(row, a.silent < patience ? 'late' : there ? 'refused' : 'alone');
         continue;
       }
       if (a.sent) this.live?.check();
       if (!this.linked) continue;
+      if (a.silent % 2) this.hello(); // is de bediening er, en is de stand hier de laatste?
       a.sent = now;
       // Ondertekenen met de tijd van nu: de bediening weigert oude vinkjes.
       signTick(this.secret, { id: this.id, n: a.n, at: this.now(), row, done: a.done }).then((m) => { if (this.asks.get(row) === a) this.send(m); });
@@ -315,8 +330,12 @@ export class Room {
   async onTickMessage(m) {
     this.secret ??= await crewSecret(this.keys);
     const b = await openTick(m, this.secret);
-    // Oud, van een andere show of al gehad (komt langs twee wegen binnen).
-    if (!b || b.id !== this.id || Math.abs(b.at - this.now()) > 120_000) return;
+    if (!b || b.id !== this.id) return;
+    // Altijd antwoorden, zodat de crew weet dat hier iemand is. Een oud vinkje
+    // telt niet; loopt alleen de klok daar verkeerd, dan helpt de tijd van hier.
+    const late = Math.abs(b.at - this.now()) > 120_000;
+    this.send({ t: 'ack', ...(await sign(this.keys, { k: 'ack', n: b.n, late, now: this.now() })) });
+    if (late) return;
     const before = this.ticked.get(b.n);
     if (before) {
       // Al verwerkt, maar blijkbaar kwam ons antwoord niet aan.
@@ -356,11 +375,17 @@ export class Room {
         if (this.role === 'ctl') this.echo();
         else {
           clearTimeout(this.relay);
-          this.relay = setTimeout(() => this.send(this.packet), 600 + Math.random() * 1200);
+          this.relay = setTimeout(() => { this.relay = null; this.send(this.packet); }, 600 + Math.random() * 1200);
         }
       }
     } else if (m.t === 'tick') {
       if (this.role === 'ctl' && this.onTick) await this.onTickMessage(m);
+    } else if (m.t === 'ack') {
+      const b = this.asks.size ? await open(m, this.id) : null, a = b?.k === 'ack' && [...this.asks.values()].find((x) => x.n === b.n);
+      if (!a) return;
+      this.ctlSeen = Date.now();
+      if (b.late && !a.got) { this.setOffset(b.now - Date.now()); a.got = true; this.pump(); }
+      a.got = true;
     } else if (m.t === 'bye') {
       if (this.peers.delete(m.c)) this.onChange();
       // De bediening ging dicht: is er nog een andere?
@@ -380,8 +405,11 @@ export class Room {
     } else if (m.t === 'state') {
       const b = await open(m, this.id);
       if (b?.k !== 'state' || !b.state || typeof b.state.rev !== 'number') return;
-      clearTimeout(this.relay);
       const mine = this.state, over = mine && !b.state.closed ? takeOf(b.state) - takeOf(mine) : 0;
+      if (this.role === 'ctl' || !mine || b.state.closed || over > 0 || (!over && b.state.rev >= mine.rev)) { clearTimeout(this.relay); this.relay = null; }
+      // De bediening loopt achter op dit scherm: laten weten hoe het staat,
+      // anders wordt alles wat ze daarna doet hier genegeerd.
+      else this.relay ??= setTimeout(() => { this.relay = null; this.send(this.packet); }, 100 + Math.random() * 800);
       if (over < 0) { // van vóór een overname: laten weten hoe het nu staat
         if (this.role === 'ctl') this.echo();
         return;
@@ -416,6 +444,7 @@ export class Room {
       clearTimeout(this.doubt); this.doubt = null;
       this.state = b.state;
       this.packet = m;
+      this.ticked.clear(); // een vinkje van net staat hier misschien niet in
       // Nog geen meting: een vers bericht geeft een goede eerste schatting.
       if (!this.master && !this.samples.length && via !== 'saved' && !this.offset && Math.abs(b.sent - Date.now()) > 2000 && this.peers.get(b.c)) this.setOffset(b.sent - Date.now());
       this.onState(b.state, m);

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Account } from '../account.js';
-import { adopt, Cloud, fromRecord, printOf, toRecord } from '../cloud.js';
-import { act, ahead, change, diverged, newSec, newShow, newTimer, newTodo, plan, remaining, running, takeOver } from '../core.js';
+import { adopt, Cloud, follow, fromRecord, printOf, toRecord } from '../cloud.js';
+import { act, ahead, change, diverged, newSec, newShow, newTimer, newTodo, plan, remaining, running, takeOf, takeOver } from '../core.js';
 import { newKeys, Room } from '../net.js';
 import { Fake } from './hulp/server.mjs';
 
@@ -325,4 +325,58 @@ test('overnemen: tijden schuiven mee, "tot 12:00" niet, en vanaf het begin', () 
   assert.equal(s.begun, T0, 'het origineel blijft heel');
   const r = takeOver(n, T0 + 70_000, { by: 'y', restart: true });
   assert.deepEqual([r.begun, running(r), r.take], [null, false, 2]);
+});
+
+test('versie uit het account krijgt een hoger nummer dan die versie zelf', () => {
+  const r = toRecord({ ...show('A'), rev: 50 });
+  assert.equal(adopt({ ...newShow(), rev: 3 }, T0, r).rev, 51, 'anders wint een telefoon met de oude stand');
+  assert.equal(adopt({ ...newShow(), rev: 80 }, T0, r).rev, 81);
+});
+
+test('naar het account: een oud bericht gaat niet mee', async () => {
+  const s = new Fake(), a = device(s), id = await a.make(show('A'));
+  a.store.set(id, { packet: { d: 'oud' } }); await a.login(); a.cloud.join(id);
+  assert.equal(a.shows[id].packet, null);
+});
+
+test('show hier teruggevallen op een oude versie: de goede komt terug uit het account', async () => {
+  const s = new Fake(), a = device(s); await a.login();
+  const id = await a.make(show('A')), old = structuredClone(a.shows[id].state);
+  a.edit(id, add('B')); a.edit(id, add('C')); await a.sync();
+  a.store.set(id, { state: old }); // zoals 0.1.35 na herladen deed
+  await a.sync();
+  assert.deepEqual(names(a.shows[id].state), ['A', 'B', 'C']);
+  assert.ok(a.shows[id].state.rev > old.rev + 2);
+  // Is de show al begonnen, dan kiest de gebruiker.
+  a.store.set(id, { state: change(old, T0, (c) => act.start(c, T0)) });
+  const b = device(s); b.shows[id] = structuredClone(a.shows[id]); await b.login(); await b.sync();
+  assert.deepEqual([names(b.shows[id].state), b.shows[id].pend?.rows.length], [['A'], 3]);
+});
+
+test('overname blijft bekend als de show opnieuw uit het account komt', async () => {
+  const s = new Fake(), a = device(s); await a.login();
+  const id = await a.make(show('A')); await a.sync();
+  a.edit(id, add('B')); a.store.set(id, { state: takeOver(a.shows[id].state, a.time, { by: 'a' }) }); a.edit(id, add('C')); await a.sync();
+  const b = device(s); await b.login(); await b.sync();
+  assert.equal(takeOf(b.shows[id].state), 1);
+});
+
+test('open venster merkt dat een ander venster de show naar het account zette', async () => {
+  const s = new Fake(), a = device(s), id = await a.make(show('A')), rec = follow(a.store.get(id), () => a.store.get(id));
+  assert.equal(rec.acc, undefined);
+  await a.login(); a.cloud.join(id);
+  assert.equal(rec.acc, a.cloud.acc);
+  assert.equal({ ...rec }.acc, a.cloud.acc);
+});
+
+test('wijzigingen die eerder zijn blijven liggen, gaan alsnog naar het account', async () => {
+  const s = new Fake(), a = device(s); await a.login();
+  const id = await a.make(show('A')); await a.sync();
+  const later = () => a.store.set(id, { state: change(a.shows[id].state, a.time, add('B')) }); // zonder dirty, zoals 0.1.35 deed
+  const again = () => { a.cloud.checked.clear(); return a.sync(); };
+  later(); a.store.set(id, { master: false }); await again();
+  assert.equal(s.data('show', id).data.rows.length, 1, 'meebedienen: het hoofdapparaat brengt het weg');
+  a.store.set(id, { master: true }); await again();
+  assert.deepEqual(s.data('show', id).data.rows.map((r) => r.title), ['A', 'B']);
+  assert.equal(Object.keys(a.shows).length, 1, 'geen kopie');
 });

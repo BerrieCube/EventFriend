@@ -81,13 +81,26 @@ export function printOf(record, ticks = true) {
 /** Beide afdrukken: met en zonder vinkjes. */
 const prints = (record) => ({ print: printOf(record), base: printOf(record, false) });
 
-/** Draaiboek uit het account overnemen in een show. */
+/**
+ * Draaiboek uit het account overnemen in een show. Het versienummer wordt hoger
+ * dan dat van het draaiboek zelf: anders houdt een telefoon die het al live had
+ * gekregen, vast aan zijn eigen stand.
+ */
 export function adopt(s, now, record) {
-  return change(s, now, (c) => {
-    Object.assign(c, fromRecord(record));
-    if (c.begun == null) c.cur = null; // change zet de eerste timer klaar
+  const c = change(s, now, (x) => {
+    Object.assign(x, fromRecord(record));
+    if (x.begun == null) x.cur = null; // change zet de eerste timer klaar
   });
+  c.rev = Math.max(c.rev, ms(record.app?.rev, 0) + 1);
+  return c;
 }
+
+/**
+ * Een open show [rec] volgt of hij in het account staat, met read() als wat er nu
+ * is bewaard. Anders merkt een open venster niet dat een ander venster hem naar
+ * het account bracht, en blijven de wijzigingen van daar alleen op dit apparaat.
+ */
+export const follow = (rec, read) => Object.defineProperty(rec, 'acc', { get: () => read()?.acc, enumerable: true, configurable: true });
 
 /** Is deze show begonnen? Dan nooit vanzelf aanpassen. */
 const busy = (s) => s.begun != null || s.run?.start != null;
@@ -115,6 +128,7 @@ export class Cloud {
     Object.assign(this, { account, store, meta, fork, open, elsewhere, onChange, now });
     this.status = 'ok';
     this.secrets = new Map(); // laatst gelezen geheime deel per show
+    this.checked = new Set(); // shows die sinds het openen zijn nagekeken
     this.url = account.url.replace(/\/auth\/v1$/, '/rest/v1/records');
     this.host = new URL(account.url).host;
   }
@@ -187,8 +201,33 @@ export class Cloud {
       }
       if (rows.length < 100) break;
     }
+    await this.compare(priv);
     if (reached !== m.at) this.meta.set(this.who, { ...this.meta.get(this.who), at: reached });
     this.pulled = this.now();
+  }
+
+  /**
+   * Is een show hier anders dan wat er het laatst gelijk was, zonder dat er een
+   * wijziging klaarstaat? Dan het account erbij halen: ShowFriend 0.1.34 en
+   * 0.1.35 konden na herladen terugvallen op een oude versie. receive beslist
+   * welke de nieuwste is. Eén keer per show, na het openen.
+   */
+  async compare(priv) {
+    const odd = [];
+    for (const [showId, x] of this.mine()) {
+      if (this.checked.has(showId) || x.dirty || x.del || x.gone || x.newer || x.pend || !x.seen || !x.print) continue;
+      if (printOf(toRecord(x.state)) === x.print) this.checked.add(showId); else odd.push(showId);
+    }
+    for (const showId of odd) {
+      const [r] = await this.api('GET', `select=kind,id,data,deleted,updated_at,server_updated_at&kind=eq.show&id=eq.${showId}`);
+      if (!r || await this.elsewhere(showId)) continue;
+      this.store.set(showId, { seen: null });
+      if (!await this.receive(r, priv)) continue;
+      this.checked.add(showId);
+      // Hier nieuwer, en dit is het hoofdapparaat: dan brengt niemand anders het weg.
+      const x = this.store.get(showId);
+      if (x?.master && !x.dirty && !x.pend && !x.gone && !x.newer && printOf(toRecord(x.state)) !== x.print) this.touch(showId);
+    }
   }
 
   /** Eén show uit het account verwerken. false: nu niet, later nog eens. */
@@ -393,7 +432,7 @@ export class Cloud {
   /** Eigen wijziging: moet naar het account. */
   touch(showId) { this.store.set(showId, { dirty: new Date(this.now()).toISOString() }); }
   /** Een losse show naar het account. */
-  join(showId, fields = {}) { this.store.set(showId, { ...fields, acc: this.acc, seen: null, print: null, base: null, priv: null, gone: null, pend: null, dirty: new Date(this.now()).toISOString() }); }
+  join(showId, fields = {}) { this.store.set(showId, { ...fields, packet: null, acc: this.acc, seen: null, print: null, base: null, priv: null, gone: null, pend: null, dirty: new Date(this.now()).toISOString() }); }
   hide(showId) { const m = this.meta.get(this.acc); this.meta.set(this.acc, { ...m, hidden: [...(m.hidden ?? []), showId] }); this.store.remove(showId); }
   unhide() { this.meta.set(this.acc, {}); }
 }

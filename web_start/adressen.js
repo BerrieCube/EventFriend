@@ -9,6 +9,6 @@ export const apps = {
 };
 // De module voor Companion staat op de website zelf. Een nieuwe versie zet je
 // klaar met tool/companion.py; dat past ook dit nummer aan.
-export const companionVersie = '0.2.0';
+export const companionVersie = '0.2.1';
 export const companion = new URL(`showfriend/showfriend-companion-${companionVersie}.tgz`, import.meta.url).href;
 export const code = 'https://github.com/BerrieCube/EventFriend';
