@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app_mode.dart';
 import '../biometrics.dart';
+import '../checklist.dart';
 import '../device.dart';
 import '../format.dart';
 import '../merge.dart';
@@ -19,6 +20,7 @@ import '../note_color.dart';
 import '../note_text.dart';
 import '../shared.dart';
 import '../store.dart';
+import 'checklist_drag.dart';
 import 'common.dart';
 import 'drag_scroll.dart';
 import 'job_detail.dart';
@@ -481,7 +483,8 @@ class _NoteEditorState extends State<_NoteEditor> {
     final base = TextBlockUtils.defaultIndentWidthBuilder(
         block, context, count, numberPointWidth);
     if (!_isCheckBlock(block)) return base;
-    return HorizontalSpacing(base.left + 22, base.right);
+    return HorizontalSpacing(
+        base.left - 32 + gripWidth + checkWidth, base.right);
   }
 
   /// Regelnummer van de regel die op [offset] begint.
@@ -492,76 +495,40 @@ class _NoteEditorState extends State<_NoteEditor> {
         .length;
   }
 
+  final _rows = ChecklistRows();
+
   Widget? _leading(Node node, LeadingConfig config) {
     final a = config.attribute;
     if (a != Attribute.checked && a != Attribute.unchecked) return null;
-    final line = node as Line;
-    final offset = line.documentOffset;
-    final box = SizedBox(
-      width: 42,
-      child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-        Draggable<int>(
-          data: offset,
-          axis: Axis.vertical,
-          feedback: Material(
-            color: _cardColor,
-            elevation: 4,
-            borderRadius: BorderRadius.circular(6),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Text(line.toPlainText().trim(),
-                  style: const TextStyle(fontSize: 15)),
-            ),
-          ),
-          child: const MouseRegion(
-            cursor: SystemMouseCursors.grab,
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-              child: Icon(Icons.drag_indicator, size: 18, color: muted),
-            ),
-          ),
-        ),
-        const SizedBox(width: 4),
-        QuillCheckboxPoint(
-          size: config.lineSize ?? 16,
-          value: config.value,
-          enabled: config.enabled ?? true,
-          onChanged: config.onCheckboxTap,
-          uiBuilder: config.uiBuilder,
-        ),
-      ]),
-    );
-    return DragTarget<int>(
-      onWillAcceptWithDetails: (d) => d.data != offset,
-      onAcceptWithDetails: (d) =>
-          _moveLine(_lineIndexAt(d.data), _lineIndexAt(offset)),
-      builder: (c, cand, _) => Container(
-        decoration: cand.isEmpty
-            ? null
-            : BoxDecoration(
-                border: Border(
-                    top: BorderSide(
-                        color: Theme.of(c).colorScheme.primary, width: 2))),
-        child: box,
+    return ChecklistRow(
+      rows: _rows,
+      line: node as Line,
+      check: QuillCheckboxPoint(
+        size: config.lineSize ?? 16,
+        value: config.value,
+        enabled: config.enabled ?? true,
+        onChanged: config.onCheckboxTap,
+        uiBuilder: config.uiBuilder,
       ),
     );
   }
 
-  /// Regel [from] (met zijn sub-items) naar de plek van regel [to].
-  void _moveLine(int from, int to) {
+  /// Punt [from] met zijn sub-items vóór regel [at] zetten. De cursor blijft in
+  /// dezelfde tekst staan.
+  void _moveLine(int from, int at) {
     final lines = splitLines(_docOps);
-    if (from < 0 || from >= lines.length || to < 0 || to >= lines.length) {
-      return;
-    }
-    final end = groupEnd(lines, from);
-    if (to >= from && to < end) return; // op zichzelf of eigen sub-item
-    final group = lines.sublist(from, end);
-    lines.removeRange(from, end);
-    final at = to > from
-        ? groupEnd(lines, to - group.length) // omlaag: na de groep eronder
-        : to; // omhoog: vóór het doel
-    lines.insertAll(at.clamp(0, lines.length), group);
-    _setDoc(joinLines(lines));
+    final order = movedOrder(lines, from, at);
+    final sel = _quill.selection;
+    final to = sel.isValid
+        ? TextSelection(
+            baseOffset: movedOffset(lines, order, sel.baseOffset),
+            extentOffset: movedOffset(lines, order, sel.extentOffset))
+        : sel;
+    _moving = true;
+    // Als één wijziging, zodat het ook ongedaan te maken is.
+    _quill.compose(moveChange(lines, from, at), sel, ChangeSource.local);
+    if (to.isValid) _quill.updateSelection(to, ChangeSource.local);
+    _moving = false;
     setState(() {});
   }
 
@@ -1297,7 +1264,7 @@ class _NoteEditorState extends State<_NoteEditor> {
             ),
             body: Column(children: [
               Expanded(
-                child: ListView(
+                child: DragAutoScroll(child: ListView(
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   children: [
@@ -1339,7 +1306,13 @@ class _NoteEditorState extends State<_NoteEditor> {
                       ),
                     ),
                     Builder(
-                        builder: (context) => QuillEditor(
+                        builder: (context) => ChecklistDrag(
+                              rows: _rows,
+                              background: back,
+                              lines: () => splitLines(_docOps),
+                              indexOf: (l) => _lineIndexAt(l.documentOffset),
+                              onMove: _moveLine,
+                              child: QuillEditor(
                               controller: _quill,
                               focusNode: _focus,
                               scrollController: _editorScroll,
@@ -1361,7 +1334,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                                 padding: EdgeInsets.zero,
                                 minHeight: 160,
                               ),
-                            )),
+                            ))),
                     if (_checked.isNotEmpty) ...[
                       Divider(color: line, height: 20),
                       InkWell(
@@ -1464,7 +1437,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                         ),
                     ]),
                   ],
-                ),
+                )),
               ),
               if (_draft) _shareBar(line),
               if (_format)
