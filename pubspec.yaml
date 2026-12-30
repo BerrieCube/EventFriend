@@ -37,6 +37,8 @@ dependencies:
   pointycastle: ^4.0.0
   # Vaste versie: achtergrondsynchronisatie (lib/background.dart).
   workmanager: 0.10.10
+  local_auth: ^3.0.4
+  local_auth_android: ^2.4.0
 
 dev_dependencies:
   flutter_test:

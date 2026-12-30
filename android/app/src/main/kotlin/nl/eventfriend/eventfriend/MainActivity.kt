@@ -5,11 +5,12 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {
+// FragmentActivity: nodig voor het venster met vinger of gezicht.
+class MainActivity : FlutterFragmentActivity() {
     private var channel: MethodChannel? = null
     private var shares: MethodChannel? = null
     private var quick: MethodChannel? = null
@@ -71,6 +72,14 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "eventfriend/biometric")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "remember" -> result.success(BiometricGuard.remember())
+                    "changed" -> result.success(BiometricGuard.changed())
+                    else -> result.notImplemented()
+                }
+            }
         quick = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "eventfriend/quick")
         quick!!.setMethodCallHandler { call, result ->
             when (call.method) {

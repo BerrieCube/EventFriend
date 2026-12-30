@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_mode.dart';
+import '../biometrics.dart';
 import '../device.dart';
 import '../format.dart';
 import '../merge.dart';
@@ -54,9 +55,36 @@ Color spaceColor(String s) => Color(store.spaceColor(s));
 /// Privé is ontgrendeld tot de app naar de achtergrond gaat.
 bool privateUnlocked = false;
 
-/// Vraagt de pincode voor Privé (als die is ingesteld). true = toegang.
-Future<bool> unlockPrivate(BuildContext context) async {
-  if (!store.hasPin || privateUnlocked) return true;
+Future<bool>? _unlocking;
+
+/// Opent Privé als er een pincode op zit: met vinger of gezicht als dat
+/// aanstaat, anders met de pincode. true = toegang. Dit is de enige weg naar
+/// binnen. Staat er al een venster, dan komt er geen tweede.
+Future<bool> unlockPrivate(BuildContext context) {
+  if (!store.hasPin || privateUnlocked) return Future.value(true);
+  return _unlocking ??=
+      _unlockPrivate(context).whenComplete(() => _unlocking = null);
+}
+
+Future<bool> _unlockPrivate(BuildContext context) async {
+  String? note;
+  if (store.bioUnlock && await biometricsAvailable()) {
+    if (store.bioGuarded && await enrollmentChanged()) {
+      await store.setBioUnlock(false);
+      note = 'De vingers of gezichten op deze telefoon zijn gewijzigd. Vul je '
+          'pincode in. Daarna kun je openen met vinger of gezicht weer '
+          'aanzetten bij Instellingen.';
+    } else if (await askBiometrics(
+        title: '${store.spaceName('private')} openen')) {
+      // De teller van foute pincodes blijft staan: die hoort bij de pincode.
+      privateUnlocked = true;
+      return true;
+    }
+  }
+  return context.mounted && await _askPin(context, note);
+}
+
+Future<bool> _askPin(BuildContext context, String? note) async {
   final ctrl = TextEditingController();
   String? err;
   final ok = await showDialog<bool>(
@@ -80,15 +108,18 @@ Future<bool> unlockPrivate(BuildContext context) async {
 
       return AlertDialog(
         title: Text('${store.spaceName('private')} openen'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          obscureText: true,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          decoration: InputDecoration(labelText: 'Pincode', errorText: err),
-          onSubmitted: (_) => check(),
-        ),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (note != null) ...[Text(note), const SizedBox(height: 16)],
+          TextField(
+            controller: ctrl,
+            autofocus: true,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: InputDecoration(labelText: 'Pincode', errorText: err),
+            onSubmitted: (_) => check(),
+          ),
+        ]),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(c, false),
@@ -2188,10 +2219,14 @@ class _NotesScreenState extends State<NotesScreen> {
           child: EmptyHint(
             icon: Icons.lock_outline,
             title: '${store.spaceName('private')} is vergrendeld',
-            body: 'Voer je pincode in om deze notities te zien.',
+            body: store.bioUnlock
+                ? 'Open met je vinger, gezicht of pincode om deze notities te zien.'
+                : 'Voer je pincode in om deze notities te zien.',
             action: FilledButton.icon(
               onPressed: () async {
-                if (await unlockPrivate(context)) setState(() {});
+                if (await unlockPrivate(context) && mounted) {
+                  setState(() {});
+                }
               },
               icon: const Icon(Icons.lock_open),
               label: const Text('Ontgrendelen'),
@@ -2277,7 +2312,9 @@ class _NotesScreenState extends State<NotesScreen> {
                 Center(
                   child: TextButton.icon(
                     onPressed: () async {
-                      if (await unlockPrivate(context)) setState(() {});
+                      if (await unlockPrivate(context) && mounted) {
+                  setState(() {});
+                }
                     },
                     icon: const Icon(Icons.lock_outline, size: 18),
                     label: Text(

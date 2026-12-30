@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../biometrics.dart';
 import '../format.dart';
 import '../keep_import.dart';
 import '../store.dart';
@@ -71,6 +72,7 @@ List<Widget> notesSettingsItems(BuildContext context) => [
           },
         ),
       ),
+      const _BiometricCard(),
       const QuickNoteCard(),
       const SectionTitle('Google Keep'),
       Card(
@@ -84,6 +86,83 @@ List<Widget> notesSettingsItems(BuildContext context) => [
         ),
       ),
     ];
+
+/// Privé ook openen met vinger of gezicht. Alleen te zien als er een pincode
+/// is en de telefoon het kan.
+class _BiometricCard extends StatefulWidget {
+  const _BiometricCard();
+
+  @override
+  State<_BiometricCard> createState() => _BiometricCardState();
+}
+
+class _BiometricCardState extends State<_BiometricCard> {
+  bool _available = false;
+  bool _busy = false;
+  late final AppLifecycleListener _life;
+
+  @override
+  void initState() {
+    super.initState();
+    // Net een vinger ingesteld bij Android: na terugkeren opnieuw kijken.
+    _life = AppLifecycleListener(onResume: _check);
+    _check();
+  }
+
+  @override
+  void dispose() {
+    _life.dispose();
+    super.dispose();
+  }
+
+  Future<void> _check() async {
+    final v = await biometricsAvailable();
+    if (mounted && v != _available) setState(() => _available = v);
+  }
+
+  Future<void> _set(bool on) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      if (!on) return await store.setBioUnlock(false);
+      // Eerst de pincode als Privé op slot is: anders kan iemand met een
+      // eigen vinger op deze telefoon dit zelf aanzetten.
+      if (!await unlockPrivate(context)) return;
+      if (!await askBiometrics(title: 'Vinger of gezicht aanzetten')) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Niet herkend. Je pincode blijft gewoon werken.')));
+        }
+        return;
+      }
+      await store.setBioUnlock(true, guarded: await rememberEnrollment());
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: store,
+        builder: (context, _) => !_available || !store.hasPin
+            ? const SizedBox()
+            : Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Card(
+                  child: SwitchListTile(
+                    secondary: const Icon(Icons.fingerprint),
+                    title: const Text('Ook met vinger of gezicht'),
+                    subtitle: const Text(
+                        'Je pincode blijft altijd werken. Iedereen van wie een '
+                        'vinger of gezicht op deze telefoon staat, kan zo '
+                        'naar binnen.'),
+                    value: store.bioUnlock,
+                    onChanged: _set,
+                  ),
+                ),
+              ),
+      );
+}
 
 Future<void> _editSpace(BuildContext context, String s) async {
   final name = TextEditingController(text: store.spaceName(s));

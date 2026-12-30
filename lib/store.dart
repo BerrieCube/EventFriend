@@ -1537,7 +1537,8 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> setPin(String? pin) async {
-    await _sync.deleteAll(['privatePin', 'pinFails', 'pinUntil']);
+    // Andere of geen pincode: vinger of gezicht moet opnieuw worden aangezet.
+    await _sync.deleteAll(['privatePin', 'pinFails', 'pinUntil', 'pinBio']);
     if (pin == null) {
       await _sync.deleteAll(['pinHash', 'pinSalt']);
     } else {
@@ -1549,6 +1550,21 @@ class Store extends ChangeNotifier {
     // Hive bewaart oude waarden tot het bestand wordt opgeschoond. Meteen doen,
     // anders blijft een oudere, leesbare pincode als restje staan.
     await _sync.compact();
+    notifyListeners();
+  }
+
+  /// Privé ook openen met vinger of gezicht. Alleen op dit apparaat.
+  bool get bioUnlock => hasPin && _sync.get('pinBio') is String;
+
+  /// Wordt bijgehouden of er een vinger of gezicht bij komt?
+  bool get bioGuarded => _sync.get('pinBio') == 'guarded';
+
+  Future<void> setBioUnlock(bool on, {bool guarded = false}) async {
+    if (on && hasPin) {
+      await _sync.put('pinBio', guarded ? 'guarded' : 'on');
+    } else {
+      await _sync.delete('pinBio');
+    }
     notifyListeners();
   }
 
