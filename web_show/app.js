@@ -5,7 +5,8 @@ import { Account } from './account.js';
 import { live as standard } from './config.js';
 import { dbFields, isSecret, liveFor, mayUse, packDb, parseHost, parseNew, parseOpen, readChoice, unpackDb, validDb } from './db.js';
 import { build, combine, FIELDS, findHeader, guessColumns, guessPair, hm, overview, parseCsv, readFile, sections, suggestPoints } from './import.js';
-import { crewSecret, Live, newKeys, packKeys, Room, unpackKeys, usable } from './net.js';
+import { clockKeys, crewSecret, Live, newKeys, packKeys, Room, unpackKeys, usable } from './net.js';
+import { lists, parts, subtitle } from './print.js';
 import { qrSvg } from './qr.js';
 
 // ---------- Hulpjes ----------
@@ -24,6 +25,7 @@ function h(tag, props = {}, ...kids) {
   return el;
 }
 const ICONS = {
+  print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z',
   play: 'M7 4l13 8-13 8z', pause: 'M8 5v14M16 5v14', next: 'M5 5l10 7-10 7zM19 5v14', prev: 'M19 5L9 12l10 7zM5 5v14',
   reset: 'M4 12a8 8 0 108-8 8 8 0 00-6 3M5 3v5h5', plus: 'M12 5v14M5 12h14', back: 'M19 12H5M11 6l-6 6 6 6',
   gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2',
@@ -383,7 +385,7 @@ function leave() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
 addEventListener('pagehide', () => room?.bye());
-addEventListener('pageshow', (e) => { if (e.persisted) { room?.check(); room?.hello(); } });
+addEventListener('pageshow', (e) => { if (e.persisted) { room?.check(); room?.hello(); room?.clock?.hello(); } });
 
 /** Wat er met de verbinding is, voor kijkschermen: [kort, uitleg bij een leeg scherm, wat nu]. */
 const LINK = {
@@ -646,9 +648,10 @@ function control(id) {
   const apply = (fn) => {
     const now = r.now();
     s = change(s, now, (c) => fn(c, now));
+    const sent = r.publish(s); // kan het versienummer ophogen, dus vóór het bewaren
     saved.put(id, { state: s, ...(rec.acc ? { dirty: new Date().toISOString() } : {}) });
     render();
-    r.publish(s).then(() => { if (r.state === s && !rec.acc) saved.put(id, { packet: r.packet }); });
+    sent.then(() => { if (r.state === s && !rec.acc) saved.put(id, { packet: r.packet }); });
     if (rec.acc) sync(5000);
     keepLive();
   };
@@ -680,7 +683,7 @@ function control(id) {
   function overtaken(state) {
     if (takeOf(state) <= takeOf(s) || room !== r) return;
     keepOurs(state);
-    boss = r.master = false; r.state = s = state; r.packet = null;
+    boss = r.master = false; r.state = s = state; r.packet = null; r.clock?.show(s, '', true);
     saved.put(id, { state, master: false, lost: true }); render(); r.hello();
   }
   /** Vanaf nu bedient dit apparaat. */
@@ -796,7 +799,8 @@ function control(id) {
   const prepEl = h('div', { className: 'prep', role: 'tabpanel', 'aria-labelledby': 'tab-prep' },
     h('div', { className: 'bar2' }, btn('Onderdeel', () => editSec(), { ic: 'plus', title: 'Onderdeel toevoegen' }),
       btn('Timer', () => edit(), { ic: 'clock', title: 'Timer toevoegen' }),
-      btn('Importeren', () => importer(s, loadList), { ic: 'file', title: 'Draaiboek importeren uit Excel of CSV' }), h('span', { className: 'spacer' }), restartBtn()), prep);
+      btn('Importeren', () => importer(s, loadList), { ic: 'file', title: 'Draaiboek importeren uit Excel of CSV' }),
+      btn('Afdrukken', () => printForm(() => s), { ic: 'print', title: 'Draaiboek op papier of als PDF' }), h('span', { className: 'spacer' }), restartBtn()), prep);
 
   app.replaceChildren(h('div', { className: 'ctl' },
     h('div', { className: 'top' },
@@ -816,7 +820,7 @@ function control(id) {
 
   function status() {
     if (room !== r) return;
-    const n = [...r.peers.values()].filter((p) => p.role !== 'ctl').length;
+    const n = r.screens;
     // Zelf voor offline gekozen: dan is er niets mis en dus geen rode stip.
     net.replaceChildren(h('i', { className: `dot ${n ? 'on' : r.online || !r.live ? '' : 'off'}` }),
       n ? `${n} ${n === 1 ? 'scherm' : 'schermen'}` : 'Geen schermen', r.online || !r.live ? '' : { offline: ' · geen internet', blocked: ' · netwerk houdt links tegen', unreachable: ' · links niet bereikbaar' }[r.trouble ?? (navigator.onLine ? '' : 'offline')] ?? ' · verbinden…', comp.status === 'on' ? ' · Companion' : '');
@@ -1179,7 +1183,7 @@ addEventListener('keydown', (e) => { if (location.hash.startsWith('#s=')) contro
 
 /** Losse klok voor een extra scherm aan deze computer; werkt zonder internet. */
 async function second(id, rec) {
-  const url = base() + '#k=' + id + packDb(rec);
+  const url = base() + '#k=' + (room?.clock?.id ?? (await clockKeys(rec.keys)).id) + packDb(rec);
   // Meteen openen (anders houdt de browser het venster tegen), dan pas verplaatsen.
   const w = open(url, 'showfriend-' + id, 'popup,width=960,height=540');
   if (!w) return toast('De browser hield het venster tegen. Sta pop-ups toe voor deze pagina.');
@@ -1190,6 +1194,73 @@ async function second(id, rec) {
     w.moveTo(o.availLeft, o.availTop); w.resizeTo(o.availWidth, o.availHeight); w.focus();
     toast('Dubbelklik op de klok voor schermvullend.');
   } catch { toast('Sleep het venster naar je tweede scherm en dubbelklik erop.'); }
+}
+
+// ---------- Afdrukken ----------
+/** Kiezen wat er op papier komt. read(): de show zoals hij nu is. */
+function printForm(read) {
+  const list = parts(read()), full = list.filter((p) => p.count), boxes = list.map((p) => {
+    const [i, el] = check(p.name, p.count > 0);
+    i.disabled = !p.count; i.addEventListener('change', draw);
+    el.append(h('span', { className: 'mut small' }, !p.count ? 'leeg' : p.count === 1 ? '1 regel' : `${p.count} regels`));
+    return { id: p.id, i, el };
+  });
+  const [dur, durEl] = check('Duur', true), [who, whoEl] = check('Wie', true), [note, noteEl] = check('Notities', true);
+  const why = h('p', { className: 'err small', role: 'status' }), all = (on) => () => { for (const b of boxes) if (!b.i.disabled) b.i.checked = on; draw(); };
+  const ids = () => boxes.filter((b) => b.i.checked).map((b) => b.id);
+  const go1 = btn('Afdrukken', () => {
+    const s = read(), out = lists(s, { ids: ids(), dur: dur.checked, who: who.checked, note: note.checked }, Date.now());
+    d.close();
+    if (!out.length) return toast('Deze onderdelen zijn intussen leeg of verwijderd.');
+    paper(s, out);
+  }, { cls: 'main', ic: 'print' });
+  function draw() {
+    go1.disabled = !ids().length;
+    why.textContent = !full.length ? 'Er staan nog geen regels in dit draaiboek.' : go1.disabled ? 'Kies minstens één onderdeel om af te drukken.' : '';
+  }
+  const d = dialog('Draaiboek afdrukken', h('div', {},
+    h('div', { className: 'lb' }, 'ONDERDELEN', h('span', { className: 'spacer' }), btn('Alles', all(true), { cls: 'chip' }), btn('Niets', all(false), { cls: 'chip' })),
+    h('div', { className: 'pick' }, boxes.map((b) => b.el)),
+    h('div', { className: 'lb' }, 'OP ELKE REGEL'), h('div', { className: 'clk' }, durEl, whoEl, noteEl),
+    h('p', { className: 'mut small' }, 'Elk onderdeel begint op een nieuw blad. Kies in het afdrukvenster je printer of "Bewaar als PDF".'),
+    running(read()) && h('p', { className: 'hint', style: 'margin-top:10px' }, 'De show loopt. Zolang het afdrukvenster openstaat, kun je hier misschien niet bedienen.'), why),
+  (close) => [btn('Annuleren', close), go1]);
+  d.dataset.form = '1';
+  draw();
+}
+
+/**
+ * Bladen maken en het afdrukvenster openen. Zelf over bladen verdelen, want niet
+ * elke browser zet kopjes en bladnummers op elk vel.
+ */
+function paper(s, out) {
+  document.querySelector('.paper')?.remove();
+  const root = h('div', { className: 'paper', 'aria-hidden': 'true' }), sub = subtitle(s), sheets = [], now = new Date();
+  document.body.append(root);
+  for (const { name, rows, cols } of out) {
+    let body, table, more = false;
+    const sheet = () => {
+      const nr = h('span');
+      table = h('tbody');
+      body = h('div', { className: 'in' }, h('table', {}, h('thead', {}, h('tr', {}, cols.todo && h('th', { className: 'b' }), cols.time && h('th', { className: 't' }, 'Tijd'), cols.dur && h('th', { className: 'd' }, 'Duur'), h('th', {}, 'Wat'), cols.who && h('th', { className: 'w' }, 'Wie'))), table));
+      root.append(h('section', {}, h('h1', {}, s.name), sub && h('p', { className: 's' }, sub), h('h2', {}, name, more && h('small', {}, ' vervolg')), body,
+        h('footer', {}, h('span', {}, `Afgedrukt op ${now.toLocaleDateString('nl-NL')} om ${clockText(+now)}`), nr)));
+      sheets.push(nr); more = true;
+    };
+    sheet();
+    for (const r of rows) {
+      const tr = h('tr', {}, cols.todo && h('td', { className: 'b' }, r.todo && h('i')), cols.time && h('td', { className: 't' }, r.time), cols.dur && h('td', { className: 'd' }, r.dur),
+        h('td', {}, h('b', {}, r.title), r.note && h('div', { className: 'n' }, r.note)), cols.who && h('td', { className: 'w' }, r.who));
+      table.append(tr);
+      if (body.scrollHeight > body.clientHeight && table.children.length > 1) { tr.remove(); sheet(); table.append(tr); }
+    }
+  }
+  sheets.forEach((el, i) => { el.textContent = `${i + 1} van ${sheets.length}`; });
+  // De naam van het tabblad wordt de naam van de PDF.
+  const title = document.title;
+  document.title = `${s.name} - draaiboek`;
+  addEventListener('afterprint', () => { document.title = title; setTimeout(() => root.remove(), 60_000); }, { once: true }); // op een iPhone komt dit te vroeg
+  print();
 }
 
 /** Draaiboek inlezen in drie stappen: bestand, kolommen, controle. */
@@ -1381,7 +1452,7 @@ async function share(id, rec) {
     return;
   }
   const db = packDb(rec);
-  const secret = await crewSecret(rec.keys);
+  const secret = await crewSecret(rec.keys), clock = await clockKeys(rec.keys);
   const block = (title, text, link) => {
     const q = h('div', { className: 'qr', hidden: true });
     return h('div', { className: 'share' }, h('b', {}, title), h('p', { className: 'mut small' }, text), h('div', { className: 'r' },
@@ -1390,7 +1461,7 @@ async function share(id, rec) {
       btn('QR-code', () => { try { if (!q.firstChild) q.innerHTML = qrSvg(link); q.hidden = !q.hidden; } catch { toast('Deze link is te lang voor een QR-code. Kopieer hem.'); } }), btn('Openen', () => open(link, '_blank', 'noopener'))), q);
   };
   const d = dialog('Link delen', h('div', {},
-    block('Klok', 'Voor het scherm van de spreker. Kan alleen kijken.', base() + '#k=' + id + db),
+    block('Klok', 'Voor het scherm van de spreker. Laat alleen de klok en je bericht zien.', base() + '#k=' + clock.id + db),
     block('Crew', 'Klok, draaiboek, jouw berichten en taken. Kan punten afvinken, maar de show niet bedienen.', base() + '#c=' + id + '.' + secret + db),
     block('Bedienen', 'Voor je eigen telefoon of laptop. Wie deze link heeft, kan alles bedienen. Deel hem dus niet.', base() + '#b=' + packKeys(rec.keys) + db),
     h('div', { className: 'share' }, h('b', {}, 'Companion'), h('p', { className: 'mut small' }, 'Bedien je shows vanaf een Stream Deck, ook zonder internet.'),
@@ -1427,6 +1498,7 @@ function watch(id, role, secret, rec) {
   room = new Room({
     id, role, live: liveFor(rec, standard), packet, secret,
     onState(state, p) {
+      if (state.only && role !== 'stage') { leave(); return problem('Deze link is alleen voor de klok. Vraag om de crewlink.'); }
       s = state;
       try { localStorage.setItem(key, JSON.stringify(p)); } catch {}
       if (s.closed) { localStorage.removeItem(key); leave(); return problem('Deze link is ingetrokken.'); }

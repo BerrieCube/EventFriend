@@ -2,7 +2,7 @@
 // zonder internet starten.
 'use strict';
 const CACHE = 'showfriend-v13'; // online vult tool/build_web.sh dit in
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'net.js', 'qr.js', 'import.js', 'config.js', 'db.js', 'account.js', 'cloud.js', 'companion.js',
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'net.js', 'qr.js', 'import.js', 'config.js', 'db.js', 'account.js', 'cloud.js', 'companion.js', 'print.js',
   'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => e.waitUntil((async () => {
