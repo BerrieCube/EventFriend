@@ -507,6 +507,25 @@ export function face(state, now) {
   };
 }
 
+/**
+ * Wat er naar de kloklink gaat: precies genoeg voor face(), en verder niets. Dus
+ * geen draaiboek, notities, crewberichten of klaargezette berichten. Loopt een
+ * timer die automatisch doorgaat, dan gaat ook mee wat er vanzelf op volgt: de
+ * klok loopt immers door als de bediening wegvalt.
+ */
+export function forClock(s) {
+  const base = { v: s.v, rev: s.rev, take: s.take, log: s.log, name: s.name, only: 'klok' };
+  if (s.closed) return { ...base, closed: true };
+  const rows = [], seen = s.view === 'timer', msg = s.view === 'black' ? null : (s.msgs ?? []).find((x) => x.id === s.stage) ?? (s.stage?.text ? s.stage : null);
+  if (s.timers && s.run) for (let t = current(s); t; t = t.auto && running(s) ? near(s, 1, s.timers.indexOf(t)) : null) rows.push(t);
+  return {
+    ...base, secs: [], crew: [], hist: {}, begun: null, begin: '', cur: rows[0]?.id ?? null, run: s.run ?? idle(null),
+    timers: rows.map((t) => ({ id: t.id, title: seen ? t.title : '', speaker: seen ? t.speaker : '', mode: t.mode, dur: t.dur, until: t.until, auto: t.auto, tod: t.tod })),
+    msgs: msg ? [{ id: 'm', text: msg.text, flash: !!msg.flash }] : [], stage: msg ? 'm' : null,
+    view: s.view, warn: s.warn, crit: s.crit, clock: s.clock, big: s.big,
+  };
+}
+
 function tone(s, left) {
   if (left == null) return 'ok';
   if (left <= 0) return 'over';

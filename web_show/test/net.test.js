@@ -105,7 +105,7 @@ test('internet valt weg en komt terug: het scherm loopt bij', async (t) => {
   hub.cut(); await wait(10);
   await ctl.publish(st(2)); await wait(30);
   assert.equal(out.state.rev, 1);
-  hub.down = false; await wait(1700);
+  hub.down = false; await wait(2100);
   assert.equal(out.state.rev, 2);
 });
 

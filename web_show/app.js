@@ -5,7 +5,7 @@ import { Account } from './account.js';
 import { live as standard } from './config.js';
 import { dbFields, isSecret, liveFor, mayUse, packDb, parseHost, parseNew, parseOpen, readChoice, unpackDb, validDb } from './db.js';
 import { build, combine, FIELDS, findHeader, guessColumns, guessPair, hm, overview, parseCsv, readFile, sections, suggestPoints } from './import.js';
-import { crewSecret, Live, newKeys, packKeys, Room, unpackKeys, usable } from './net.js';
+import { clockKeys, crewSecret, Live, newKeys, packKeys, Room, unpackKeys, usable } from './net.js';
 import { qrSvg } from './qr.js';
 
 // ---------- Hulpjes ----------
@@ -383,7 +383,7 @@ function leave() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
 addEventListener('pagehide', () => room?.bye());
-addEventListener('pageshow', (e) => { if (e.persisted) { room?.check(); room?.hello(); } });
+addEventListener('pageshow', (e) => { if (e.persisted) { room?.check(); room?.hello(); room?.clock?.hello(); } });
 
 /** Wat er met de verbinding is, voor kijkschermen: [kort, uitleg bij een leeg scherm, wat nu]. */
 const LINK = {
@@ -646,9 +646,10 @@ function control(id) {
   const apply = (fn) => {
     const now = r.now();
     s = change(s, now, (c) => fn(c, now));
+    const sent = r.publish(s); // kan het versienummer ophogen, dus vóór het bewaren
     saved.put(id, { state: s, ...(rec.acc ? { dirty: new Date().toISOString() } : {}) });
     render();
-    r.publish(s).then(() => { if (r.state === s && !rec.acc) saved.put(id, { packet: r.packet }); });
+    sent.then(() => { if (r.state === s && !rec.acc) saved.put(id, { packet: r.packet }); });
     if (rec.acc) sync(5000);
     keepLive();
   };
@@ -680,7 +681,7 @@ function control(id) {
   function overtaken(state) {
     if (takeOf(state) <= takeOf(s) || room !== r) return;
     keepOurs(state);
-    boss = r.master = false; r.state = s = state; r.packet = null;
+    boss = r.master = false; r.state = s = state; r.packet = null; r.clock?.show(s, '', true);
     saved.put(id, { state, master: false, lost: true }); render(); r.hello();
   }
   /** Vanaf nu bedient dit apparaat. */
@@ -816,7 +817,7 @@ function control(id) {
 
   function status() {
     if (room !== r) return;
-    const n = [...r.peers.values()].filter((p) => p.role !== 'ctl').length;
+    const n = r.screens;
     // Zelf voor offline gekozen: dan is er niets mis en dus geen rode stip.
     net.replaceChildren(h('i', { className: `dot ${n ? 'on' : r.online || !r.live ? '' : 'off'}` }),
       n ? `${n} ${n === 1 ? 'scherm' : 'schermen'}` : 'Geen schermen', r.online || !r.live ? '' : { offline: ' · geen internet', blocked: ' · netwerk houdt links tegen', unreachable: ' · links niet bereikbaar' }[r.trouble ?? (navigator.onLine ? '' : 'offline')] ?? ' · verbinden…', comp.status === 'on' ? ' · Companion' : '');
@@ -1179,7 +1180,7 @@ addEventListener('keydown', (e) => { if (location.hash.startsWith('#s=')) contro
 
 /** Losse klok voor een extra scherm aan deze computer; werkt zonder internet. */
 async function second(id, rec) {
-  const url = base() + '#k=' + id + packDb(rec);
+  const url = base() + '#k=' + (room?.clock?.id ?? (await clockKeys(rec.keys)).id) + packDb(rec);
   // Meteen openen (anders houdt de browser het venster tegen), dan pas verplaatsen.
   const w = open(url, 'showfriend-' + id, 'popup,width=960,height=540');
   if (!w) return toast('De browser hield het venster tegen. Sta pop-ups toe voor deze pagina.');
@@ -1381,7 +1382,7 @@ async function share(id, rec) {
     return;
   }
   const db = packDb(rec);
-  const secret = await crewSecret(rec.keys);
+  const secret = await crewSecret(rec.keys), clock = await clockKeys(rec.keys);
   const block = (title, text, link) => {
     const q = h('div', { className: 'qr', hidden: true });
     return h('div', { className: 'share' }, h('b', {}, title), h('p', { className: 'mut small' }, text), h('div', { className: 'r' },
@@ -1390,7 +1391,7 @@ async function share(id, rec) {
       btn('QR-code', () => { try { if (!q.firstChild) q.innerHTML = qrSvg(link); q.hidden = !q.hidden; } catch { toast('Deze link is te lang voor een QR-code. Kopieer hem.'); } }), btn('Openen', () => open(link, '_blank', 'noopener'))), q);
   };
   const d = dialog('Link delen', h('div', {},
-    block('Klok', 'Voor het scherm van de spreker. Kan alleen kijken.', base() + '#k=' + id + db),
+    block('Klok', 'Voor het scherm van de spreker. Laat alleen de klok en je bericht zien.', base() + '#k=' + clock.id + db),
     block('Crew', 'Klok, draaiboek, jouw berichten en taken. Kan punten afvinken, maar de show niet bedienen.', base() + '#c=' + id + '.' + secret + db),
     block('Bedienen', 'Voor je eigen telefoon of laptop. Wie deze link heeft, kan alles bedienen. Deel hem dus niet.', base() + '#b=' + packKeys(rec.keys) + db),
     h('div', { className: 'share' }, h('b', {}, 'Companion'), h('p', { className: 'mut small' }, 'Bedien je shows vanaf een Stream Deck, ook zonder internet.'),
@@ -1427,6 +1428,7 @@ function watch(id, role, secret, rec) {
   room = new Room({
     id, role, live: liveFor(rec, standard), packet, secret,
     onState(state, p) {
+      if (state.only && role !== 'stage') { leave(); return problem('Deze link is alleen voor de klok. Vraag om de crewlink.'); }
       s = state;
       try { localStorage.setItem(key, JSON.stringify(p)); } catch {}
       if (s.closed) { localStorage.removeItem(key); leave(); return problem('Deze link is ingetrokken.'); }

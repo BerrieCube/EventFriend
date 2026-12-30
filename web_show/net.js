@@ -10,7 +10,7 @@
 // bericht echt van de bediening komt: met alleen een kijklink kun je de show
 // niet veranderen.
 
-import { diverged, running, sameClock, takeOf } from './core.js';
+import { diverged, forClock, running, sameClock, takeOf } from './core.js';
 
 const EC = { name: 'ECDSA', namedCurve: 'P-256' }, SIG = { name: 'ECDSA', hash: 'SHA-256' };
 const enc = new TextEncoder();
@@ -89,6 +89,38 @@ export async function openTick(m, secret) {
   try {
     return (await crypto.subtle.verify('HMAC', await mac(secret), unb64(m.s), enc.encode(m.d))) ? JSON.parse(m.d) : null;
   } catch { return null; }
+}
+
+// ---------- Kloklink: alleen de klok ----------
+// De klok heeft een eigen kanaal met eigen sleutels, afgeleid van de
+// bediensleutel. Elke bediening rekent dezelfde uit; terug kan niet. Wie de
+// kloklink heeft, komt dus nooit bij het kanaal van de crew.
+//
+// De browser kan geen openbare sleutel uitrekenen bij een gekozen geheime
+// sleutel. Daarom hier het rekenwerk van de kromme P-256 (Jacobi-coördinaten).
+const P = 2n ** 256n - 2n ** 224n + 2n ** 192n + 2n ** 96n - 1n, N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const G = [0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n, 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n, 1n];
+const mod = (a) => ((a % P) + P) % P;
+function twice([x, y, z]) {
+  const d = z * z % P, g = y * y % P, b = x * g % P, a = 3n * (x - d) * (x + d) % P, x3 = mod(a * a - 8n * b);
+  return [x3, mod(a * (4n * b - x3) - 8n * g * g), mod(2n * y * z)];
+}
+function plus(p, q) { // p en q verschillen altijd: q is de basis, p een veelvoud van twee of meer
+  if (!p) return q;
+  const [x1, y1, z1] = p, [x2, y2, z2] = q, a = z1 * z1 % P, b = z2 * z2 % P, u = x1 * b % P, s = y1 * z2 * b % P, h = mod(x2 * a - u), r = mod(y2 * z1 * a - s), hh = h * h % P, hhh = h * hh % P, v = u * hh % P, x3 = mod(r * r - hhh - 2n * v);
+  return [x3, mod(r * (v - x3) - s * hhh), h * z1 * z2 % P];
+}
+function power(a, e) { let r = 1n; for (; e; e >>= 1n, a = a * a % P) if (e & 1n) r = r * a % P; return r; }
+const bytes = (n) => Uint8Array.from(n.toString(16).padStart(64, '0').match(/../g), (x) => parseInt(x, 16));
+
+/** Sleutels van de kloklink bij deze show. */
+export async function clockKeys(keys) {
+  const raw = new Uint8Array(await crypto.subtle.sign('HMAC', await mac(keys.d), enc.encode('showfriend-klok')));
+  const d = BigInt('0x' + [...raw].map((b) => b.toString(16).padStart(2, '0')).join('')) % (N - 1n) + 1n;
+  let p = null;
+  for (const bit of d.toString(2)) { p = p && twice(p); if (bit === '1') p = plus(p, G); }
+  const i = power(p[2], P - 2n), i2 = i * i % P, pub = b64(Uint8Array.of(4, ...bytes(p[0] * i2 % P), ...bytes(p[1] * i2 % P * i % P)));
+  return { d: b64(bytes(d)), pub, id: await idOf(pub) };
 }
 
 /**
@@ -189,6 +221,9 @@ const HELLO = 25_000, GONE = 70_000, ASK = 2500, ASK_MAX = 5 * 60_000;
 /** Is dit adres te bereiken? Alleen of er antwoord komt telt, niet welk. */
 const reach = (url) => fetch(url, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(6000) }).then(() => true, () => false);
 
+/** Wie wint bij hetzelfde versienummer. Op de klok telt wat bij de bediening won. */
+const order = (state, m) => state.tie ?? m.s;
+
 /**
  * Eén show op dit scherm. role: 'ctl' (heeft keys), 'stage' of 'crew'
  * (met secret mag de crew punten afvinken).
@@ -196,8 +231,9 @@ const reach = (url) => fetch(url, { method: 'HEAD', mode: 'no-cors', cache: 'no-
  * rekenen hun eigen klok daarop om.
  */
 export class Room {
-  constructor({ id, role, keys, secret, master = false, offset = 0, packet = null, live, onState, onChange = () => {}, onOffset = () => {}, onTick, onLost = () => {}, reachable = reach }) {
+  constructor({ id, role, keys, secret, master = false, offset = 0, packet = null, live, onState, onChange = () => {}, onOffset = () => {}, onTick, onLost = () => {}, reachable = reach, main }) {
     // secret: van de crewlink; onTick(regel, klaar): vinkje van de crew bij de bediening.
+    this.main = main; // alleen bij Clock
     Object.assign(this, { id, role, keys, secret, master, offset, onState, onChange, onOffset, onTick, onLost, reachable });
     this.ticked = new Map(); this.asks = new Map(); this.pace = live?.pace ?? 1; this.downSince = Date.now(); this.ctlSeen = 0;
     this.me = b64(crypto.getRandomValues(new Uint8Array(6)));
@@ -227,12 +263,23 @@ export class Room {
     this.ready.then(() => this.hello());
     this.timer = setInterval(() => { this.hello(); this.sweep(); }, HELLO);
     this.pulse = setInterval(() => { this.pump(); this.diagnose(); }, ASK * this.pace);
+    // De bediening houdt ook het kanaal van de kloklink bij.
+    if (role === 'ctl' && !main) {
+      this.clockReady = clockKeys(keys).then((k) => {
+        if (!this.timer) return null;
+        this.clock = new Clock({ id: k.id, role: 'ctl', keys: k, live, main: this, onState() {}, onChange: () => this.onChange() });
+        if (this.packet) this.clock.show(this.state, this.packet.s, true);
+        return this.clock;
+      }).catch((e) => { console.warn('Kloklink werkt niet', e); return null; });
+    }
   }
 
   get online() { return !!this.live?.joined; }
   /** Via internet, of met een venster op dezelfde computer. */
   get linked() { return this.online || Date.now() - (this.near ?? 0) < GONE; }
   now() { return Date.now() + this.offset; }
+  /** Hoeveel schermen kijken er mee, ook via de kloklink? */
+  get screens() { return [...this.peers.values(), ...(this.clock?.peers.values() ?? [])].filter((p) => p.role !== 'ctl').length; }
 
   /**
    * Hoe staat het met de verbinding?
@@ -269,7 +316,7 @@ export class Room {
   }
 
   /** Netwerk gewisseld, of terug in beeld: klopt de verbinding nog? */
-  check() { this.live?.check(); }
+  check() { this.live?.check(); this.clock?.check(); }
 
   send(m) { this.local?.postMessage(m); this.live?.send(m); }
 
@@ -278,14 +325,20 @@ export class Room {
     this.send({ t: 'hello', c: this.me, role: this.role, rev: this.state?.rev ?? 0, t0: this.asked });
   }
 
-  /** Nieuwe stand van de bediening: ondertekenen en overal laten zien. */
+  /**
+   * Nieuwe stand van de bediening: ondertekenen en overal laten zien. Kan het
+   * versienummer in [state] meteen ophogen, zie Clock.
+   */
   publish(state) {
+    const far = this.clock?.seen;
+    if (far && takeOf(far) === takeOf(state) && far.rev >= state.rev) state.rev = far.rev + 1;
     this.state = state;
     // Even niets gehoord? Dan nagaan of dit wel aankomt.
     if (this.live?.joined && Date.now() - this.live.heard > 5000 * this.pace) this.live.check(4000);
     this.queue = this.queue.catch(() => {}).then(async () => {
       this.packet = { t: 'state', ...(await sign(this.keys, { k: 'state', c: this.me, m: this.master, sent: this.now(), state })) };
       this.send(this.packet);
+      this.clock?.show(state, this.packet.s);
     });
     return this.queue;
   }
@@ -448,11 +501,12 @@ export class Room {
         // Wacht hier een vinkje, dan telt wat de bediening stuurt. Liep zij één
         // versie achter, dan kreeg haar antwoord hetzelfde nummer als de stand hier.
         const answer = this.role === 'crew' && this.asks.size > 0 && via !== 'saved' && m.s !== this.packet?.s;
-        if (b.state.rev < mine.rev || !this.packet || (m.s <= this.packet.s && !answer)) return;
+        if (b.state.rev < mine.rev || !this.packet || (order(b.state, m) <= order(mine, this.packet) && !answer)) return;
       }
       clearTimeout(this.doubt); this.doubt = null;
       this.state = b.state;
       this.packet = m;
+      this.clock?.show(b.state, m.s, true);
       this.ticked.clear(); // een vinkje van net staat hier misschien niet in
       // Nog geen meting: een vers bericht geeft een goede eerste schatting.
       if (!this.master && !this.samples.length && via !== 'saved' && !this.offset && Math.abs(b.sent - Date.now()) > 2000 && this.peers.get(b.c)) this.setOffset(b.sent - Date.now());
@@ -473,11 +527,59 @@ export class Room {
     if (n) this.onChange();
   }
 
-  bye() { this.send({ t: 'bye', c: this.me, role: this.role }); }
+  bye() { this.send({ t: 'bye', c: this.me, role: this.role }); this.clock?.bye(); }
 
   close() {
     this.bye();
+    this.clock?.close(); this.clock = null;
     clearInterval(this.timer); this.timer = null; clearInterval(this.pulse); clearTimeout(this.relay); clearTimeout(this.echoing); clearTimeout(this.doubt);
     this.live?.close(); this.local?.close();
   }
+}
+
+/**
+ * Het kanaal van de kloklink, aan de kant van de bediening: stuurt een kale
+ * versie van de show door. Er komt nooit iets van terug in de show zelf.
+ */
+class Clock extends Room {
+  get master() { return this.main.master; }
+  set master(_) { /* volgt altijd de show */ }
+  now() { return this.main.now(); }
+  setOffset() { /* de klok van de show geldt */ }
+  diagnose() { /* doet de show al */ }
+
+  /**
+   * [sig]: handtekening van de stand in de show; het begin ervan beslist bij gelijke
+   * nummers. [late]: van een andere bediening gekregen, die het meestal zelf al
+   * doorstuurt. Dan alleen sturen als de klok het nog niet heeft.
+   */
+  show(state, sig, late = false) {
+    const thin = { ...forClock(state), tie: sig.slice(0, 8) };
+    this.state = thin;
+    if (this.live?.joined && Date.now() - this.live.heard > 5000 * this.pace) this.live.check(4000);
+    return (this.queue = this.queue.catch(() => {}).then(async () => {
+      const m = (this.packet = { t: 'state', ...(await sign(this.keys, { k: 'state', c: this.me, m: this.master, sent: this.now(), state: thin })) });
+      if (!late) return this.send(m);
+      setTimeout(() => { if (this.timer && this.packet === m && !(this.seen?.rev >= thin.rev && takeOf(this.seen) >= takeOf(thin))) this.send(m); }, 400 * this.pace);
+    }));
+  }
+
+  async handle(m, via) {
+    if (m?.t !== 'state') return super.handle(m, via);
+    // Alleen onthouden hoe ver de klok is. Loopt deze bediening daarop achter en is
+    // er niemand die de hele show nog heeft, dan zou de klok haar anders negeren.
+    const b = await open(m, this.id), s = b?.k === 'state' && b.state;
+    if (s && Number.isFinite(s.rev) && (!this.seen || takeOf(s) > takeOf(this.seen) || (takeOf(s) === takeOf(this.seen) && s.rev > this.seen.rev))) this.seen = { rev: s.rev, take: s.take };
+    // Er is hier al iets gewijzigd dat de klok niet aannam. Even wachten of de show
+    // zelf nog bijloopt; zo niet, dan opnieuw sturen met een hoger nummer.
+    const behind = () => { const mine = this.main.state; return s && mine && !mine.closed && takeOf(s) === takeOf(mine) && s.rev > mine.rev && diverged(mine, s); };
+    if (behind()) this.fix ??= setTimeout(() => {
+      this.fix = null;
+      if (!this.timer || !behind() || (this.main.live && !this.main.online)) return;
+      const next = { ...this.main.state };
+      this.main.publish(next).then(() => this.main.state === next && this.main.onState(next, this.main.packet));
+    }, 2500 * this.pace);
+  }
+
+  close() { clearTimeout(this.fix); super.close(); }
 }
