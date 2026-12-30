@@ -766,8 +766,11 @@ class Store extends ChangeNotifier {
 
   Future<CalendarSource> addCalendar(String name, String url,
       {bool personal = false}) async {
+    // Dezelfde link als een agenda die eerder is verwijderd: weer diezelfde
+    // agenda. Uren, notities en kosten horen dan vanzelf weer bij de klussen.
+    final known = (_sync.get('oldCalendars') as Map?)?[_linkMark(url)];
     final c = CalendarSource(
-        id: newId(),
+        id: known is String && !_cals.containsKey(known) ? known : newId(),
         name: name,
         url: normalizeCalendarUrl(url),
         personal: personal);
@@ -783,7 +786,20 @@ class Store extends ChangeNotifier {
     await _put('calendar', c.id, c.toMap());
   }
 
+  /// De link zelf geeft toegang tot de agenda en wordt daarom niet bewaard.
+  static String _linkMark(String url) =>
+      '${sha256.convert(utf8.encode(normalizeCalendarUrl(url)))}';
+
+  /// Alleen op dit apparaat: welke link bij een verwijderde agenda hoorde.
+  Future<void> _rememberCalendar(String id) async {
+    final c = calendar(id);
+    if (c == null) return;
+    await _sync.put('oldCalendars',
+        {...?(_sync.get('oldCalendars') as Map?), _linkMark(c.url): id});
+  }
+
   Future<void> removeCalendar(String id) async {
+    await _rememberCalendar(id);
     await _del('calendar', id);
     await _sync.delete('watch_$id');
     await _saveChanges(jobChanges.where((c) => c.calId != id));
@@ -853,8 +869,9 @@ class Store extends ChangeNotifier {
       // maar een beperkte periode) blijven bewaard voor je administratie.
       final now = DateTime.now();
       final entries = <String, dynamic>{};
+      final (renamed, replaced) = _sameJobs(c.id, events);
       for (final e in events) {
-        final key = '${c.id}|${e.uid}';
+        final key = renamed[e.uid] ?? '${c.id}|${e.uid}';
         entries[key] = Job(
           key: key,
           calId: c.id,
@@ -875,7 +892,8 @@ class Store extends ChangeNotifier {
       // Eerst toevoegen, dan pas opruimen: nooit een moment zonder klussen.
       final before = {
         for (final k in [...entries.keys, ...gone])
-          if (job(k) case final Job j) k as String: j
+          if (!replaced.contains(k))
+            if (job(k) case final Job j) k as String: j
       };
       await _jobs.putAll(entries);
       if (closed) return;
@@ -885,7 +903,7 @@ class Store extends ChangeNotifier {
             'dag staan, voor het geval het een storing is.';
       } else {
         if (closed) return;
-        await _jobs.deleteAll(gone);
+        await _jobs.deleteAll({...gone, ...replaced});
         c.error = null;
         if (closed) return;
         await _noteChanges(c, before, gone.cast<String>().toSet());
@@ -902,6 +920,53 @@ class Store extends ChangeNotifier {
     await _cals.put(c.id, cur.toMap());
     if (notify) notifyListeners();
   }
+
+  /// Een andere link kan dezelfde klussen onder een ander nummer sturen. Een
+  /// klus met dezelfde titel en tijden, waarvan het oude nummer niet meer in
+  /// de agenda staat, is dezelfde klus. Hoort er iets bij (uren, notities,
+  /// kosten), dan houdt hij zijn oude sleutel: `$1`, van nummer naar sleutel.
+  /// Anders vervangt de nieuwe de oude: `$2`, sleutels die weg kunnen.
+  (Map<String, String>, Set<String>) _sameJobs(
+      String calId, List<IcalEvent> events) {
+    String mark(String title, DateTime start, DateTime end) =>
+        '${start.millisecondsSinceEpoch}|${end.millisecondsSinceEpoch}|$title';
+    final feed = {for (final e in events) '$calId|${e.uid}'};
+    final missing = <String, List<String>>{};
+    for (final j in jobs) {
+      if (j.calId != calId || feed.contains(j.key)) continue;
+      missing.putIfAbsent(mark(j.title, j.start, j.end), () => []).add(j.key);
+    }
+    final renamed = <String, String>{}, replaced = <String>{};
+    if (missing.isEmpty) return (renamed, replaced);
+    final used = _usedJobKeys();
+    for (final e in events) {
+      final old = missing[mark(e.title, e.start, e.end)];
+      if (old == null || old.isEmpty) continue;
+      final key = old.firstWhere(used.contains, orElse: () => old.first);
+      if (!used.contains(key)) {
+        replaced.add(key);
+      } else if (!used.contains('$calId|${e.uid}')) {
+        renamed[e.uid] = key;
+        // Stond hij er al onder zijn nieuwe nummer, dan was hij dubbel.
+        if (_jobs.containsKey('$calId|${e.uid}')) {
+          replaced.add('$calId|${e.uid}');
+        }
+      } else {
+        continue; // bij allebei hoort iets: allebei houden
+      }
+      old.remove(key);
+    }
+    return (renamed, replaced);
+  }
+
+  /// Klussen waar iets bij hoort.
+  Set<String> _usedJobKeys() => {
+        for (final k in _meta.keys) '$k',
+        for (final b in [_meta, _hours, _notes, _photos, _docs])
+          for (final v in b.values)
+            if (v is Map && v['jobKey'] != null) '${v['jobKey']}',
+        for (final k in prefKeys('km0_')) k.substring(4),
+      };
 
   /// Een volledig lege agenda terwijl er nog klussen gepland stonden is
   /// meestal een storing. Pas als hij een dag leeg blijft, geloven we het.
@@ -2064,6 +2129,7 @@ class Store extends ChangeNotifier {
     if (kind == 'jobmeta') _receiptIndex = null;
     final box = _box(kind);
     if (data == null) {
+      if (kind == 'calendar') await _rememberCalendar(id);
       await box.delete(id);
       await _dropBlob(kind, id);
       if (kind == 'calendar') {

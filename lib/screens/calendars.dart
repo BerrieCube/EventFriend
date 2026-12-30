@@ -6,16 +6,19 @@ import 'common.dart';
 
 /// Opent het venster om een (nieuwe) Rentman-agenda toe te voegen.
 /// Overal in de app aan te roepen.
-Future<void> showAddCalendar(BuildContext context, {CalendarSource? edit}) {
+/// [newLink]: dezelfde agenda, alleen een andere link.
+Future<void> showAddCalendar(BuildContext context,
+    {CalendarSource? edit, bool newLink = false}) {
   return showDialog(
       context: context,
       barrierDismissible: false, // anders ben je je invoer kwijt
-      builder: (_) => _CalendarDialog(edit: edit));
+      builder: (_) => _CalendarDialog(edit: edit, newLink: newLink));
 }
 
 class _CalendarDialog extends StatefulWidget {
   final CalendarSource? edit;
-  const _CalendarDialog({this.edit});
+  final bool newLink;
+  const _CalendarDialog({this.edit, this.newLink = false});
 
   @override
   State<_CalendarDialog> createState() => _CalendarDialogState();
@@ -23,7 +26,8 @@ class _CalendarDialog extends StatefulWidget {
 
 class _CalendarDialogState extends State<_CalendarDialog> {
   late final _name = TextEditingController(text: widget.edit?.name ?? '');
-  late final _url = TextEditingController(text: widget.edit?.url ?? '');
+  late final _url = TextEditingController(
+      text: widget.newLink ? '' : widget.edit?.url ?? '');
   late bool _personal = widget.edit?.personal ?? false;
   int? _color; // null = niet gewijzigd
   String? _error;
@@ -71,9 +75,20 @@ class _CalendarDialogState extends State<_CalendarDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(widget.edit == null ? 'Agenda toevoegen' : 'Agenda wijzigen'),
+      title: Text(widget.newLink
+          ? 'Link vervangen'
+          : widget.edit == null
+              ? 'Agenda toevoegen'
+              : 'Agenda wijzigen'),
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (widget.newLink) ...[
+            Text(
+                'Plak de nieuwe link van "${widget.edit!.name}". Je afgelopen '
+                'klussen blijven staan, met alles wat erbij hoort. Komende '
+                'klussen die niet in de nieuwe link staan, verdwijnen.'),
+            const SizedBox(height: 16),
+          ] else ...[
           SegmentedButton<bool>(
             segments: const [
               ButtonSegment(
@@ -102,8 +117,10 @@ class _CalendarDialogState extends State<_CalendarDialog> {
             textCapitalization: TextCapitalization.sentences,
           ),
           const SizedBox(height: 12),
+          ],
           TextField(
             controller: _url,
+            autofocus: widget.newLink,
             decoration: const InputDecoration(
                 labelText: 'iCal-link (Rentman of Google Agenda)',
                 hintText: 'https://…/ical/…'),
@@ -121,7 +138,7 @@ class _CalendarDialogState extends State<_CalendarDialog> {
                     'Per opdrachtgever voeg je een eigen agenda toe.',
             style: const TextStyle(color: muted, fontSize: 12),
           ),
-          if (!_personal) ...[
+          if (!_personal && !widget.newLink) ...[
             const SizedBox(height: 14),
             Align(
               alignment: Alignment.centerLeft,
@@ -239,11 +256,7 @@ class CalendarsScreen extends StatelessWidget {
                     onSelected: (v) async {
                       if (v == 'sync') store.syncCalendar(c);
                       if (v == 'edit') showAddCalendar(context, edit: c);
-                      if (v == 'del' &&
-                          await confirm(context, 'Agenda verwijderen?',
-                              'De klussen uit "${c.name}" verdwijnen uit de app. Je notities en foto\'s blijven bewaard.')) {
-                        store.removeCalendar(c.id);
-                      }
+                      if (v == 'del') await _askRemove(context, c);
                     },
                     itemBuilder: (_) => const [
                       PopupMenuItem(value: 'sync', child: Text('Nu verversen')),
@@ -258,5 +271,44 @@ class CalendarsScreen extends StatelessWidget {
         );
       }),
     );
+  }
+}
+
+/// Verwijderen maakt alles los van de klussen. Vaak is een nieuwe link van
+/// hetzelfde bedrijf de bedoeling, dus die keuze staat voorop.
+Future<void> _askRemove(BuildContext context, CalendarSource c) async {
+  final choice = await showDialog<String>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: const Text('Agenda verwijderen?'),
+      content: SingleChildScrollView(
+        child: Text('Heb je een nieuwe link van hetzelfde bedrijf? Kies dan '
+            '"Link vervangen". Alles blijft dan bij je klussen staan.\n\n'
+            'Verwijder je "${c.name}", dan verdwijnen alle klussen uit deze '
+            'agenda, ook de afgelopen klussen. Wat je erbij hebt gezet raakt '
+            'los: uren, notities, foto\'s, bonnetjes, kilometers en '
+            '"gefactureerd". Je uren en notities kun je nog wel vinden, de '
+            'rest zie je niet meer.\n\n'
+            'Voeg je later precies dezelfde link weer toe op dit apparaat, dan '
+            'hoort alles weer bij elkaar. Oude klussen die de agenda niet meer '
+            'meestuurt, komen niet terug.'),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(d), child: const Text('Annuleren')),
+        TextButton(
+            onPressed: () => Navigator.pop(d, 'remove'),
+            style: TextButton.styleFrom(
+                foregroundColor: Theme.of(d).colorScheme.error),
+            child: const Text('Toch verwijderen')),
+        FilledButton(
+            onPressed: () => Navigator.pop(d, 'link'),
+            child: const Text('Link vervangen')),
+      ],
+    ),
+  );
+  if (choice == 'remove') await store.removeCalendar(c.id);
+  if (choice == 'link' && context.mounted) {
+    await showAddCalendar(context, edit: c, newLink: true);
   }
 }
