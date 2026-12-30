@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' show min;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';
@@ -19,6 +19,7 @@ import '../note_text.dart';
 import '../shared.dart';
 import '../store.dart';
 import 'common.dart';
+import 'drag_scroll.dart';
 import 'job_detail.dart';
 import 'media.dart';
 import 'reminders.dart';
@@ -1758,6 +1759,10 @@ class _NotesScreenState extends State<NotesScreen> {
   late String _space = store.notesSpace;
   final _selected = <String>{};
 
+  /// Er hangt een notitie onder de laatste: daar een plek vrijmaken.
+  final _dropAtEnd = ValueNotifier(false);
+  final _lastCard = GlobalKey();
+
   bool get _selecting => _selected.isNotEmpty;
   bool get _privateClosed => store.hasPin && !privateUnlocked;
   bool get _needsPin => _space == 'private' && _privateClosed;
@@ -1783,6 +1788,7 @@ class _NotesScreenState extends State<NotesScreen> {
     tabBack.remove('notes');
     _search.dispose();
     _searchFocus.dispose();
+    _dropAtEnd.dispose();
     super.dispose();
   }
 
@@ -2035,17 +2041,25 @@ class _NotesScreenState extends State<NotesScreen> {
     }
   }
 
-  /// Gesleepte notitie vóór [target] zetten.
-  Future<void> _moveBefore(String id, Note target, List<Note> shown) async {
+  /// Gesleepte notitie vóór [target] zetten, of met [after] erachter.
+  Future<void> _moveTo(String id, Note target, List<Note> shown,
+      {bool after = false}) async {
     if (id == target.id) return;
     final moved = store.note(id);
     if (moved == null) return;
-    final list = shown.where((n) => n.id != id).toList();
+    // Alleen buren uit hetzelfde deel: vastgezet en overige notities hebben
+    // elk hun eigen volgorde.
+    final list = shown
+        .where((n) => n.id != id && n.pinned == target.pinned)
+        .toList();
     final i = list.indexWhere((n) => n.id == target.id);
     if (i < 0) return;
-    final before = i > 0 ? list[i - 1] : null;
-    moved.order =
-        before == null ? target.order - 1 : (before.order + target.order) / 2;
+    final other = after
+        ? (i + 1 < list.length ? list[i + 1] : null)
+        : (i > 0 ? list[i - 1] : null);
+    moved.order = other == null
+        ? target.order + (after ? 1 : -1)
+        : (other.order + target.order) / 2;
     moved.pinned = target.pinned;
     await store.saveNote(moved, touch: false);
     setState(_selected.clear);
@@ -2306,7 +2320,9 @@ class _NotesScreenState extends State<NotesScreen> {
                       columns: cols,
                       width: box.maxWidth - 20,
                       notes: sec.$2,
-                      builder: (n, w) => _draggable(n, w, shown),
+                      builder: (n, w) => _draggable(n, w, shown,
+                          last: identical(n, sec.$2.last),
+                          end: identical(n, shown.last)),
                     ),
                   ),
               ],
@@ -2315,8 +2331,10 @@ class _NotesScreenState extends State<NotesScreen> {
       // Breed scherm: zoekbalk en selectiebalk staan vast boven de lijst.
       // Steeds dezelfde opbouw, zodat de plek in de lijst bewaard blijft als
       // het scherm draait of het venster breder wordt.
-      return Column(
-          children: [if (wide) _topBar(wide), Expanded(child: list)]);
+      return Column(children: [
+        if (wide) _topBar(wide),
+        Expanded(child: DragAutoScroll(child: _endTarget(list, shown)))
+      ]);
     });
   }
 
@@ -2498,7 +2516,37 @@ class _NotesScreenState extends State<NotesScreen> {
     );
   }
 
-  Widget _draggable(Note n, double width, List<Note> shown) {
+  /// Vangt op wat niet op een kaartje valt. Onder de laatste notitie betekent
+  /// dat: helemaal achteraan.
+  Widget _endTarget(Widget list, List<Note> shown) {
+    bool below(BuildContext c, String id) {
+      final at = DragAutoScroll.pointer(c);
+      final box = _lastCard.currentContext?.findRenderObject();
+      return shown.isNotEmpty &&
+          shown.last.id != id &&
+          at != null &&
+          box is RenderBox &&
+          at.dy > box.localToGlobal(Offset.zero).dy;
+    }
+
+    return Builder(
+      builder: (c) => DragTarget<String>(
+        onMove: (d) => _dropAtEnd.value = below(c, d.data),
+        onLeave: (_) => _dropAtEnd.value = false,
+        onAcceptWithDetails: (d) {
+          final end = below(c, d.data);
+          _dropAtEnd.value = false;
+          if (end) _moveTo(d.data, shown.last, shown, after: true);
+        },
+        builder: (_, __, ___) => list,
+      ),
+    );
+  }
+
+  /// [last]: laatste van zijn deel, dus ook erachter neer te zetten. [end]:
+  /// laatste van de hele lijst.
+  Widget _draggable(Note n, double width, List<Note> shown,
+      {required bool last, required bool end}) {
     final card = NoteCard(
       note: n,
       selected: _selected.contains(n.id),
@@ -2509,17 +2557,18 @@ class _NotesScreenState extends State<NotesScreen> {
       return GestureDetector(onLongPress: () => _toggle(n), child: card);
     }
     // Lang indrukken = selecteren; meteen slepen = verplaatsen of op label leggen.
-    return DragTarget<String>(
-      onWillAcceptWithDetails: (d) => d.data != n.id,
-      onAcceptWithDetails: (d) => _moveBefore(d.data, n, shown),
-      builder: (context, cand, _) => AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        padding: EdgeInsets.only(top: cand.isEmpty ? 0 : 24),
-        child: LongPressDraggable<String>(
+    final slot = _DropSlot(
+      id: n.id,
+      last: last,
+      atEnd: end ? _dropAtEnd : null,
+      onDrop: (id, after) => _moveTo(id, n, shown, after: after),
+      child: Builder(
+        builder: (context) => LongPressDraggable<String>(
           data: n.id,
           onDragStarted: () {
             HapticFeedback.selectionClick();
             _closeKeyboard();
+            DragAutoScroll.start(context);
             setState(() => _selected.add(n.id));
           },
           feedback: Material(
@@ -2534,6 +2583,7 @@ class _NotesScreenState extends State<NotesScreen> {
         ),
       ),
     );
+    return end ? KeyedSubtree(key: _lastCard, child: slot) : slot;
   }
 }
 
@@ -2710,6 +2760,68 @@ extension on Widget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: AbsorbPointer(child: this),
+      );
+}
+
+/// Plek van een notitie waar je een andere op kunt laten vallen: die komt
+/// ervoor. Bij de [last] van een deel kan het ook erachter, op de onderste
+/// helft. Er schuift ruimte open waar de notitie terechtkomt.
+class _DropSlot extends StatefulWidget {
+  final String id;
+  final bool last;
+
+  /// Er hangt een notitie in de lege ruimte onder deze.
+  final ValueListenable<bool>? atEnd;
+  final void Function(String id, bool after) onDrop;
+  final Widget child;
+  const _DropSlot(
+      {required this.id,
+      required this.last,
+      required this.onDrop,
+      required this.child,
+      this.atEnd});
+
+  @override
+  State<_DropSlot> createState() => _DropSlotState();
+}
+
+class _DropSlotState extends State<_DropSlot> {
+  bool _after = false;
+
+  bool _below() {
+    final at = DragAutoScroll.pointer(context);
+    final box = context.findRenderObject();
+    return widget.last &&
+        at != null &&
+        box is RenderBox &&
+        box.globalToLocal(at).dy > box.size.height / 2;
+  }
+
+  @override
+  Widget build(BuildContext context) => DragTarget<String>(
+        // Ook de notitie zelf: loslaten op zijn eigen plek verandert niets, en
+        // telt zo niet als loslaten in de lege ruimte eronder.
+        onMove: (_) {
+          final v = _below();
+          if (v != _after) setState(() => _after = v);
+        },
+        onAcceptWithDetails: (d) {
+          if (d.data != widget.id) widget.onDrop(d.data, _below());
+        },
+        builder: (context, cand, _) => ValueListenableBuilder(
+          valueListenable: widget.atEnd ?? const AlwaysStoppedAnimation(false),
+          builder: (context, atEnd, child) {
+            final other = cand.any((id) => id != widget.id);
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              padding: EdgeInsets.only(
+                  top: other && !_after ? 24 : 0,
+                  bottom: other && _after || atEnd ? 24 : 0),
+              child: child,
+            );
+          },
+          child: widget.child,
+        ),
       );
 }
 
