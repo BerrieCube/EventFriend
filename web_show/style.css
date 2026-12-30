@@ -141,3 +141,15 @@ button.plain{border:0;padding:4px 6px;min-height:32px;border-radius:6px;color:va
 @media(max-width:760px){.two2{display:block}.nu{position:static}.crew .pv{height:min(30vh,260px);aspect-ratio:auto}}
 #toast{width:max-content;max-width:calc(100vw - 24px)}.crew .row .pl{margin-right:8px}
 @media(max-width:560px){.ctop{flex-wrap:wrap;gap:4px 12px}.ctop [data-l]:not([data-l^=ok]):not([data-l^=busy]){order:5;flex:1 1 100%}}
+
+/* afdrukken */
+.pick{max-height:34vh;overflow:auto;margin-bottom:10px}.pick label.c{margin-bottom:4px;overflow-wrap:anywhere}.pick input:disabled{opacity:.4}
+@page{size:A4 portrait;margin:14mm}
+.paper{position:absolute;left:-9999px;top:0;width:182mm;visibility:hidden;color:#000;font:12pt/1.35 Roboto,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;text-align:left}
+.paper section{height:260mm;display:flex;flex-direction:column;overflow:hidden}
+.paper h1{font-size:20pt;line-height:1.2;overflow-wrap:anywhere}.paper .s{color:#333;margin-top:1mm}.paper h2{font-size:15pt;margin-top:4mm;padding-bottom:1mm;border-bottom:.7mm solid #000;overflow-wrap:anywhere}.paper h2 small{font-weight:400;font-size:11pt}
+.paper .in{flex:1;min-height:0;overflow:hidden}.paper table{width:100%;border-collapse:collapse;table-layout:fixed}
+.paper th{text-align:left;font-size:9.5pt;padding:1.5mm 2mm 1mm 0}.paper td{border-top:.25mm solid #999;padding:2mm 2mm 2mm 0;vertical-align:top;overflow-wrap:anywhere}
+.paper .b{width:9mm}.paper td.b i{display:block;width:4.5mm;height:4.5mm;margin-top:.5mm;border:.4mm solid #000}.paper .t{width:31mm;white-space:nowrap;font-variant-numeric:tabular-nums}.paper .d{width:26mm;white-space:nowrap}.paper .w{width:36mm}
+.paper .n{font-size:10.5pt;color:#222;margin-top:.7mm;white-space:pre-wrap}.paper footer{display:flex;justify-content:space-between;font-size:9pt;color:#333;padding-top:2mm}
+@media print{html:has(.paper),body:has(>.paper){height:auto;background:#fff}body:has(>.paper)>:not(.paper){display:none!important}.paper{position:static;visibility:visible;width:auto}.paper section{break-after:page;break-inside:avoid}.paper section:last-child{break-after:auto}}
