@@ -5,6 +5,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../format.dart';
+import '../invoice_source.dart';
 import '../pdf_export.dart' show receiptPages;
 import '../pdf_theme.dart';
 import '../store.dart';
@@ -165,8 +166,6 @@ Duration _clocked(Job j) => store.hours
     .where((h) => h.jobKey == j.key && !h.running)
     .fold(Duration.zero, (s, h) => s + h.worked);
 
-Duration _planned(Job j) => j.end.difference(j.start);
-
 /// Kaart met de klussen van één opdrachtgever, te kopiëren of als PDF.
 class ClientCard extends StatelessWidget {
   final String client;
@@ -182,7 +181,7 @@ class ClientCard extends StatelessWidget {
 
   double get _km => jobs.fold(0.0, (s, j) => s + store.kmFor(j));
   double get _exp => jobs.fold(0.0, (s, j) => s + store.costsFor(j.key).total);
-  Duration get _total => jobs.fold(Duration.zero, (s, j) => s + _planned(j));
+  Duration get _total => jobs.fold(Duration.zero, (s, j) => s + plannedFor(j));
 
   String _extras(Job j) {
     final c = store.costsFor(j.key);
@@ -208,7 +207,7 @@ class ClientCard extends StatelessWidget {
     for (final j in jobs) {
       b.writeln(j.title);
       b.writeln(
-          '  Wk ${isoWeek(j.start)} · ${_when(j)} (${duration(_planned(j))})');
+          '  Wk ${isoWeek(j.start)} · ${_when(j)} (${duration(plannedFor(j))})');
       if (j.location.isNotEmpty) b.writeln('  ${j.location}');
       final c = _clocked(j);
       if (c > Duration.zero) b.writeln('  Geklokt: ${duration(c)}');
@@ -261,7 +260,7 @@ class ClientCard extends StatelessWidget {
                 _when(j),
                 j.title,
                 j.location,
-                duration(_planned(j)),
+                duration(plannedFor(j)),
                 if (withKm) store.kmFor(j) > 0 ? kmText(store.kmFor(j)) : '',
                 if (withExp)
                   store.costsFor(j.key).total > 0
@@ -355,7 +354,7 @@ class ClientCard extends StatelessWidget {
                                     style: const TextStyle(
                                         fontWeight: FontWeight.w600)),
                                 Text(
-                                    'Wk ${isoWeek(j.start)} · ${_when(j)} · ${duration(_planned(j))}'),
+                                    'Wk ${isoWeek(j.start)} · ${_when(j)} · ${duration(plannedFor(j))}'),
                                 if (j.location.isNotEmpty)
                                   Text(j.location,
                                       style: const TextStyle(color: muted)),

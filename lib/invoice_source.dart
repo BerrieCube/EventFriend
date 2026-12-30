@@ -24,6 +24,12 @@ Rates ratesFor(String? calId) => calId == null
     ? Rates.from(storedRates(null))
     : Rates.from(storedRates(calId), storedRates(null));
 
+/// Geplande uren van een klus, zoals de factuur ze rekent: nachten tussen de
+/// dagen tellen niet mee.
+Duration plannedFor(Job j) => Duration(
+    minutes: plannedMinutes(j.start, j.end, ratesFor(j.calId).dayMinutes)
+        .fold(0, (s, m) => s + m));
+
 InvoiceJob invoiceJobFor(Job j) {
   final costs = store.costsFor(j.key), m = costs.meta;
   return InvoiceJob(

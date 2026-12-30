@@ -249,6 +249,13 @@ const _day = 24 * 60;
       : (days: (total - length) ~/ _day + 1, minutes: length);
 }
 
+/// Geplande minuten per dag, voor de factuur en alle overzichten. Een klus
+/// zonder tijden telt als hele dagen van [dayMinutes].
+List<int> plannedMinutes(DateTime start, DateTime end, int dayMinutes) {
+  final p = plannedDays(start, end);
+  return List.filled(p.days, p.minutes ?? dayMinutes);
+}
+
 /// Gewerkte minuten per dag uit ingevulde uren. Doorgaan na middernacht hoort
 /// nog bij de dag ervoor.
 List<int> workedDays(List<(DateTime, DateTime, int)> worked) {
@@ -296,7 +303,7 @@ InvoiceSection invoiceSection(InvoiceJob job, Rates r) {
           '${days.length} ${days.length == 1 ? 'dag' : 'dagen'} ingevuld.');
     }
   } else {
-    days = List.filled(plan.days, plan.minutes ?? r.dayMinutes);
+    days = plannedMinutes(job.start, job.end, r.dayMinutes);
     source = plan.minutes == null
         ? 'Planning zonder tijden'
         : 'Planning: ${plan.days > 1 ? '${plan.days} dagen van ' : ''}'

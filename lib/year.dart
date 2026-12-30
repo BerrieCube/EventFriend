@@ -4,6 +4,7 @@ library;
 import 'dart:typed_data';
 
 import 'format.dart';
+import 'invoice_source.dart';
 import 'receipts.dart';
 import 'store.dart';
 import 'xlsx.dart';
@@ -81,7 +82,7 @@ YearOverview yearOverview(int year) {
   for (final j in store.billableJobs) {
     if (j.start.year != year || j.start.isAfter(now)) continue;
     final c = clocked[j.key];
-    final y = YearJob(j, store.clientName(j), c ?? j.end.difference(j.start),
+    final y = YearJob(j, store.clientName(j), c ?? plannedFor(j),
         c != null, store.kmFor(j), store.costsFor(j.key));
     jobs.add(y);
     months[j.start.month - 1].add(y);
