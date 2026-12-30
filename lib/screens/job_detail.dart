@@ -7,6 +7,7 @@ import '../pdf_export.dart';
 import '../showfriend_logo.dart';
 import '../store.dart';
 import '../travel.dart';
+import 'clashes.dart';
 import 'common.dart';
 import 'contacts.dart';
 import 'dashboard.dart' show TravelLine;
@@ -188,6 +189,7 @@ class JobDetailScreen extends StatelessWidget {
                       if (job.location.isNotEmpty)
                         Text(job.location,
                             style: const TextStyle(color: muted)),
+                      ClashLines(job.key, dismiss: true),
                       const SizedBox(height: 12),
                       ActionRow([
                         if (job.location.isNotEmpty)

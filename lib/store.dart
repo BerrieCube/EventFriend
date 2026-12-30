@@ -1346,6 +1346,17 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---------- Dubbele boeking en rust (per apparaat, zie rest.dart) ----------
+  Set<String> get acceptedClashes => _syncSet('clashOk');
+
+  Future<void> acceptClashes(List<String> marks) async {
+    // Alleen de laatste onthouden: oude klussen komen niet meer terug.
+    final all = [...acceptedClashes.difference(marks.toSet()), ...marks];
+    await _sync.put(
+        'clashOk', all.sublist(all.length > 200 ? all.length - 200 : 0));
+    notifyListeners();
+  }
+
   /// Eén keer om toestemming voor meldingen gevraagd?
   bool get askedPermission => _sync.get('askedPermission') == true;
   Future<void> setAskedPermission() => _sync.put('askedPermission', true);

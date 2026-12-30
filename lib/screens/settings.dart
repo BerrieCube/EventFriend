@@ -7,6 +7,7 @@ import '../background.dart';
 import '../config.dart';
 import '../format.dart';
 import '../moneybird.dart';
+import '../rest.dart';
 import '../store.dart';
 import '../sync.dart';
 import '../travel.dart';
@@ -313,6 +314,25 @@ List<Widget> _jobItems(BuildContext context) => [
               ),
             ),
         ]),
+      ),
+      _gap,
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.hotel_outlined),
+          title: const Text('Rust tussen klussen'),
+          subtitle: const Text(
+              'Waarschuwing in de app als er minder tussen twee dagen zit. '
+              'Een dubbele boeking zie je altijd.'),
+          trailing: DropdownButton<int>(
+            value: restChoices.contains(minRestHours) ? minRestHours : 11,
+            underline: const SizedBox(),
+            items: [
+              for (final h in restChoices)
+                DropdownMenuItem(value: h, child: Text(h == 0 ? 'Uit' : '$h uur')),
+            ],
+            onChanged: (h) => store.setPref('minRest', h),
+          ),
+        ),
       ),
     ];
 

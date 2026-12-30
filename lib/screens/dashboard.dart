@@ -13,6 +13,7 @@ import 'apps.dart';
 import '../travel.dart';
 import 'calendars.dart';
 import 'changes.dart';
+import 'clashes.dart';
 import 'clock.dart';
 import 'common.dart';
 import '../theme.dart' show amber;
@@ -322,6 +323,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     const UpdateCard(),
                     const ChangesCard(),
+                    const ClashCard(),
                     if (store.calendars.isEmpty)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),

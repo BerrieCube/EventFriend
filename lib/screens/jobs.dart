@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../format.dart';
 import '../store.dart';
 import 'calendars.dart';
+import 'clashes.dart';
 import 'common.dart';
 import 'job_detail.dart';
 import 'overview.dart';
@@ -202,11 +203,15 @@ class JobCard extends StatelessWidget {
             ClientLabel(j),
             Text(j.title),
           ]),
-          subtitle: Text([
-            if (showDate) '${dateShort(j.start)} · wk ${isoWeek(j.start)}',
-            '${hm(j.start)}–${hm(j.end)}',
-            if (j.location.isNotEmpty) j.location,
-          ].join(' · ')),
+          subtitle:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text([
+              if (showDate) '${dateShort(j.start)} · wk ${isoWeek(j.start)}',
+              '${hm(j.start)}–${hm(j.end)}',
+              if (j.location.isNotEmpty) j.location,
+            ].join(' · ')),
+            if (j.end.isAfter(DateTime.now())) ClashLines(j.key),
+          ]),
           trailing: trailing ??
               ((notes + photos) > 0 || invoiced
                   ? Row(mainAxisSize: MainAxisSize.min, children: [
