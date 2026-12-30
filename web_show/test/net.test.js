@@ -305,6 +305,54 @@ test('bediening loopt achter op de telefoon: gelijktrekken en het vinkje toch ve
   assert.deepEqual(done.at(-1), ['r1', true]);
 });
 
+/** Ondertekende stand die bij gelijk nummer wint (sterk) of verliest van [than]. */
+async function packed(k, state, than, strong) {
+  for (;;) { const m = { t: 'state', ...(await sign(k, { k: 'state', m: true, state })) }; if (!than || (m.s > than.s) === strong) return m; }
+}
+
+test('bediening loopt precies één versie achter: haar antwoord heeft hetzelfde nummer en telt toch', async (t) => {
+  const { ctl, crew, done, lost, k } = await floor(t);
+  // Sterkste handtekening, zodat het antwoord van de bediening het bij gelijk nummer altijd verliest.
+  const m = await packed(k, st(2, { rows: { r2: true } })); await crew.handle({ ...m }); crew.packet = { ...m, s: '~' };
+  crew.ask('r1', true); await wait(1500);
+  assert.deepEqual([done, lost, crew.asks.size, crew.state.rows, crew.state.rev], [[['r1', true]], [], 0, { r1: true }, ctl.state.rev]);
+});
+
+test('zelfde nummer, andere inhoud, en bij de bediening staat het al goed: de telefoon neemt dat over', async (t) => {
+  const { ctl, crew, lost, k } = await floor(t);
+  await ctl.publish(st(2, { rows: { r1: true } })); await wait(30);
+  ctl.onTick = () => {}; // staat al zo, dus er verandert niets
+  crew.state = st(2, { rows: {} }); crew.packet = { ...(await packed(k, crew.state)), s: '~' };
+  crew.ask('r1', true); await wait(12_000 * PACE);
+  assert.deepEqual([lost, crew.asks.size, crew.state.rows], [[], 0, { r1: true }]);
+});
+
+test('laptop nog op 0.1.35 streept het vinkje af en neemt daarna de stand van de telefoon over', async (t) => {
+  const { ctl, crew, done, lost, k } = await floor(t);
+  ctl.ticked.clear = () => {}; // vergat verwerkte nummers toen niet
+  const send = ctl.send.bind(ctl); ctl.send = (m) => { if (m.t !== 'ack') send(m); }; // en bevestigde niet
+  await crew.handle(await packed(k, st(50, { rows: {} })));
+  // Pas na de eerste poging komt de nieuwere stand bij de laptop.
+  crew.ask('r1', true); await wait(20); assert.equal(done.length, 1);
+  await wait(38_000 * PACE);
+  assert.deepEqual([lost, crew.asks.size, crew.state.rows, crew.state.rev], [[], 0, { r1: true }, ctl.state.rev]);
+});
+
+test('gelijk nummer zonder vinkje onderweg: overal wint nog steeds dezelfde', async (t) => {
+  const { crew, k } = await floor(t), a = await packed(k, st(2, { by: 'a' })), b = await packed(k, st(2, { by: 'b' }), a, false);
+  await crew.handle(a); await crew.handle(b); assert.equal(crew.state.by, 'a');
+});
+
+test('wel een bediening gehoord, maar geen bevestiging: andere melding dan bij niet verwerkt', async (t) => {
+  const { ctl, crew, lost, k, L } = await floor(t);
+  ctl.close(); await wait(50);
+  // Zoals Companion via internet: heeft de sleutels, maar doet niets met vinkjes.
+  const comp = new Room({ id: k.id, role: 'ctl', keys: k, live: L(), onState() {} }); t.after(() => comp.close());
+  comp.local.close(); comp.local = null;
+  await wait(100); crew.ask('r1', true); await wait(40_000 * PACE);
+  assert.deepEqual(lost, [['r1', 'unsure']]);
+});
+
 test('bediening is er wel maar verwerkt het vinkje niet: dat zegt de melding ook', async (t) => {
   const { ctl, crew, lost } = await floor(t);
   ctl.onTick = () => {};
