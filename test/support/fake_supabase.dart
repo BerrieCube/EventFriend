@@ -15,6 +15,9 @@ class FakeSupabase {
   final records = <String, Map<String, dynamic>>{};
   final log = <String>[];
 
+  /// Foto's en documenten: "bak/pad" -> inhoud.
+  final files = <String, List<int>>{};
+
   /// Welke kolommen er zijn opgevraagd, per soort.
   final selects = <String>[];
   int refreshes = 0;
@@ -175,6 +178,21 @@ class FakeSupabase {
       return;
     }
     if (delay > Duration.zero) await Future<void>.delayed(delay);
+    if (r.uri.path.startsWith('/storage/v1/object/')) {
+      final name = r.uri.path.substring('/storage/v1/object/'.length);
+      if (r.method == 'GET') {
+        final bytes = files[name];
+        r.response.statusCode = bytes == null ? 404 : 200;
+        r.response.add(bytes ?? utf8.encode('{}'));
+      } else {
+        // Zoals het binnenkwam, dus met de verpakking eromheen.
+        files[name] = [await for (final part in r) ...part];
+        r.response
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({'Key': name, 'Id': name}));
+      }
+      return r.response.close();
+    }
     final text = await utf8.decodeStream(r);
     final body = text.isEmpty ? null : jsonDecode(text);
     final p = r.uri.path, q = r.uri.queryParameters;

@@ -175,11 +175,15 @@ void main() {
       feed('a', [event('1', 'Oud', past), event('2', 'Straks', next)]);
       final c = await store.addCalendar('Klant', link('a'));
       await use(named('Oud'));
+      await use(named('Straks'));
       await store.removeCalendar(c.id);
-      expect(store.jobs, isEmpty);
+      expect(store.jobs.map((j) => j.title), ['Oud']);
+      expectUsed('Oud');
+      expect(store.clientName(named('Oud')), 'Klant');
       final again = await store.addCalendar('Klant BV', ' ${link('a')} ');
       expect(again.id, c.id);
       expectUsed('Oud');
+      expectUsed('Straks');
       expect(store.clientName(named('Oud')), 'Klant BV');
     });
 
@@ -239,15 +243,15 @@ void main() {
     final sent = account.data('calendar', c.id)!;
     expect(sent.keys.toSet(), {'id', 'name', 'url', 'enabled', 'personal'},
         reason: 'opbouw van de gegevens is niet veranderd');
-    expect(
-        account.records.keys.where((k) => k.startsWith('setting|')), isEmpty);
+    expect(account.records.keys.where((k) => k.startsWith('job|')), isEmpty);
     expectUsed('Oud');
 
     // Op een ander apparaat verwijderd, hier teruggezet.
     account.assistant('calendar', c.id, null);
     await sync.run();
-    expect(store.jobs, isEmpty);
-    await store.addCalendar('Klant', link('a'));
+    expect(store.calendars, isEmpty);
+    expectUsed('Oud');
+    expect((await store.addCalendar('Klant', link('a'))).id, c.id);
     expectUsed('Oud');
     sync.cancelAuto();
     await sync.run();
@@ -340,8 +344,7 @@ void main() {
     await t.tap(find.text('Toch verwijderen'));
     await settle(t);
     expect(store.calendars, isEmpty);
-    expect(store.jobs, isEmpty);
-    expect(store.notes, hasLength(1), reason: 'er wordt niets gewist');
+    expectUsed('Oud');
     await stop(t);
   });
 }

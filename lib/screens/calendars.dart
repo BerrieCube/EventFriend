@@ -274,24 +274,28 @@ class CalendarsScreen extends StatelessWidget {
   }
 }
 
-/// Verwijderen maakt alles los van de klussen. Vaak is een nieuwe link van
-/// hetzelfde bedrijf de bedoeling, dus die keuze staat voorop.
+/// Verwijderen maakt alles los van de komende klussen. Vaak is een nieuwe link
+/// van hetzelfde bedrijf de bedoeling, dus die keuze staat voorop.
 Future<void> _askRemove(BuildContext context, CalendarSource c) async {
   final choice = await showDialog<String>(
     context: context,
     builder: (d) => AlertDialog(
       title: const Text('Agenda verwijderen?'),
       content: SingleChildScrollView(
-        child: Text('Heb je een nieuwe link van hetzelfde bedrijf? Kies dan '
-            '"Link vervangen". Alles blijft dan bij je klussen staan.\n\n'
-            'Verwijder je "${c.name}", dan verdwijnen alle klussen uit deze '
-            'agenda, ook de afgelopen klussen. Wat je erbij hebt gezet raakt '
-            'los: uren, notities, foto\'s, bonnetjes, kilometers en '
-            '"gefactureerd". Je uren en notities kun je nog wel vinden, de '
-            'rest zie je niet meer.\n\n'
-            'Voeg je later precies dezelfde link weer toe op dit apparaat, dan '
-            'hoort alles weer bij elkaar. Oude klussen die de agenda niet meer '
-            'meestuurt, komen niet terug.'),
+        child: Text(c.personal
+            ? 'Heb je een nieuwe link van dezelfde agenda? Kies dan "Link '
+                'vervangen".\n\n'
+                'Verwijder je "${c.name}", dan verdwijnen alle afspraken uit '
+                'deze agenda. Wat je erbij hebt gezet, zoals notities en '
+                'foto\'s, raakt los.'
+            : 'Heb je een nieuwe link van hetzelfde bedrijf? Kies dan '
+                '"Link vervangen". Alles blijft dan bij je klussen staan.\n\n'
+                'Verwijder je "${c.name}", dan blijven je afgelopen klussen '
+                'staan, met alles wat erbij hoort.\n\n'
+                'De komende klussen verdwijnen. Wat je daar al bij hebt gezet '
+                'raakt los: uren, notities, foto\'s, bonnetjes, kilometers en '
+                '"gefactureerd". Voeg je later precies dezelfde link weer toe '
+                'op dit apparaat, dan hoort alles weer bij elkaar.'),
       ),
       actions: [
         TextButton(

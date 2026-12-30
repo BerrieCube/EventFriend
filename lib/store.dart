@@ -684,6 +684,10 @@ class Store extends ChangeNotifier {
     // Oudere versies bewaarden de pincode leesbaar.
     final old = _sync.get('privatePin');
     if (old is String && !hasPin) await setPin(old);
+    // Bewaarde klussen die een oudere versie wel ophaalde, maar niet kende.
+    for (final k in prefKeys(keptPrefix)) {
+      await _showKept(pref(k));
+    }
   }
 
   /// Een oudere app-versie zette onbekende soorten (zoals 'jobmeta') bij de
@@ -775,6 +779,7 @@ class Store extends ChangeNotifier {
         url: normalizeCalendarUrl(url),
         personal: personal);
     await _put('calendar', c.id, c.toMap());
+    if (_prefs.containsKey('$_clientPrefix${c.id}')) await _keepClient(c);
     await syncCalendar(c);
     return c;
   }
@@ -784,6 +789,7 @@ class Store extends ChangeNotifier {
     // Andere agenda achter deze naam: verschillen zijn dan geen wijzigingen.
     if (calendar(c.id)?.url != c.url) await _sync.delete('watch_${c.id}');
     await _put('calendar', c.id, c.toMap());
+    if (_prefs.containsKey('$_clientPrefix${c.id}')) await _keepClient(c);
   }
 
   /// De link zelf geeft toegang tot de agenda en wordt daarom niet bewaard.
@@ -800,14 +806,182 @@ class Store extends ChangeNotifier {
 
   Future<void> removeCalendar(String id) async {
     await _rememberCalendar(id);
+    final c = calendar(id);
+    if (c != null) {
+      await _keepPast(c, all: true);
+      if (c.personal) {
+        await _dropKept(_keysOf(id).where((k) => _kept(k) != null));
+      } else if (_keysOf(id).any((k) => _kept(k) != null)) {
+        await _keepClient(c);
+      }
+    }
     await _del('calendar', id);
     await _sync.delete('watch_$id');
     await _saveChanges(jobChanges.where((c) => c.calId != id));
-    final keys = _jobs.keys
-        .where((k) => _m(_jobs.get(k))['calId'] == id)
-        .toList();
-    await _jobs.deleteAll(keys);
+    await _forgetJobs(id);
     notifyListeners();
+  }
+
+  List<String> _keysOf(String calId) => [
+        for (final k in _jobs.keys)
+          if (_m(_jobs.get(k))['calId'] == calId) '$k'
+      ];
+
+  /// De agenda is weg: alleen afgelopen klussen die bewaard zijn blijven.
+  Future<void> _forgetJobs(String calId) => _jobs.deleteAll([
+        for (final k in _keysOf(calId))
+          if (_kept(k) == null || !_isPast(_jobs.get(k))) k
+      ]);
+
+  // ---------- Afgelopen klussen bewaren in het account ----------
+  // Klussen uit een agenda staan alleen op het apparaat. Is een klus voorbij,
+  // dan gaat er een kopie mee als instelling, zodat de database en de gewone
+  // klussen (die de assistent leest) hetzelfde blijven:
+  //   klus_<kenmerk van de sleutel>: de klus zoals hij in de lijst staat
+  //   klant_<agenda>: de naam, voor als de agenda later wordt verwijderd
+  static const keptPrefix = 'klus_', _clientPrefix = 'klant_';
+
+  static bool isKept(String settingId) =>
+      settingId.startsWith(keptPrefix) || settingId.startsWith(_clientPrefix);
+
+  static String keptId(String jobKey) => '$keptPrefix'
+      '${sha256.convert(utf8.encode(jobKey)).toString().substring(0, 24)}';
+
+  Map? _kept(String jobKey) => switch (pref(keptId(jobKey))) {
+        final Map m => m,
+        _ => null,
+      };
+
+  static bool _isPast(Object? job) =>
+      job is Map &&
+      !(_date(job['end'] ?? job['start'])?.isAfter(DateTime.now()) ?? true);
+
+  Future<void> _keepClient(CalendarSource c) async {
+    final id = '$_clientPrefix${c.id}';
+    if (pref(id) != c.name) await setPref(id, c.name);
+  }
+
+  /// Zet een bewaarde klus in de lijst als hij daar nog niet in staat.
+  Future<void> _showKept(Object? v) async {
+    if (isNoteFriend || v is! Map || !_isPast(v)) return;
+    final key = v['key'], cal = v['calId'];
+    if (key is! String || cal is! String || _jobs.containsKey(key)) return;
+    if (_date(v['start']) == null || calendar(cal)?.personal == true) return;
+    await _jobs.put(key, Map<String, dynamic>.from(v));
+  }
+
+  Set<String> _syncSet(String key) =>
+      {...?(_sync.get(key) as List?)?.cast<String>()};
+
+  /// Bewaart afgelopen klussen van [c]. [feed]: wat er nu in de agenda staat,
+  /// vóórdat het in de lijst komt; null als de agenda niet is opgehaald.
+  ///
+  /// Schrijft alleen als een klus nog niet bewaard is, of als de agenda zelf
+  /// iets anders stuurt dan dit apparaat al had. Zo kunnen twee apparaten
+  /// elkaar nooit blijven overschrijven. [all]: ook twijfelgevallen.
+  Future<void> _keepPast(CalendarSource c,
+      {Map<String, dynamic>? feed, bool all = false}) async {
+    if (isNoteFriend || c.personal) return;
+    final fresh = <String, dynamic>{}; // nog niet bewaard
+    final changed = <String, dynamic>{};
+    final dropped = _syncSet('droppedJobs');
+    for (final MapEntry(:key, :value) in (feed ?? const {}).entries) {
+      final old = _kept(key);
+      if (old == null) {
+        if (_isPast(value)) {
+          // Eerder vervallen en nu toch doorgegaan: dat is wel een wijziging.
+          (dropped.contains(keptId(key)) ? changed : fresh)[key] = value;
+        }
+      } else if (!sameJson(old, value) && !sameJson(_jobs.get(key), value)) {
+        changed[key] = value;
+      }
+    }
+    // Wat niet meer in de agenda staat. Een klus die vervalt terwijl dit
+    // apparaat lang niet heeft opgehaald, lijkt daarna op een afgelopen klus.
+    // Die telt alleen als hij vlak voor of na het begin nog in de agenda stond,
+    // of als er iets bij hoort.
+    final seen = c.lastSync, unsure = _syncSet('unsureJobs');
+    final had = unsure.length;
+    Set<String>? used;
+    final back = <String, dynamic>{};
+    for (final k in _keysOf(c.id)) {
+      if (feed?.containsKey(k) ?? false) continue;
+      final m = _jobs.get(k);
+      if (!_isPast(m)) continue;
+      final old = _kept(k);
+      if (old != null) {
+        if (_isPast(old) && !sameJson(old, m)) back[k] = old;
+        continue;
+      }
+      final start = _date(_m(m)['start']), end = _date(_m(m)['end']) ?? start;
+      if (start == null) continue;
+      if (seen != null &&
+          end!.isAfter(seen) &&
+          start.subtract(const Duration(days: 1)).isAfter(seen)) {
+        if (feed != null) unsure.add(k);
+        if (!all && !(used ??= _usedJobKeys()).contains(k)) continue;
+      } else if (!all &&
+          unsure.contains(k) &&
+          !(used ??= _usedJobKeys()).contains(k)) {
+        continue;
+      }
+      fresh[k] = m;
+    }
+    if (unsure.length != had) await _sync.put('unsureJobs', unsure.toList());
+    if (back.isNotEmpty) await _jobs.putAll(back);
+    if (changed.isNotEmpty) {
+      await _putPrefs({
+        for (final e in changed.entries) keptId(e.key): {'v': e.value}
+      }, DateTime.now().toUtc().toIso8601String());
+      dropped.removeAll(changed.keys.map(keptId));
+      await _sync.put('droppedJobs', dropped.toList());
+    }
+    if (fresh.isNotEmpty) {
+      // Staat hij al in het account, dan gaat die versie voor.
+      await _putPrefs({
+        for (final e in fresh.entries) keptId(e.key): {'v': e.value},
+        if (!_prefs.containsKey('$_clientPrefix${c.id}'))
+          '$_clientPrefix${c.id}': {'v': c.name},
+      }, oldStamp);
+    }
+  }
+
+  /// Veel instellingen in één keer, zodat honderden klussen vlot gaan.
+  Future<void> _putPrefs(Map<String, Map<String, dynamic>?> all, String stamp) async {
+    final d = dirty, b = _bases;
+    for (final id in all.keys) {
+      final key = 'setting|$id';
+      if (stamp != oldStamp && (d[key] == null || d[key] == oldStamp)) {
+        b[key] = {'d': localRecord('setting', id)};
+      }
+      d[key] = stamp;
+    }
+    await Future.wait([
+      _sync.putAll({'dirty': d, 'base': b}),
+      _prefs.putAll({
+        for (final e in all.entries)
+          if (e.value != null) e.key: e.value
+      }),
+      _prefs.deleteAll([
+        for (final e in all.entries)
+          if (e.value == null) e.key
+      ]),
+    ]);
+    notifyListeners();
+    onLocalChange?.call();
+  }
+
+  /// Vervallen of vervangen: de kopie kan weg, op alle apparaten.
+  Future<void> _dropKept(Iterable<String> jobKeys) async {
+    final ids = [
+      for (final k in jobKeys)
+        if (_kept(k) != null) keptId(k)
+    ];
+    if (ids.isEmpty) return;
+    await _sync.put(
+        'droppedJobs', {..._syncSet('droppedJobs'), ...ids}.toList());
+    await _putPrefs({for (final id in ids) id: null},
+        DateTime.now().toUtc().toIso8601String());
   }
 
   /// Alle agenda's ophalen. Met [olderThan] alleen agenda's die langer dan
@@ -820,6 +994,9 @@ class Store extends ChangeNotifier {
         .where((c) =>
             c.enabled && (limit == null || !(c.lastSync?.isAfter(limit) ?? false)))
         .toList();
+    for (final c in calendars.where((c) => !c.enabled)) {
+      await _keepPast(c);
+    }
     if (todo.isEmpty) return;
     syncing = true;
     notifyListeners();
@@ -869,7 +1046,7 @@ class Store extends ChangeNotifier {
       // maar een beperkte periode) blijven bewaard voor je administratie.
       final now = DateTime.now();
       final entries = <String, dynamic>{};
-      final (renamed, replaced) = _sameJobs(c.id, events);
+      final (renamed, replaced) = _sameJobs(c, events);
       for (final e in events) {
         final key = renamed[e.uid] ?? '${c.id}|${e.uid}';
         entries[key] = Job(
@@ -889,6 +1066,8 @@ class Store extends ChangeNotifier {
       }).toList();
       // Agenda intussen verwijderd: niets terugzetten.
       if (!_cals.containsKey(c.id)) return;
+      if (events.isNotEmpty) await _keepPast(c, feed: entries);
+      if (closed || !_cals.containsKey(c.id)) return;
       // Eerst toevoegen, dan pas opruimen: nooit een moment zonder klussen.
       final before = {
         for (final k in [...entries.keys, ...gone])
@@ -903,6 +1082,7 @@ class Store extends ChangeNotifier {
             'dag staan, voor het geval het een storing is.';
       } else {
         if (closed) return;
+        await _dropKept({...gone.cast<String>(), ...replaced});
         await _jobs.deleteAll({...gone, ...replaced});
         c.error = null;
         if (closed) return;
@@ -910,6 +1090,7 @@ class Store extends ChangeNotifier {
       }
     } catch (e) {
       c.error = 'Ophalen mislukt: ${e.toString().replaceFirst('Exception: ', '')}';
+      if (!closed && _cals.containsKey(c.id)) await _keepPast(c);
     }
     // Alleen de ophaalstatus bijwerken: de agenda kan intussen zijn gewijzigd.
     final cur = closed ? null : calendar(c.id);
@@ -926,14 +1107,20 @@ class Store extends ChangeNotifier {
   /// de agenda staat, is dezelfde klus. Hoort er iets bij (uren, notities,
   /// kosten), dan houdt hij zijn oude sleutel: `$1`, van nummer naar sleutel.
   /// Anders vervangt de nieuwe de oude: `$2`, sleutels die weg kunnen.
+  ///
+  /// Geldt ook voor bewaarde klussen van een verwijderde agenda: wie die
+  /// opnieuw toevoegt, krijgt ze niet dubbel.
   (Map<String, String>, Set<String>) _sameJobs(
-      String calId, List<IcalEvent> events) {
+      CalendarSource c, List<IcalEvent> events) {
+    final calId = c.id;
     String mark(String title, DateTime start, DateTime end) =>
         '${start.millisecondsSinceEpoch}|${end.millisecondsSinceEpoch}|$title';
     final feed = {for (final e in events) '$calId|${e.uid}'};
     final missing = <String, List<String>>{};
     for (final j in jobs) {
-      if (j.calId != calId || feed.contains(j.key)) continue;
+      final left =
+          !c.personal && !j.isManual && !_cals.containsKey(j.calId);
+      if (j.calId != calId && !left || feed.contains(j.key)) continue;
       missing.putIfAbsent(mark(j.title, j.start, j.end), () => []).add(j.key);
     }
     final renamed = <String, String>{}, replaced = <String>{};
@@ -1281,7 +1468,11 @@ class Store extends ChangeNotifier {
   // ---------- Klussen ----------
   /// Naam van de opdrachtgever (= naam van de agenda) of "Eigen klus".
   String clientName(Job j) =>
-      j.isManual ? 'Eigen klus' : (calendar(j.calId)?.name ?? 'Onbekend');
+      j.isManual ? 'Eigen klus' : _calendarName(j.calId);
+
+  /// Ook van een verwijderde agenda, zolang er klussen van bewaard zijn.
+  String _calendarName(String id) =>
+      calendar(id)?.name ?? '${pref('$_clientPrefix$id', 'Onbekend')}';
 
   List<Job> get jobs =>
       _all(_jobs, Job.fromMap)
@@ -2129,13 +2320,24 @@ class Store extends ChangeNotifier {
     if (kind == 'jobmeta') _receiptIndex = null;
     final box = _box(kind);
     if (data == null) {
-      if (kind == 'calendar') await _rememberCalendar(id);
+      final c = kind == 'calendar' ? calendar(id) : null;
+      if (c != null) {
+        await _rememberCalendar(id);
+        await _keepPast(c);
+      }
+      final kept = kind == 'setting' && id.startsWith(keptPrefix)
+          ? pref(id)
+          : null;
       await box.delete(id);
       await _dropBlob(kind, id);
-      if (kind == 'calendar') {
-        final keys =
-            _jobs.keys.where((k) => _m(_jobs.get(k))['calId'] == id).toList();
-        await _jobs.deleteAll(keys);
+      if (kind == 'calendar') await _forgetJobs(id);
+      if (kept is Map && kept['key'] is String) {
+        final key = kept['key'] as String;
+        await _sync.put(
+            'droppedJobs', {..._syncSet('droppedJobs'), id}.toList());
+        if (_isPast(_jobs.get(key)) && !_usedJobKeys().contains(key)) {
+          await _jobs.delete(key);
+        }
       }
       return;
     }
@@ -2183,6 +2385,7 @@ class Store extends ChangeNotifier {
       }
     }
     await box.put(id, m);
+    if (kind == 'setting' && id.startsWith(keptPrefix)) await _showKept(m['v']);
   }
 
   /// Alle lokale gegevens markeren om te uploaden (bij eerste keer inloggen).
@@ -2300,6 +2503,9 @@ class Store extends ChangeNotifier {
       data = {...data, 'color': Note.noColor};
     }
     await _put(kind, id, data);
+    if (kind == 'setting' && id.startsWith(keptPrefix)) {
+      await _showKept(data['v']);
+    }
     return true;
   }
 }

@@ -477,7 +477,7 @@ class SyncService extends ChangeNotifier {
 
   Future<bool> _pullOne(String uid, String kind, String id,
       Map<String, dynamic> r, List<String> newCalendars) async {
-    if (isNoteFriend && !_noteFriendWants(kind, r['data'])) return true;
+    if (isNoteFriend && !_noteFriendWants(kind, id, r['data'])) return true;
     final data = r['deleted'] == true || r['data'] == null
         ? null
         : Map<String, dynamic>.from(r['data'] as Map);
@@ -524,8 +524,10 @@ class SyncService extends ChangeNotifier {
 
 /// NoteFriend haalt alleen notities, hun afbeeldingen, instellingen en
 /// eigen klussen op (geen agenda's, uren, documenten of klusfoto's).
-bool _noteFriendWants(String kind, dynamic data) {
+bool _noteFriendWants(String kind, String id, dynamic data) {
   if (!noteFriendKinds.contains(kind)) return false;
+  // Bewaarde klussen uit agenda's zijn alleen voor EventFriend.
+  if (kind == 'setting' && Store.isKept(id)) return false;
   if (kind == 'photo' && data is Map) {
     final key = data['jobKey'];
     return key is String && key.startsWith('note:');
