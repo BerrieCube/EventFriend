@@ -2491,6 +2491,23 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Langer dan een maand geleden (of nog nooit) een kopie gemaakt, terwijl er
+  /// wel iets te bewaren is.
+  bool backupDue(DateTime now) {
+    if (_jobs.isEmpty && _notes.isEmpty && _hours.isEmpty) return false;
+    final later = _date(_sync.get('backupLater'));
+    if (later != null && now.isBefore(later)) return false;
+    final last = lastBackup;
+    return last == null ||
+        !DateTime(last.year, last.month + 1, last.day).isAfter(now);
+  }
+
+  Future<void> snoozeBackup(DateTime now) async {
+    await _sync.put('backupLater',
+        DateTime(now.year, now.month, now.day + 7).toIso8601String());
+    notifyListeners();
+  }
+
   /// Zet één gegeven terug. Geeft false als er niets te doen was.
   Future<bool> restoreRecord(String kind, String id, Map<String, dynamic> data,
       {required bool overwrite, Uint8List? bytes}) async {

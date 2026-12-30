@@ -10,6 +10,7 @@ import '../format.dart';
 import '../note_text.dart';
 import '../store.dart';
 import 'apps.dart';
+import 'backup_card.dart';
 import '../travel.dart';
 import 'calendars.dart';
 import 'changes.dart';
@@ -324,6 +325,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     const UpdateCard(),
                     const ChangesCard(),
                     const ClashCard(),
+                    const BackupCard(),
                     if (store.calendars.isEmpty)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
