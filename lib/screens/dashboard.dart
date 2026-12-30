@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -15,7 +16,9 @@ import 'changes.dart';
 import 'clock.dart';
 import 'common.dart';
 import '../theme.dart' show amber;
+import 'dashboard_drop.dart';
 import 'docs.dart';
+import 'drag_scroll.dart';
 import 'expenses.dart' show askHomeAddress;
 import 'job_detail.dart';
 import 'notes.dart';
@@ -84,6 +87,28 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   bool _editing = false;
+
+  /// Per blok (op volgorde), om te meten waar het staat.
+  final _blockKeys = <GlobalKey>[];
+  final _blocksKey = GlobalKey();
+
+  /// Waar het gesleepte blok nu zou landen, en bij welke indeling dat hoort.
+  final _drop = ValueNotifier<(DashDrop, String)?>(null);
+
+  /// De lijn ligt boven het gesleepte blok (anders zit hij er vaak onder) en
+  /// schuift met de lijst mee.
+  final _lineLink = LayerLink();
+  OverlayEntry? _lineEntry;
+
+  @override
+  void dispose() {
+    _hideLine();
+    _drop.dispose();
+    super.dispose();
+  }
+
+  static String _print(List<DashItem> items) =>
+      jsonEncode([for (final i in items) i.toMap()]);
 
   List<DashItem> get _items =>
       store.dashboard?.map(DashItem.fromMap).toList() ?? defaultDashboard();
@@ -267,9 +292,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
           final cols = (box.maxWidth / 230).floor().clamp(2, 6);
           final unit = (box.maxWidth - pad * 2 - gap * (cols - 1)) / cols;
           double widthOf(DashItem i) => i.wide ? unit * 2 + gap : unit;
+          while (_blockKeys.length < items.length) {
+            _blockKeys.add(GlobalKey());
+          }
           return RefreshIndicator(
               onRefresh: refreshAll,
-              child: ListView(
+              child: DragAutoScroll(
+                  child: _dropArea(items, cols, gap, ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(pad, 4, pad, 24),
                 children: [
@@ -311,13 +340,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                   ],
                   if (_editing)
-                    Wrap(spacing: gap, runSpacing: gap, children: [
-                      for (var i = 0; i < items.length; i++)
-                        SizedBox(
-                          width: widthOf(items[i]),
-                          child: _editable(items, i, widthOf(items[i])),
-                        ),
-                    ])
+                    CompositedTransformTarget(
+                      link: _lineLink,
+                      child: SizedBox(
+                        key: _blocksKey,
+                        width: double.infinity,
+                        child: Wrap(spacing: gap, runSpacing: gap, children: [
+                          for (var i = 0; i < items.length; i++)
+                            SizedBox(
+                              key: _blockKeys[i],
+                              width: widthOf(items[i]),
+                              child: _editable(items, i, widthOf(items[i])),
+                            ),
+                        ]),
+                      ),
+                    )
                   else
                     _columns(items, (cols / 2).floor()),
                   if (_editing) ...[
@@ -351,7 +388,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ]),
                   ],
                 ],
-              ));
+              ))));
         });
       }),
     );
@@ -431,47 +468,151 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
     ]);
-    return DragTarget<int>(
-      onWillAcceptWithDetails: (d) => d.data != i,
-      onAcceptWithDetails: (d) {
-        // Het gesleepte blok neemt de plek in van het blok eronder.
-        final l = [...items];
-        final moved = l.removeAt(d.data);
-        l.insert(i.clamp(0, l.length), moved);
-        _save(l);
-      },
-      builder: (context, cand, _) => AnimatedOpacity(
-        duration: const Duration(milliseconds: 120),
-        opacity: cand.isEmpty ? 1 : 0.5,
-        child: _dragSource(i, item, width, block),
+    return _dragSource(_DragData(i, _print(items)), item, width, block);
+  }
+
+  /// De hele lijst vangt het gesleepte blok op, ook de ruimte tussen en onder
+  /// de blokken.
+  Widget _dropArea(
+      List<DashItem> items, int cols, double gap, Widget list) {
+    final print = _print(items);
+    DashDrop? find(BuildContext c, int from) {
+      final at = DragAutoScroll.pointer(c);
+      final box = _blocksKey.currentContext?.findRenderObject();
+      if (at == null || box is! RenderBox) return null;
+      final rects = <Rect>[];
+      for (var i = 0; i < items.length; i++) {
+        final b = _blockKeys[i].currentContext?.findRenderObject();
+        if (b is! RenderBox) return null;
+        rects.add(b.localToGlobal(Offset.zero, ancestor: box) & b.size);
+      }
+      return dashDrop(
+          from: from,
+          at: box.globalToLocal(at),
+          blocks: rects,
+          spans: [for (final i in items) i.wide ? 2 : 1],
+          cols: cols,
+          gap: gap);
+    }
+
+    return Builder(
+      builder: (c) => DragTarget<_DragData>(
+        onMove: (d) {
+          final to = d.data.print == print ? find(c, d.data.index) : null;
+          if (to == null) return _hideLine();
+          _drop.value = (to, print);
+          _showLine(c);
+        },
+        onLeave: (_) => _hideLine(),
+        onAcceptWithDetails: (d) {
+          // Precies de plek van de lijn die in beeld stond. Is de indeling
+          // intussen anders geworden, dan gebeurt er niets.
+          final to = _drop.value;
+          _hideLine();
+          if (to == null || to.$2 != print || d.data.print != print) return;
+          final l = [...items];
+          final moved = l.removeAt(d.data.index);
+          _save(l..insert(to.$1.index, moved));
+        },
+        builder: (_, __, ___) => list,
       ),
     );
   }
+
+  void _hideLine() {
+    _drop.value = null;
+    _lineEntry?.remove();
+    _lineEntry?.dispose();
+    _lineEntry = null;
+  }
+
+  /// De lijn op de plek waar het blok komt. [list]: van de lijst zelf, want
+  /// daarbuiten (over de titelbalk) hoort geen lijn.
+  void _showLine(BuildContext list) {
+    if (_lineEntry != null) return;
+    final overlay = Overlay.of(context);
+    final box = list.findRenderObject() as RenderBox;
+    final area = box.localToGlobal(Offset.zero,
+            ancestor: overlay.context.findRenderObject()) &
+        box.size;
+    final color = Theme.of(context).colorScheme.primary;
+    overlay.insert(_lineEntry = OverlayEntry(
+      builder: (_) => Positioned.fromRect(
+        rect: area,
+        child: IgnorePointer(
+          child: ClipRect(
+            child: CompositedTransformFollower(
+              link: _lineLink,
+              showWhenUnlinked: false,
+              child: StoreBuilder(
+                builder: (_) => ValueListenableBuilder(
+                  valueListenable: _drop,
+                  builder: (_, to, __) =>
+                      Stack(clipBehavior: Clip.none, children: [
+                    if (to != null && to.$2 == _print(_items))
+                      Positioned.fromRect(
+                        rect: to.$1.line,
+                        child: DecoratedBox(
+                          key: const ValueKey('dash_line'),
+                          decoration: BoxDecoration(
+                            color: color,
+                            borderRadius:
+                                BorderRadius.circular(dashLineWidth / 2),
+                          ),
+                        ),
+                      ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+  }
+
+  /// Op het web direct slepen met de muis; op de telefoon lang indrukken
+  /// (zodat gewoon scrollen blijft werken).
+  Widget _dragSource(
+      _DragData data, DashItem item, double width, Widget block) {
+    final feedback = Material(
+      color: Colors.transparent,
+      child: SizedBox(
+          width: width,
+          child: Opacity(opacity: 0.85, child: _Block(item: item))),
+    );
+    final ghost = Opacity(opacity: 0.3, child: block);
+    return Builder(builder: (context) {
+      if (kIsWeb) {
+        return MouseRegion(
+          cursor: SystemMouseCursors.grab,
+          child: Draggable<_DragData>(
+              data: data,
+              onDragStarted: () => DragAutoScroll.start(context),
+              feedback: feedback,
+              childWhenDragging: ghost,
+              child: block),
+        );
+      }
+      return LongPressDraggable<_DragData>(
+        data: data,
+        onDragStarted: () {
+          HapticFeedback.selectionClick();
+          DragAutoScroll.start(context);
+        },
+        feedback: feedback,
+        childWhenDragging: ghost,
+        child: block,
+      );
+    });
+  }
 }
 
-/// Op het web direct slepen met de muis; op de telefoon lang indrukken
-/// (zodat gewoon scrollen blijft werken).
-Widget _dragSource(int i, DashItem item, double width, Widget block) {
-  final feedback = Material(
-    color: Colors.transparent,
-    child: SizedBox(
-        width: width, child: Opacity(opacity: 0.85, child: _Block(item: item))),
-  );
-  final ghost = Opacity(opacity: 0.3, child: block);
-  if (kIsWeb) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.grab,
-      child: Draggable<int>(
-          data: i, feedback: feedback, childWhenDragging: ghost, child: block),
-    );
-  }
-  return LongPressDraggable<int>(
-    data: i,
-    onDragStarted: HapticFeedback.selectionClick,
-    feedback: feedback,
-    childWhenDragging: ghost,
-    child: block,
-  );
+/// Het gesleepte blok, met de indeling van dat moment.
+class _DragData {
+  final int index;
+  final String print;
+  const _DragData(this.index, this.print);
 }
 
 class _RoundButton extends StatelessWidget {
