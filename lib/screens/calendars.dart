@@ -107,7 +107,7 @@ class _CalendarDialogState extends State<_CalendarDialog> {
           Text(
               _personal
                   ? 'Afspraken zie je in je planning, maar ze tellen niet mee voor facturen.'
-                  : 'Klussen tellen mee in Te verwerken en het overzicht voor je facturen.',
+                  : 'Klussen tellen mee in Factureren en in het overzicht per opdrachtgever.',
               style: const TextStyle(color: muted, fontSize: 12)),
           const SizedBox(height: 12),
           TextField(
@@ -241,7 +241,7 @@ class CalendarsScreen extends StatelessWidget {
                 subtitle: Text(c.personal && c.enabled && c.error == null
                     ? 'Persoonlijk · $count afspraken · telt niet mee voor facturen'
                     : !c.enabled
-                        ? 'Uit: verborgen in je planning; afgelopen klussen blijven in Te verwerken en het overzicht'
+                        ? 'Uit: verborgen in je planning; afgelopen klussen blijven in Factureren en het overzicht'
                         : c.error ??
                             (c.lastSync == null
                                 ? 'Nog niet gesynchroniseerd'

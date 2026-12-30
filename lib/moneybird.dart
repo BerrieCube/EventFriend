@@ -439,7 +439,7 @@ class Moneybird {
         done: true, link: 'https://moneybird.com/${d.admin}/sales_invoices'));
   }
 
-  /// Klussen terug naar "Te verwerken". Het concept in Moneybird blijft staan;
+  /// Klussen terug naar "Factureren". Het concept in Moneybird blijft staan;
   /// verwijderen kan de koppeling met opzet niet.
   Future<void> undo(Draft d) async {
     await _process(d, false);

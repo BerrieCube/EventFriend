@@ -30,7 +30,7 @@ Future<bool> _undo(BuildContext context, Draft d) async {
   if (!await confirm(
       context,
       'Ongedaan maken?',
-      '${d.marked.isEmpty ? 'EventFriend vergeet dit concept.' : '$jobs ${d.marked.length == 1 ? 'gaat' : 'gaan'} terug naar "Te verwerken".'}\n\n'
+      '${d.marked.isEmpty ? 'EventFriend vergeet dit concept.' : '$jobs ${d.marked.length == 1 ? 'gaat' : 'gaan'} terug naar "Factureren".'}\n\n'
           'Het concept in Moneybird blijft staan. Verwijder het daar zelf, '
           'anders krijg je later twee facturen.',
       ok: 'Terugzetten')) {
@@ -229,7 +229,7 @@ class _PendingDraftState extends State<PendingDraft> {
         context,
         exists ? 'Concept staat er?' : 'Concept staat er niet?',
         exists
-            ? 'De klussen gaan uit "Te verwerken".'
+            ? 'De klussen gaan uit "Factureren".'
             : 'EventFriend vergeet deze poging, dan kun je een nieuw concept maken. '
                 'Kijk eerst goed bij de concepten in Moneybird, anders krijg je er twee.',
         ok: exists ? 'Staat er' : 'Staat er niet')) {
@@ -565,7 +565,7 @@ class _MoneybirdDraftScreenState extends State<MoneybirdDraftScreen> {
         ]),
         if (!_undone && d.marked.isNotEmpty)
           Text(
-              '${count(d.marked.length, 'klus is', 'klussen zijn')} uit "Te verwerken" gehaald.',
+              '${count(d.marked.length, 'klus is', 'klussen zijn')} uit "Factureren" gehaald.',
               style: const TextStyle(color: muted)),
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 8, children: [

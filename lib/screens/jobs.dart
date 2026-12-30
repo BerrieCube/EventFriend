@@ -118,14 +118,17 @@ class _JobsScreenState extends State<JobsScreen> {
           ],
           bottom: _calendar
               ? null
-              : TabBar(tabs: [
+              // Minder witruimte, zodat elke naam op een kleine telefoon past.
+              : TabBar(
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 8),
+                  tabs: [
                   const Tab(text: 'Komend'),
                   Tab(
                     child: StoreBuilder(builder: (context) {
                       final n = store.toProcess.length;
                       return Row(mainAxisSize: MainAxisSize.min, children: [
                         const Flexible(
-                            child: Text('Te verwerken',
+                            child: Text('Factureren',
                                 overflow: TextOverflow.ellipsis)),
                         if (n > 0) ...[
                           const SizedBox(width: 6),
@@ -304,7 +307,7 @@ class _ToProcess extends StatelessWidget {
       return ListView(children: const [
         EmptyHint(
           icon: Icons.task_alt,
-          title: 'Niets te verwerken',
+          title: 'Niets te factureren',
           body:
               'Afgelopen klussen komen hier tot je ze als gefactureerd markeert.',
         )

@@ -68,7 +68,7 @@ const _catalog = <(String, String, IconData, String)>[
   ),
   (
     'to_process',
-    'Te verwerken',
+    'Factureren',
     Icons.receipt_long_outlined,
     'Uren en facturatie'
   ),
@@ -690,9 +690,9 @@ class _Block extends StatelessWidget {
         return _Tile(
           icon: Icons.receipt_long_outlined,
           title:
-              jobs.isEmpty ? 'Alles verwerkt' : '${jobs.length} te verwerken',
+              jobs.isEmpty ? 'Alles gefactureerd' : '${jobs.length} te factureren',
           subtitle: jobs.isEmpty
-              ? 'Niets te factureren'
+              ? 'Er staat niets open'
               : '$clients opdrachtgever${clients == 1 ? '' : 's'}',
           onTap: () => Navigator.of(context)
               .push(MaterialPageRoute(builder: (_) => const OverviewScreen())),

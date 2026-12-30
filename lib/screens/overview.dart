@@ -401,7 +401,7 @@ class ClientCard extends StatelessWidget {
                               context,
                               'Als gefactureerd markeren?',
                               '${count(jobs.length, 'klus', 'klussen')} van $client gaan van '
-                                  '"Te verwerken" naar "Afgelopen". '
+                                  '"Factureren" naar "Afgelopen". '
                                   'Terugzetten kan altijd.',
                               ok: 'Markeren')) {
                             await store.setInvoiced(jobs, true);

@@ -1493,7 +1493,7 @@ class Store extends ChangeNotifier {
   bool isPersonal(Job j) =>
       !j.isManual && calendar(j.calId)?.personal == true;
 
-  /// Klussen van opdrachtgevers (voor Te verwerken en het overzicht).
+  /// Klussen van opdrachtgevers (voor Factureren en het overzicht).
   List<Job> get billableJobs => jobs.where((j) => !isPersonal(j)).toList();
 
   /// Klus hoort bij een agenda die uit staat.
