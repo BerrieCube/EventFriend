@@ -78,7 +78,7 @@ body::before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:1200p
 .deel>h3{font-size:21px;margin:34px 0 12px}
 .deel>.stappen+.twee{margin-top:34px}
 .deel>.let{margin-top:24px;max-width:66ch}
-.smal{max-width:62ch}
+.smal{max-width:62ch}.los{margin-top:24px}
 footer{position:relative;background:#10151f;border-top:1px solid var(--line);margin-top:clamp(44px,7vw,76px);padding:26px 0 44px;color:var(--mut);font-size:15.5px}
 .deel+footer{margin-top:0}
 
