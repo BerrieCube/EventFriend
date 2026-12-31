@@ -232,10 +232,13 @@ void main() {
     expect(kept(), {'Oud'});
     expect(store.jobs.map((j) => j.title), contains('Vervallen'),
         reason: 'op het apparaat zelf blijft hij, zoals altijd');
+    expect(store.pastOnlyHere, (unsent: 0, unkept: 1),
+        reason: 'waarschuwing bij uitloggen');
     // Hoort er iets bij, dan is de klus dus wel doorgegaan.
     await store.saveMeta(JobMeta(id: named('Vervallen').key)..km = 10);
     await round();
     expect(kept(), {'Oud', 'Vervallen'});
+    expect(store.pastOnlyHere, (unsent: 0, unkept: 0));
   });
 
   test('achteraf naar de toekomst verplaatst en dan vervallen: overal weg',

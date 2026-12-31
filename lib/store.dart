@@ -911,6 +911,24 @@ class Store extends ChangeNotifier {
     await _jobs.put(key, Map<String, dynamic>.from(v));
   }
 
+  /// Afgelopen klussen van opdrachtgevers die niet in het account staan:
+  /// [unsent] wacht nog op verzenden, [unkept] is (nog) niet bewaard, zoals
+  /// een klus die misschien is vervallen.
+  ({int unsent, int unkept}) get pastOnlyHere {
+    var unsent = 0, unkept = 0;
+    if (isNoteFriend) return (unsent: 0, unkept: 0);
+    final waiting = dirty, now = DateTime.now();
+    for (final j in billableJobs) {
+      if (j.isManual || j.end.isAfter(now)) continue;
+      if (_kept(j.key) == null) {
+        unkept++;
+      } else if (waiting.containsKey('setting|${keptId(j.key)}')) {
+        unsent++;
+      }
+    }
+    return (unsent: unsent, unkept: unkept);
+  }
+
   Set<String> _syncSet(String key) =>
       {...?(_sync.get(key) as List?)?.cast<String>()};
 

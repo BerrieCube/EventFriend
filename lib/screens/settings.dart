@@ -550,10 +550,12 @@ class _LoginFormState extends State<LoginForm> {
       );
 }
 
-/// Uitloggen, met de keuze om ook de gegevens van dit apparaat te halen.
-Future<void> _signOut(BuildContext context) async {
+/// Vraagt hoe je wilt uitloggen: true = ook wissen, null = niet uitloggen.
+Future<bool?> askSignOut(BuildContext context) {
   final pending = store.dirty.length;
-  final wipe = await showDialog<bool>(
+  final (:unsent, :unkept) = store.pastOnlyHere;
+  final past = unsent + unkept;
+  return showDialog<bool>(
     context: context,
     builder: (c) => AlertDialog(
       title: const Text('Uitloggen'),
@@ -563,8 +565,11 @@ Future<void> _signOut(BuildContext context) async {
               'Synchroniseer eerst, anders ben je die kwijt als je wist.',
         'Is dit niet je eigen apparaat? Kies dan "Uitloggen en wissen". '
             'Je gegevens blijven in je account en op je andere apparaten.',
-        if (!isNoteFriend && !kIsWeb)
-          'Afgelopen Rentman-klussen die niet meer in de agenda staan, staan alleen op dit apparaat. Die ben je na wissen kwijt.',
+        if (past > 0)
+          '${count(past, 'afgelopen klus staat', 'afgelopen klussen staan')} nog niet in je account. '
+              'Wat ook niet meer in de agenda staat, ben je na wissen kwijt.',
+        if (unkept > 0)
+          'Wil je zo\'n klus houden? Zet er een notitie bij en ververs daarna je agenda\'s.',
       ].join('\n\n')),
       actions: [
         TextButton(
@@ -578,7 +583,13 @@ Future<void> _signOut(BuildContext context) async {
       ],
     ),
   );
+}
+
+/// Uitloggen, met de keuze om ook de gegevens van dit apparaat te halen.
+Future<void> _signOut(BuildContext context) async {
+  final wipe = await askSignOut(context);
   if (wipe == null || !context.mounted) return;
+  final pending = store.dirty.length;
   if (wipe &&
       !await confirm(
           context,
