@@ -1,7 +1,7 @@
 /// Dubbele boekingen en te weinig rust tussen klussen.
 library;
 
-import 'invoice.dart' show plannedDays;
+import 'invoice.dart' show isWholeDays, plannedDays;
 import 'store.dart';
 
 /// Wat de berekening van een klus moet weten.
@@ -156,7 +156,7 @@ List<Clash> openClashes() {
   final from = now.subtract(const Duration(days: 3));
   final seen = <String>{};
   final all = findClashes([
-    for (final j in store.planningJobs)
+    for (final j in store.dayJobs)
       if (j.end.isAfter(from) &&
           // Twee functies op dezelfde klus staan soms als twee regels.
           seen.add('${j.calId}|${j.title}|${j.start}|${j.end}'))
@@ -176,6 +176,22 @@ List<Clash> clashesFor(String jobKey) => [
       for (final c in openClashes())
         if (c.first.key == jobKey || c.second.key == jobKey) c
     ];
+
+/// Persoonlijke agenda's waarvan een afspraak zonder tijd voor een van deze
+/// waarschuwingen zorgt. Daar kun je hele dagen meteen overslaan.
+List<CalendarSource> wholeDayCalendars(Iterable<Clash> list) {
+  final ids = {
+    for (final c in list)
+      if (c.kind == ClashKind.sameDay)
+        for (final r in [c.first, c.second])
+          if (r.personal && isWholeDays(r.start, r.end))
+            store.job(r.key)?.calId
+  };
+  return [
+    for (final c in store.calendars)
+      if (ids.contains(c.id)) c
+  ];
+}
 
 /// Voor het kaartje op Vandaag: wat er de komende vier weken speelt.
 List<Clash> soonClashes() {

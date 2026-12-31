@@ -50,7 +50,7 @@ final _busy = <String>{};
 Future<void> refreshTravel() async {
   if (!store.autoTravel || store.homeAddress.isEmpty) return;
   final now = DateTime.now();
-  final soon = store.planningJobs.where((j) =>
+  final soon = store.dayJobs.where((j) =>
       j.location.isNotEmpty &&
       j.start.isAfter(now.subtract(const Duration(hours: 12))) &&
       j.start.isBefore(now.add(const Duration(days: 3))));

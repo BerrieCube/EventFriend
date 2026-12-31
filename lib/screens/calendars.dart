@@ -15,6 +15,22 @@ Future<void> showAddCalendar(BuildContext context,
       builder: (_) => _CalendarDialog(edit: edit, newLink: newLink));
 }
 
+extension on AgendaShow {
+  String get title => switch (this) {
+        AgendaShow.all => 'Alles',
+        AgendaShow.timed => 'Alleen afspraken met een tijd',
+        AgendaShow.none => 'Niets',
+      };
+  String get explain => switch (this) {
+        AgendaShow.all =>
+          'Ook afspraken voor de hele dag komen op Vandaag en tellen mee bij dubbele boeking.',
+        AgendaShow.timed =>
+          'Afspraken voor de hele dag, zoals aanvragen, worden overgeslagen.',
+        AgendaShow.none =>
+          'Je krijgt van deze agenda ook geen meldingen of waarschuwingen.',
+      };
+}
+
 class _CalendarDialog extends StatefulWidget {
   final CalendarSource? edit;
   final bool newLink;
@@ -29,6 +45,7 @@ class _CalendarDialogState extends State<_CalendarDialog> {
   late final _url = TextEditingController(
       text: widget.newLink ? '' : widget.edit?.url ?? '');
   late bool _personal = widget.edit?.personal ?? false;
+  AgendaShow? _show; // null = niet gekozen
   int? _color; // null = niet gewijzigd
   String? _error;
   bool _busy = false;
@@ -36,6 +53,16 @@ class _CalendarDialogState extends State<_CalendarDialog> {
   int? get _shownColor =>
       _color ??
       (widget.edit == null ? null : store.calendarColor(widget.edit!.id));
+
+  /// Een agenda die al persoonlijk was houdt zijn keuze. Een nieuwe slaat hele
+  /// dagen over, tenzij je dezelfde link eerder anders had staan.
+  AgendaShow get _shownShow =>
+      _show ??
+      (widget.edit?.personal == true
+          ? store.agendaShow(widget.edit!.id)
+          : widget.edit == null
+              ? store.rememberedShow(_url.text) ?? AgendaShow.timed
+              : AgendaShow.timed);
 
   Future<void> _save() async {
     final name = _name.text.trim();
@@ -59,9 +86,12 @@ class _CalendarDialogState extends State<_CalendarDialog> {
     });
     final e = widget.edit;
     if (e == null) {
-      final c = await store.addCalendar(name, url, personal: _personal);
+      final c = await store.addCalendar(name, url, personal: _personal, show: _shownShow);
       if (_color != null) await store.setCalendarColor(c.id, _color!);
     } else {
+      if (_personal && (_show != null || !e.personal)) {
+        await store.setAgendaShow(e.id, _shownShow);
+      }
       e.name = name;
       e.url = url;
       e.personal = _personal;
@@ -93,22 +123,39 @@ class _CalendarDialogState extends State<_CalendarDialog> {
             segments: const [
               ButtonSegment(
                   value: false,
-                  icon: Icon(Icons.business_center_outlined),
-                  label: Text('Opdrachtgever')),
+                  label: Text('Opdrachtgever', maxLines: 1)),
               ButtonSegment(
-                  value: true,
-                  icon: Icon(Icons.person_outline),
-                  label: Text('Persoonlijk')),
+                  value: true, label: Text('Persoonlijk', maxLines: 1)),
             ],
+            // Zonder pictogrammen past "Opdrachtgever" op een smalle telefoon.
+            showSelectedIcon: false,
+            style: const ButtonStyle(
+                padding: WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 6))),
             selected: {_personal},
             onSelectionChanged: (v) => setState(() => _personal = v.first),
           ),
-          const SizedBox(height: 4),
-          Text(
-              _personal
-                  ? 'Afspraken zie je in je planning, maar ze tellen niet mee voor facturen.'
-                  : 'Klussen tellen mee in Factureren en in het overzicht per opdrachtgever.',
-              style: const TextStyle(color: muted, fontSize: 12)),
+          const SizedBox(height: 8),
+          if (_personal)
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(Icons.info_outline,
+                  size: 18, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text.rich(TextSpan(children: [
+                  TextSpan(
+                      text: 'Telt niet mee voor facturen. ',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  TextSpan(
+                      text: 'Stuur je voor deze klussen een factuur? '
+                          'Kies dan Opdrachtgever.'),
+                ])),
+              ),
+            ])
+          else
+            const Text(
+                'Klussen tellen mee in Factureren en in het overzicht per opdrachtgever.',
+                style: TextStyle(color: muted, fontSize: 12)),
           const SizedBox(height: 12),
           TextField(
             controller: _name,
@@ -127,6 +174,8 @@ class _CalendarDialogState extends State<_CalendarDialog> {
             keyboardType: TextInputType.url,
             maxLines: 3,
             minLines: 1,
+            // Een link van eerder brengt zijn keuze mee.
+            onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 8),
           Text(
@@ -138,6 +187,36 @@ class _CalendarDialogState extends State<_CalendarDialog> {
                     'Per opdrachtgever voeg je een eigen agenda toe.',
             style: const TextStyle(color: muted, fontSize: 12),
           ),
+          if (_personal && !widget.newLink) ...[
+            const SizedBox(height: 16),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text('Wat komt er op Vandaag?',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            RadioGroup<AgendaShow>(
+              groupValue: _shownShow,
+              onChanged: (v) => setState(() => _show = v),
+              child: Column(children: [
+                for (final v in AgendaShow.values)
+                  RadioListTile<AgendaShow>(
+                    value: v,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(v.title),
+                    subtitle: Text(v.explain,
+                        style: const TextStyle(color: muted, fontSize: 12)),
+                  ),
+              ]),
+            ),
+            const SizedBox(height: 4),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                  'Dit geldt ook voor Morgen, de widget, meldingen vooraf en '
+                  'dubbele boeking. Bij Klussen en bij zoeken blijft alles staan.',
+                  style: TextStyle(color: muted, fontSize: 12)),
+            ),
+          ],
           if (!_personal && !widget.newLink) ...[
             const SizedBox(height: 14),
             Align(
@@ -239,7 +318,8 @@ class CalendarsScreen extends StatelessWidget {
                 title: Text(c.name,
                     style: TextStyle(color: c.enabled ? null : muted)),
                 subtitle: Text(c.personal && c.enabled && c.error == null
-                    ? 'Persoonlijk · $count afspraken · telt niet mee voor facturen'
+                    ? 'Persoonlijk · $count afspraken · telt niet mee voor facturen\n'
+                        'Op Vandaag: ${store.agendaShow(c.id).title.toLowerCase()}'
                     : !c.enabled
                         ? 'Uit: verborgen in je planning; afgelopen klussen blijven in Factureren en het overzicht'
                         : c.error ??

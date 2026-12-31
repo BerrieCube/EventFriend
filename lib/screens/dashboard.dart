@@ -661,7 +661,7 @@ class _Block extends StatelessWidget {
       case 'next':
         // Eerste klus op een volgende dag (vandaag staat in 'Klus vandaag').
         final tomorrowStart = DateTime(now.year, now.month, now.day + 1);
-        final j = store.planningJobs
+        final j = store.dayJobs
             .where((j) => !j.start.isBefore(tomorrowStart))
             .firstOrNull;
         return _JobBlock(
@@ -672,9 +672,9 @@ class _Block extends StatelessWidget {
             empty: 'Geen klussen gepland');
       case 'tomorrow':
         final day = DateTime(now.year, now.month, now.day + 1);
-        final today = store.jobsOn(now).map((j) => j.key).toSet();
+        final today = store.dayJobsOn(now).map((j) => j.key).toSet();
         final jobs =
-            store.jobsOn(day).where((j) => !today.contains(j.key)).toList();
+            store.dayJobsOn(day).where((j) => !today.contains(j.key)).toList();
         return _JobBlock(
             label: 'Morgen · ${dateShort(day)}',
             job: jobs.firstOrNull,
@@ -957,7 +957,7 @@ class _TodayBlock extends StatelessWidget {
           return Card(
             child: ListTile(
               leading: const Icon(Icons.free_breakfast_outlined, color: muted),
-              title: Text(store.jobsOn(now).isEmpty
+              title: Text(store.dayJobsOn(now).isEmpty
                   ? 'Geen klus vandaag'
                   : 'Klus van vandaag zit erop'),
             ),
@@ -1133,7 +1133,7 @@ class _UpcomingBlock extends StatelessWidget {
   Widget build(BuildContext context) => StoreBuilder(builder: (context) {
         final now = DateTime.now();
         final from = DateTime(now.year, now.month, now.day + 2);
-        final jobs = store.planningJobs
+        final jobs = store.dayJobs
             .where((j) => !j.start.isBefore(from))
             .take(3)
             .toList();

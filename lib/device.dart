@@ -261,7 +261,7 @@ class DeviceIntegration {
     final now = DateTime.now();
     final want = <int, (Job, DateTime)>{};
     if (before > 0) {
-      for (final j in store.planningJobs) {
+      for (final j in store.dayJobs) {
         final at = j.start.subtract(Duration(minutes: before));
         if (at.isAfter(now) && at.isBefore(now.add(const Duration(days: 14)))) {
           want[stableId('rem|${j.key}|${j.start}|$before')] = (j, at);
@@ -499,7 +499,7 @@ class DeviceIntegration {
   }
 
   Future<void> _refreshNextJobWidget() async {
-    final data = nextJobWidgetData(store.planningJobs, DateTime.now());
+    final data = nextJobWidgetData(store.dayJobs, DateTime.now());
     for (final e in data.entries) {
       await HomeWidget.saveWidgetData<String>(e.key, e.value);
     }

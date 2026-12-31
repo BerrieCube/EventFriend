@@ -249,6 +249,13 @@ const _day = 24 * 60;
       : (days: (total - length) ~/ _day + 1, minutes: length);
 }
 
+/// Een afspraak zonder tijd: een of meer hele dagen. Een herinnering om 14:00
+/// zonder eindtijd heeft wel een tijd.
+bool isWholeDays(DateTime start, DateTime end) =>
+    plannedDays(start, end).minutes == null &&
+    start.hour == 0 &&
+    start.minute == 0;
+
 /// Geplande minuten per dag, voor de factuur en alle overzichten. Een klus
 /// zonder tijden telt als hele dagen van [dayMinutes].
 List<int> plannedMinutes(DateTime start, DateTime end, int dayMinutes) {

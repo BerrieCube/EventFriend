@@ -14,6 +14,7 @@ import 'app_mode.dart';
 import 'contacts.dart';
 import 'database.dart';
 import 'ical.dart';
+import 'invoice.dart' show isWholeDays;
 import 'job_changes.dart';
 import 'merge.dart';
 import 'note_text.dart';
@@ -54,6 +55,20 @@ String _space(dynamic v) {
 
 /// Voor een gegeven waarvan geen enkele datum te lezen is.
 final _unknown = DateTime(2000);
+
+/// Wat er van een persoonlijke agenda op Vandaag komt, in de widget en de
+/// meldingen, en meetelt bij dubbele boeking. Klussen (Komend en de kalender)
+/// en zoeken tonen altijd alles.
+enum AgendaShow {
+  all('alles'),
+  timed('tijd'),
+  none('niets');
+
+  final String id;
+  const AgendaShow(this.id);
+  static AgendaShow? of(Object? id) =>
+      values.where((v) => v.id == id).firstOrNull;
+}
 
 class CalendarSource {
   final String id;
@@ -769,7 +784,8 @@ class Store extends ChangeNotifier {
   }
 
   Future<CalendarSource> addCalendar(String name, String url,
-      {bool personal = false}) async {
+      {bool personal = false, AgendaShow? show}) async {
+    show ??= rememberedShow(url) ?? AgendaShow.timed;
     // Dezelfde link als een agenda die eerder is verwijderd: weer diezelfde
     // agenda. Uren, notities en kosten horen dan vanzelf weer bij de klussen.
     final known = (_sync.get('oldCalendars') as Map?)?[_linkMark(url)];
@@ -778,10 +794,31 @@ class Store extends ChangeNotifier {
         name: name,
         url: normalizeCalendarUrl(url),
         personal: personal);
+    if (personal) await setAgendaShow(c.id, show);
     await _put('calendar', c.id, c.toMap());
     if (_prefs.containsKey('$_clientPrefix${c.id}')) await _keepClient(c);
     await syncCalendar(c);
     return c;
+  }
+
+  // Een instelling en geen veld van de agenda: de assistent leest de agenda's.
+  static const _showPrefix = 'toon_';
+
+  /// Zonder keuze komt alles op Vandaag, zoals vóór deze instelling.
+  AgendaShow agendaShow(String calId) =>
+      AgendaShow.of(pref('$_showPrefix$calId')) ?? AgendaShow.all;
+
+  Future<void> setAgendaShow(String calId, AgendaShow v) async {
+    if (pref('$_showPrefix$calId') != v.id) {
+      await setPref('$_showPrefix$calId', v.id);
+    }
+  }
+
+  /// De keuze van een eerder verwijderde persoonlijke agenda met deze link.
+  AgendaShow? rememberedShow(String url) {
+    final id = (_sync.get('oldCalendars') as Map?)?[_linkMark(url)];
+    if (id is! String || _cals.containsKey(id)) return null;
+    return AgendaShow.of((_sync.get('oldShow') as Map?)?[id]);
   }
 
   Future<void> updateCalendar(CalendarSource c) async {
@@ -802,6 +839,10 @@ class Store extends ChangeNotifier {
     if (c == null) return;
     await _sync.put('oldCalendars',
         {...?(_sync.get('oldCalendars') as Map?), _linkMark(c.url): id});
+    await _sync.put('oldShow', {
+      ...?(_sync.get('oldShow') as Map?),
+      id: c.personal ? agendaShow(id).id : null,
+    });
   }
 
   Future<void> removeCalendar(String id) async {
@@ -1500,9 +1541,24 @@ class Store extends ChangeNotifier {
   bool isHidden(Job j) =>
       !j.isManual && calendar(j.calId)?.enabled == false;
 
-  /// Klussen voor de planning (Vandaag, Komend, kalender, widget,
-  /// herinneringen, dashboard): zonder uitgezette agenda's.
+  /// Klussen voor Komend en de kalender: zonder uitgezette agenda's.
   List<Job> get planningJobs => jobs.where((j) => !isHidden(j)).toList();
+
+  /// Voor Vandaag, het startscherm, de widget, meldingen, vertrektijd en
+  /// dubbele boeking: ook zonder wat je bij een persoonlijke agenda overslaat.
+  List<Job> get dayJobs {
+    final show = {
+      for (final c in calendars)
+        if (c.personal) c.id: agendaShow(c.id)
+    };
+    return planningJobs
+        .where((j) => switch (j.isManual ? null : show[j.calId]) {
+              null || AgendaShow.all => true,
+              AgendaShow.timed => !isWholeDays(j.start, j.end),
+              AgendaShow.none => false,
+            })
+        .toList();
+  }
 
   Future<void> setCalendarEnabled(CalendarSource c, bool v) async {
     c.enabled = v;
@@ -1516,10 +1572,13 @@ class Store extends ChangeNotifier {
     return v == null ? null : _read(_jobs, key, v, Job.fromMap);
   }
 
-  List<Job> jobsOn(DateTime day) {
+  List<Job> jobsOn(DateTime day) => _on(day, planningJobs);
+  List<Job> dayJobsOn(DateTime day) => _on(day, dayJobs);
+
+  static List<Job> _on(DateTime day, List<Job> jobs) {
     final s = DateTime(day.year, day.month, day.day);
     final e = DateTime(s.year, s.month, s.day + 1);
-    return planningJobs
+    return jobs
         .where((j) => j.start.isBefore(e) && j.end.isAfter(s))
         .toList();
   }
@@ -1621,7 +1680,7 @@ class Store extends ChangeNotifier {
   /// zijn afgelopen (daarna verdwijnen ze uit "Klus vandaag").
   List<Job> get todayJobs {
     final now = DateTime.now();
-    return jobsOn(now)
+    return dayJobsOn(now)
         .where((j) => j.end.add(const Duration(hours: 1)).isAfter(now))
         .toList();
   }

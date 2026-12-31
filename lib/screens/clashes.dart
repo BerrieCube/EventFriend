@@ -34,8 +34,44 @@ class ClashLines extends StatelessWidget {
                       child: const Text('Is goed')),
               ]),
             ),
+          if (dismiss) _SkipWholeDays(list),
         ]);
       });
+}
+
+/// Bij "Zelfde dag als" door een afspraak zonder tijd uit je eigen agenda:
+/// zulke afspraken voortaan overslaan.
+class _SkipWholeDays extends StatelessWidget {
+  final List<Clash> list;
+  const _SkipWholeDays(this.list);
+
+  Future<void> _skip(BuildContext context, CalendarSource c) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await store.setAgendaShow(c.id, AgendaShow.timed);
+    messenger.showSnackBar(SnackBar(
+      persist: false,
+      duration: const Duration(seconds: 6),
+      content: Text('Hele dagen uit "${c.name}" komen niet meer op Vandaag. '
+          'Bij Klussen zie je ze nog wel.'),
+      action: SnackBarAction(
+          label: 'Terugdraaien',
+          onPressed: () => store.setAgendaShow(c.id, AgendaShow.all)),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final c in wholeDayCalendars(list))
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4)),
+                onPressed: () => _skip(context, c),
+                icon: const Icon(Icons.event_busy_outlined, size: 18),
+                label: Text('Hele dagen uit "${c.name}" overslaan'),
+              ),
+          ]);
 }
 
 /// Op Vandaag, zolang er in de komende weken iets speelt.
@@ -90,6 +126,7 @@ class ClashCard extends StatelessWidget {
             if (list.length > 5)
               Text('+ ${list.length - 5} meer',
                   style: const TextStyle(color: muted, fontSize: 12)),
+            _SkipWholeDays(list),
           ]),
         ),
       ),
