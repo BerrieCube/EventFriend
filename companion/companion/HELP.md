@@ -27,6 +27,18 @@ Is er geen verbinding, dan wordt de tekst op de knoppen grijs en doen ze niets. 
 
 Sinds versie 0.2.1 is de achtergrond zwart. Knoppen die je als **Linked** hebt geplaatst, veranderen vanzelf mee. Knoppen die je als **Copy** hebt geplaatst, houden hun oude kleur: sleep die opnieuw uit **Presets**.
 
+## Bijwerken naar een nieuwe versie
+
+Je knoppen en instellingen blijven staan. Doe het niet tijdens een show en houd ShowFriend open, want de module verbindt opnieuw.
+
+1. Download de nieuwe module op [eventfriend.app](https://eventfriend.app/showfriend/#companion). Pak het bestand niet uit.
+2. Kies in Companion bij **Modules** voor **Import module package** en kies het bestand.
+3. Klik bij **Connections** op ShowFriend en dan op het potlood naast **Module Version**. Kies de nieuwe versie en klik op **Save**.
+
+Sla stap 3 niet over: zonder die stap blijft Companion de oude versie gebruiken.
+
+**Nieuw in 0.2.2:** bedien je via internet, dan loopt ook de nieuwe kloklink mee als ShowFriend nergens meer openstaat. Open de show wel eerst een keer in ShowFriend, zodat de module hem kan ophalen.
+
 ## Voor je eigen knoppen
 
 | Variabele | Wat |
