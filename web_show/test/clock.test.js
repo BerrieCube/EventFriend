@@ -187,3 +187,12 @@ test('wie alleen de kloklink heeft, kan de klok niet veranderen', async (t) => {
   assert.equal(b.state.rev, s.rev); assert.equal(ctl.state.rev, s.rev);
   await ctl.publish(change(s, T, (c) => act.pause(c, T))); assert.equal(ctl.state.rev, s.rev + 1);
 });
+
+test('afsluiten terwijl er nog een bericht klaarstaat geeft geen fout', async () => {
+  const k = await newKeys();
+  const r = new Room({ id: k.id, role: 'ctl', keys: k, master: true, live: null, onState() {} });
+  await r.clockReady;
+  const sent = r.publish(newShow('Congres'));
+  r.close();
+  await sent;
+});

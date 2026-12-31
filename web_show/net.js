@@ -533,7 +533,8 @@ export class Room {
     this.bye();
     this.clock?.close(); this.clock = null;
     clearInterval(this.timer); this.timer = null; clearInterval(this.pulse); clearTimeout(this.relay); clearTimeout(this.echoing); clearTimeout(this.doubt);
-    this.live?.close(); this.local?.close();
+    // Een bericht dat nog in de wachtrij staat mag daarna niets meer versturen.
+    this.live?.close(); this.local?.close(); this.local = null;
   }
 }
 
