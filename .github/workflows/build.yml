@@ -61,9 +61,12 @@ jobs:
             exit 1
           fi
       - run: flutter pub get
+      # Alleen 64-bit telefoons. Met oude telefoons (32-bit) en emulators erbij
+      # is elke app bijna drie keer zo groot.
       - name: Build EventFriend APK
         run: >
           flutter build apk --release --flavor eventfriend
+          --target-platform android-arm64
           --build-name=0.1.${{ github.run_number }}
           --build-number=${{ github.run_number }}
           --dart-define=APP_VERSION=0.1.${{ github.run_number }}
@@ -72,11 +75,22 @@ jobs:
       - name: Build NoteFriend APK
         run: >
           flutter build apk --release --flavor notefriend
+          --target-platform android-arm64
           -t lib/main_notes.dart
           --build-name=0.1.${{ github.run_number }}
           --build-number=${{ github.run_number }}
           --dart-define=APP_VERSION=0.1.${{ github.run_number }}
       - run: cp build/app/outputs/flutter-apk/app-notefriend-release.apk NoteFriend.apk
+      - name: Grootte controleren
+        run: |
+          for apk in EventFriend.apk NoteFriend.apk; do
+            soorten=$(unzip -Z1 "$apk" 'lib/*' | cut -d/ -f2 | sort -u | tr '\n' ' ')
+            echo "$apk: $(( $(stat -c %s "$apk") / 1000000 )) MB, $soorten"
+            if [ "$soorten" != "arm64-v8a " ]; then
+              echo "::error::$apk bevat andere telefoonsoorten dan 64-bit"
+              exit 1
+            fi
+          done
       # Andere sleutel = niet te installeren over de vorige versie heen.
       - name: Ondertekening controleren
         run: |
@@ -102,7 +116,7 @@ jobs:
           tag_name: v0.1.${{ github.run_number }}
           name: EventFriend 0.1.${{ github.run_number }}
           body: |
-            Download **EventFriend.apk** (alles) en/of **NoteFriend.apk** (alleen notities) hieronder en open hem op je Android-telefoon.
+            Download **EventFriend.apk** (alles) en/of **NoteFriend.apk** (alleen notities) hieronder en open hem op je Android-telefoon (64-bit, dus vrijwel elke telefoon van de laatste jaren).
             Webversie EventFriend: https://eventfriend.app/friend/
             Webversie NoteFriend: https://eventfriend.app/notes/
           files: |

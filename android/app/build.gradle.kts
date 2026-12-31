@@ -68,6 +68,16 @@ android {
     }
 }
 
+// De apps om te delen zijn alleen voor 64-bit telefoons. Onderdelen van anderen
+// brengen ook stukjes voor andere soorten mee. Bleven die erin zitten, dan liet
+// een oude telefoon de app wel toe, maar liep hij bij het openen vast.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.excludes.addAll(
+            "lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17

@@ -43,7 +43,7 @@ Als crewlid krijg je per opdrachtgever een iCal-link (agenda-synchronisatie). Vo
 
 ## Installeren
 
-- **Android:** download `EventFriend.apk` en/of `NoteFriend.apk` van de nieuwste [release](../../releases/latest) en open hem op je telefoon (sta "installeren uit onbekende bron" toe).
+- **Android:** download `EventFriend.apk` en/of `NoteFriend.apk` van de nieuwste [release](../../releases/latest) en open hem op je telefoon (64-bit; sta "installeren uit onbekende bron" toe).
 - **Web:** EventFriend staat op [eventfriend.app/friend](https://eventfriend.app/friend/), NoteFriend op [eventfriend.app/notes](https://eventfriend.app/notes/). Na het eerste bezoek werken beide ook offline.
 
 ## Bouwen
